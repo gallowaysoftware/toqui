@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -102,6 +103,87 @@ func TestIngestEmail_EndToEnd(t *testing.T) {
 	}
 	if itemCount != 1 {
 		t.Errorf("expected 1 auto-linked itinerary item, got %d", itemCount)
+	}
+}
+
+// TestIngestEmail_ReturnJourneyGetsItsOwnDay: a round-trip flight booking
+// is one booking, but its return must show on the day it departs.
+func TestIngestEmail_ReturnJourneyGetsItsOwnDay(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	ctx := context.Background()
+	queries := dbgen.New(env.Pool)
+
+	user, err := queries.UpsertUserByGoogleID(ctx, dbgen.UpsertUserByGoogleIDParams{
+		GoogleID: pgtype.Text{String: "g_round_trip", Valid: true},
+		Email:    "roundtrip@example.com",
+		Name:     pgtype.Text{String: "Round Trip", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	if _, err := queries.CreateTrip(ctx, dbgen.CreateTripParams{
+		UserID:    user.ID,
+		Title:     "Mexico",
+		StartDate: pgtype.Date{Time: time.Date(2027, 3, 20, 0, 0, 0, 0, time.UTC), Valid: true},
+		EndDate:   pgtype.Date{Time: time.Date(2027, 3, 28, 0, 0, 0, 0, time.UTC), Valid: true},
+	}); err != nil {
+		t.Fatalf("create trip: %v", err)
+	}
+
+	parsedJSON := `{"type":"flight","confirmation_code":"AC1234","provider":"Air Canada",
+		"title":"Charlottetown - Mexico City (return from Cancún)",
+		"start_time":"2027-03-20T05:00:00","timezone":"America/Halifax",
+		"details":{"flight_number":"AC 629","legs":[
+			{"flight_number":"AC 629","departure_airport":"YYG","arrival_airport":"YYZ","departure_time":"2027-03-20T05:00:00","arrival_time":"2027-03-20T06:48:00","departure_timezone":"America/Halifax"},
+			{"flight_number":"AC 991","departure_airport":"YYZ","arrival_airport":"MEX","departure_time":"2027-03-20T08:35:00","arrival_time":"2027-03-20T11:45:00","departure_timezone":"America/Toronto"},
+			{"flight_number":"AC 1373","departure_airport":"CUN","arrival_airport":"YYZ","departure_time":"2027-03-28T14:10:00","arrival_time":"2027-03-28T19:15:00","departure_timezone":"America/Cancun"},
+			{"flight_number":"AC 632","departure_airport":"YYZ","arrival_airport":"YYG","departure_time":"2027-03-28T21:55:00","arrival_time":"2027-03-29T01:10:00","departure_timezone":"America/Toronto"}]}}`
+	h := handlers.NewBookingHandler(booking.NewService(env.Pool, &cannedAIProvider{json: parsedJSON}), queries)
+
+	rawEmail := "From: Air Canada <confirmation@aircanada.ca>\r\n" +
+		"Subject: Booking confirmation AC1234\r\n" +
+		"Content-Type: text/plain\r\n\r\n" +
+		"Booking AC1234: Charlottetown to Mexico City, returning from Cancun.\r\n"
+	resp, err := h.IngestEmail(auth.ContextWithUserID(ctx, user.ID), connect.NewRequest(&toquiv1.IngestEmailRequest{RawEmail: rawEmail}))
+	if err != nil {
+		t.Fatalf("IngestEmail: %v", err)
+	}
+
+	rows, err := env.Pool.Query(ctx,
+		"SELECT day_number, title, start_time FROM itinerary_items WHERE booking_id = $1 ORDER BY day_number",
+		resp.Msg.Bookings[0].Id)
+	if err != nil {
+		t.Fatalf("list items: %v", err)
+	}
+	type item struct {
+		day   int32
+		title string
+		start pgtype.Timestamptz
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.day, &it.title, &it.start); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		items = append(items, it)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected the outbound and the return as 2 items, got %+v", items)
+	}
+	if items[0].day != 1 {
+		t.Errorf("outbound on day %d, want 1", items[0].day)
+	}
+	ret := items[1]
+	if ret.day != 9 || ret.title != "Flight CUN → YYG (AC 1373, AC 632)" {
+		t.Errorf("return = day %d %q, want day 9 \"Flight CUN → YYG (AC 1373, AC 632)\"", ret.day, ret.title)
+	}
+	if want := time.Date(2027, 3, 28, 19, 10, 0, 0, time.UTC); !ret.start.Valid || !ret.start.Time.Equal(want) {
+		t.Errorf("return departs %v, want %v", ret.start.Time, want)
 	}
 }
 

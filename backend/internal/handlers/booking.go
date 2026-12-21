@@ -762,28 +762,58 @@ func (h *BookingHandler) autoLinkBookingToItinerary(ctx context.Context, callerI
 		trip = dbgen.Trip{} // zero StartDate → helper fallback paths
 	}
 	dayNumber := dayNumberForBooking(trip, b.StartTime, b.Timezone)
+	laterJourneys := booking.LaterJourneys(*b)
+	endTime := b.EndTime
+	if len(laterJourneys) > 0 {
+		// The booking's end may be its final arrival home, which would
+		// stretch the outbound item across the whole trip.
+		endTime = pgtype.Timestamptz{}
+	}
+	description := pgtype.Text{
+		String: fmt.Sprintf("Booking: %s (confirmation: %s)",
+			b.Provider.String, b.ConfirmationCode.String),
+		Valid: b.Provider.Valid || b.ConfirmationCode.Valid,
+	}
 
 	_, createErr := h.queries.CreateItineraryItemFromBookingForOwnerOrEditor(ctx, dbgen.CreateItineraryItemFromBookingForOwnerOrEditorParams{
-		TripID:     tripID,
-		DayNumber:  pgtype.Int4{Int32: dayNumber, Valid: true},
-		OrderInDay: pgtype.Int4{Int32: 0, Valid: true}, // top of the day
-		Type:       pgtype.Text{String: itemType, Valid: true},
-		Title:      pgtype.Text{String: b.Title, Valid: true},
-		Description: pgtype.Text{
-			String: fmt.Sprintf("Booking: %s (confirmation: %s)",
-				b.Provider.String, b.ConfirmationCode.String),
-			Valid: b.Provider.Valid || b.ConfirmationCode.Valid,
-		},
-		StartTime: b.StartTime,
-		EndTime:   b.EndTime,
-		BookingID: pgtype.UUID{Bytes: b.ID, Valid: true},
-		UserID:    callerID,
+		TripID:      tripID,
+		DayNumber:   pgtype.Int4{Int32: dayNumber, Valid: true},
+		OrderInDay:  pgtype.Int4{Int32: 0, Valid: true}, // top of the day
+		Type:        pgtype.Text{String: itemType, Valid: true},
+		Title:       pgtype.Text{String: b.Title, Valid: true},
+		Description: description,
+		StartTime:   b.StartTime,
+		EndTime:     endTime,
+		BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
+		UserID:      callerID,
 	})
 	if createErr != nil {
 		slog.Warn("auto-link booking to itinerary failed", "error", createErr, "booking_id", b.ID, "trip_id", tripID)
 		return
 	}
 	slog.Info("auto-linked booking to itinerary", "booking_id", b.ID, "trip_id", tripID, "type", itemType, "day", dayNumber)
+
+	for _, j := range laterJourneys {
+		// A split needs a readable departure, so local is always set here.
+		instant, hasInstant, local, _ := booking.JourneyDeparture(j)
+		day := dayNumberForDate(trip, local)
+		_, err := h.queries.CreateItineraryItemFromBookingForOwnerOrEditor(ctx, dbgen.CreateItineraryItemFromBookingForOwnerOrEditorParams{
+			TripID:      tripID,
+			DayNumber:   pgtype.Int4{Int32: day, Valid: true},
+			OrderInDay:  pgtype.Int4{Int32: 0, Valid: true},
+			Type:        pgtype.Text{String: itemType, Valid: true},
+			Title:       pgtype.Text{String: booking.JourneyTitle(j), Valid: true},
+			Description: description,
+			StartTime:   pgtype.Timestamptz{Time: instant, Valid: hasInstant},
+			BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
+			UserID:      callerID,
+		})
+		if err != nil {
+			slog.Warn("auto-link later flight journey failed", "error", err, "booking_id", b.ID, "trip_id", tripID)
+			continue
+		}
+		slog.Info("auto-linked later flight journey", "booking_id", b.ID, "trip_id", tripID, "day", day)
+	}
 }
 
 // dayNumberForBooking maps a booking's start time to a 1-based itinerary
@@ -810,8 +840,17 @@ func dayNumberForBooking(trip dbgen.Trip, startTime pgtype.Timestamptz, bookingT
 			}
 		}
 	}
+	return dayNumberForDate(trip, startTime.Time.In(loc))
+}
+
+// dayNumberForDate maps the calendar date of local, as read on its own wall
+// clock, to a 1-based day of the trip, clamped to day 1.
+func dayNumberForDate(trip dbgen.Trip, local time.Time) int32 {
+	if !trip.StartDate.Valid {
+		return 1
+	}
 	sy, sm, sd := trip.StartDate.Time.Date()
-	by, bm, bd := startTime.Time.In(loc).Date()
+	by, bm, bd := local.Date()
 	// Re-anchor both calendar dates in a common location so the
 	// subtraction counts whole days.
 	startDay := time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC)

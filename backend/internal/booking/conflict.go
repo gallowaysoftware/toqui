@@ -256,6 +256,7 @@ func detectCarReturnMismatches(flights, cars []dbgen.Booking) []Conflict {
 // exactly one flight booking. This usually means they paid for the
 // outbound but haven't yet booked the return — worth nudging.
 //
+// A lone booking whose legs go out and come back home is a round trip.
 // Two-flight trips are treated as complete; if both flights are outbound
 // this catches it weakly via tight_layover or other checks, and if a
 // user is genuinely on a one-way the warning is easy to dismiss.
@@ -264,6 +265,9 @@ func detectMissingReturnFlight(flights []dbgen.Booking) *Conflict {
 		return nil
 	}
 	if flights[0].ID == uuid.Nil {
+		return nil
+	}
+	if IsRoundTrip(flights[0]) {
 		return nil
 	}
 	return &Conflict{
