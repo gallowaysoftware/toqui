@@ -109,7 +109,7 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 						"properties": {
 							"day_number": {
 								"type": "integer",
-								"description": "Day number (1-indexed)"
+								"description": "Day number: 1 is the first day of the trip. Required on every item."
 							},
 							"order_in_day": {
 								"type": "integer",
@@ -177,6 +177,18 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		})
 	}
 
+	// Models drop day_number despite the schema requiring it. An item
+	// without a day lands in "Unscheduled" and defeats the per-day
+	// duplicate check, so nothing from such a call is saved.
+	if n := countMissingDay(params.Items); n > 0 {
+		return json.Marshal(map[string]any{
+			"error":               "missing_day_number",
+			"newly_created_count": 0,
+			"persisted":           false,
+			"message":             fmt.Sprintf("NOTHING WAS ADDED. %d of the items have no day_number of 1 or more. Every item needs day_number (1 = the first day of the trip) and should have order_in_day. Call this tool again with ALL the items, each with its day_number. If the user named no day, choose the day that fits best. Do NOT tell the user you added anything.", n),
+		})
+	}
+
 	// Load existing items for deduplication through the authz-gated
 	// helper so the dedup peek never leaks another user's itinerary
 	// metadata back to the AI (and from there into the response). Dedup
@@ -192,6 +204,8 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		}
 		existing = nil
 	}
+
+	fillMissingOrder(params.Items, existing)
 
 	var created []itineraryItemWithLocation
 	var failed []string
@@ -348,6 +362,40 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		result["failed_items"] = failed
 	}
 	return json.Marshal(result)
+}
+
+func countMissingDay(items []createItineraryItemArg) int {
+	n := 0
+	for _, item := range items {
+		if item.Title != "" && item.DayNumber < 1 {
+			n++
+		}
+	}
+	return n
+}
+
+// fillMissingOrder gives items without order_in_day the next position in
+// their day, after what the day already holds and after any item listed
+// before them.
+func fillMissingOrder(items []createItineraryItemArg, existing []dbgen.ItineraryItem) {
+	last := make(map[int]int)
+	for _, e := range existing {
+		if e.DayNumber.Valid && e.OrderInDay.Valid && int(e.OrderInDay.Int32) > last[int(e.DayNumber.Int32)] {
+			last[int(e.DayNumber.Int32)] = int(e.OrderInDay.Int32)
+		}
+	}
+	for i := range items {
+		if items[i].Title == "" {
+			continue
+		}
+		day := items[i].DayNumber
+		if items[i].OrderInDay < 1 {
+			items[i].OrderInDay = last[day] + 1
+		}
+		if items[i].OrderInDay > last[day] {
+			last[day] = items[i].OrderInDay
+		}
+	}
 }
 
 // normalizeTitle lowercases and collapses whitespace for fuzzy comparison.

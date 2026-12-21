@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -288,6 +289,52 @@ func TestCreateItinerary_AlreadyPresentResponseShape(t *testing.T) {
 	for _, must := range []string{"NOTHING WAS ADDED", "Do NOT tell the user you added"} {
 		if !strings.Contains(msg, must) {
 			t.Errorf("message missing required phrase %q; got %q", must, msg)
+		}
+	}
+}
+
+func TestCreateItineraryTool_Execute_RejectsItemsWithoutDay(t *testing.T) {
+	// A nil tripSvc proves nothing is read or written before the rejection.
+	tool := NewCreateItineraryTool(nil, uuid.New(), uuid.New(), nil)
+	out, err := tool.Execute(context.Background(), json.RawMessage(`{"items":[
+		{"title":"Ride Tram 28","type":"activity","location_name":"Martim Moniz, Lisbon"},
+		{"day_number":1,"title":"Lunch at Tasca do Chico","type":"meal"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Error     string `json:"error"`
+		Persisted bool   `json:"persisted"`
+		Message   string `json:"message"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Error != "missing_day_number" || got.Persisted {
+		t.Errorf("got %+v, want error missing_day_number and persisted=false", got)
+	}
+	if !strings.Contains(got.Message, "1 of the items") {
+		t.Errorf("message does not count the offending items: %q", got.Message)
+	}
+}
+
+func TestFillMissingOrder(t *testing.T) {
+	existing := []dbgen.ItineraryItem{
+		{DayNumber: pgtype.Int4{Int32: 1, Valid: true}, OrderInDay: pgtype.Int4{Int32: 2, Valid: true}},
+		{DayNumber: pgtype.Int4{Valid: false}, OrderInDay: pgtype.Int4{Int32: 9, Valid: true}},
+	}
+	items := []createItineraryItemArg{
+		{DayNumber: 1, Title: "a"},
+		{DayNumber: 2, Title: "b"},
+		{DayNumber: 1, Title: "c", OrderInDay: 7},
+		{DayNumber: 1, Title: "d"},
+		{DayNumber: 2, Title: "e"},
+	}
+	fillMissingOrder(items, existing)
+	want := []int{3, 1, 7, 8, 2}
+	for i, w := range want {
+		if items[i].OrderInDay != w {
+			t.Errorf("item %q: order %d, want %d", items[i].Title, items[i].OrderInDay, w)
 		}
 	}
 }

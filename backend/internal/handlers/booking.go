@@ -833,11 +833,9 @@ func dayNumberForBooking(trip dbgen.Trip, startTime pgtype.Timestamptz, bookingT
 	}
 	loc := time.UTC
 	for _, tz := range []pgtype.Text{bookingTZ, trip.Timezone} {
-		if tz.Valid && tz.String != "" {
-			if l, err := time.LoadLocation(tz.String); err == nil {
-				loc = l
-				break
-			}
+		if l, ok := booking.LoadZone(tz.String); ok {
+			loc = l
+			break
 		}
 	}
 	return dayNumberForDate(trip, startTime.Time.In(loc))

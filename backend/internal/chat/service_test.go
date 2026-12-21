@@ -522,3 +522,36 @@ func TestStripOverlappingPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestItinerarySettled(t *testing.T) {
+	call := func(name string) []ai.ToolCall { return []ai.ToolCall{{ID: "c1", Name: name}} }
+	result := func(content string) []ai.ToolResult { return []ai.ToolResult{{ToolCallID: "c1", Content: content}} }
+	tests := []struct {
+		name    string
+		calls   []ai.ToolCall
+		results []ai.ToolResult
+		want    bool
+	}{
+		{"items saved", call("create_itinerary_items"), result(`{"persisted":true,"newly_created_count":2}`), true},
+		{"all already present", call("create_itinerary_items"), result(`{"status":"nothing_added_already_present","persisted":false}`), true},
+		{"mangled tool name", call("createItineraryItemsItems"), result(`{"persisted":true}`), true},
+		{"rejected call", call("create_itinerary_items"), result(`{"error":"missing_day_number","persisted":false}`), false},
+		{"execution error", call("create_itinerary_items"), result(`{"error": "parse args: bad"}`), false},
+		{"another tool", call("update_trip"), result(`{"persisted":true}`), false},
+		{"call whose result never arrived", call("create_itinerary_items"), nil, false},
+		{
+			"paired by position, not by a repeated ID",
+			[]ai.ToolCall{{Name: "create_itinerary_items"}, {Name: "update_trip"}},
+			[]ai.ToolResult{{Content: `{"error":"missing_day_number"}`}, {Content: `{"persisted":true}`}},
+			false,
+		},
+		{"no calls", nil, nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := itinerarySettled(tt.calls, tt.results); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

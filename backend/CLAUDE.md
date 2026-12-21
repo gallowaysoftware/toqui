@@ -287,7 +287,7 @@ stateDiagram-v2
 ```
 
 - **Selection mode** — No trip selected. Chat-first interface: user describes what they want, AI creates or selects trips via tools (`create_trip`, `select_trip`). The AI matches vague references ("my Greece trip") to existing trips.
-- **Planning mode** — Trip selected, `status=planning`. Talk to personas, build itinerary, add bookings. AI has full trip context (title, description, destination, dates, themes, existing itinerary/bookings, budget) injected as system context.
+- **Planning mode** — Trip selected, `status=planning`. Talk to personas, build itinerary, add bookings. AI has full trip context (title, description, destination, dates, themes, existing itinerary/bookings, budget) injected as system context. Each booking's time is given on its own zone's wall clock with the zone named (date only for date-only bookings), and a flight's legs are listed with their ticket times; companion mode gets the same booking lines.
 - **Companion mode** — Trip started, `status=active`. Location-aware responses. The AI knows you're traveling (not just planning), which changes how personas respond and gates write tools behind an intent classifier (see CompanionGate).
 
 ## Persona System
@@ -310,7 +310,7 @@ The AI in chat has access to tools injected by the handler layer (`internal/hand
 | ------------------------ | --------- | ----------------------------------------------------------------------------------------------------------- | ----------------- |
 | `create_trip`            | selection | Creates a new trip when the user describes travel plans                                                     | `TripCreated`     |
 | `select_trip`            | selection | Matches vague references to existing trips                                                                  | `TripSelected`    |
-| `create_itinerary_items` | all modes | Adds structured day-by-day items (geocoded via Google Geocoding when `GOOGLE_PLACES_API_KEY` is set). In selection mode, uses a deferred trip-ID resolver so an expert can persist items in the same turn as `create_trip`. | `ItineraryUpdate` |
+| `create_itinerary_items` | all modes | Adds structured day-by-day items (geocoded via Google Geocoding when `GOOGLE_PLACES_API_KEY` is set). In selection mode, uses a deferred trip-ID resolver so an expert can persist items in the same turn as `create_trip`. Rejects the whole call (`missing_day_number`, nothing saved) when any item lacks a `day_number` of 1 or more, and numbers items that come without `order_in_day`. | `ItineraryUpdate` |
 | `delete_itinerary_items` | planning, companion | Removes items by ID or fuzzy title match                                                            | —                 |
 | `reorder_itinerary_items`| planning, companion | Moves items to different days/positions                                                             | `ItineraryUpdate` |
 | `update_trip`            | planning, companion | Updates trip title/description/destination countries. **Owner-only**                                | `TripUpdated`     |

@@ -28,12 +28,8 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 	if t, err := time.Parse(time.RFC3339, s); err == nil {
 		return t, true
 	}
-	// "Local" would be the server's zone, which says nothing about the booking.
-	if tz == "" || tz == "Local" {
-		return time.Time{}, false
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
+	loc, ok := LoadZone(tz)
+	if !ok {
 		return time.Time{}, false
 	}
 	for _, layout := range localTimeLayouts {
@@ -47,6 +43,23 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 func bookingTimestamptz(s, tz string) pgtype.Timestamptz {
 	t, ok := parseBookingTime(s, tz)
 	return pgtype.Timestamptz{Time: t, Valid: ok}
+}
+
+// LoadZone loads the IANA zone tz. "Local" is refused: it loads as the
+// server's own zone, which says nothing about a booking.
+func LoadZone(tz string) (*time.Location, bool) {
+	tz = strings.TrimSpace(tz)
+	if tz == "" || tz == "Local" {
+		return nil, false
+	}
+	loc, err := time.LoadLocation(tz)
+	return loc, err == nil
+}
+
+// EndsInAnotherZone reports whether bookings of this type can end in a zone
+// other than the one they start in.
+func EndsInAnotherZone(bookingType string) bool {
+	return crossZoneTypes[bookingType]
 }
 
 // crossZoneTypes end somewhere else, so ParsedBooking.Timezone (where they

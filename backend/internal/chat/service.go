@@ -400,6 +400,42 @@ const (
 	turnTimeout = 90 * time.Second
 )
 
+// calledTool reports whether any call's canonical name (tools.CanonicalToolName,
+// which absorbs provider mangling) contains fragment.
+func calledTool(calls []ai.ToolCall, fragment string) bool {
+	for _, tc := range calls {
+		if strings.Contains(tools.CanonicalToolName(tc.Name), fragment) {
+			return true
+		}
+	}
+	return false
+}
+
+// itinerarySettled reports whether a create_itinerary_items call in this turn
+// left nothing more to save: it persisted items, or found them all present.
+// A rejected or failed call does not count, so a reply that then claims
+// success is still caught as fabricated.
+func itinerarySettled(calls []ai.ToolCall, results []ai.ToolResult) bool {
+	// processOneTurn appends a call and its result together, so they pair by
+	// position; IDs can be empty or repeated on OpenAI-compatible servers.
+	for i, tc := range calls {
+		if i >= len(results) {
+			break
+		}
+		if !strings.Contains(tools.CanonicalToolName(tc.Name), "createitinerary") {
+			continue
+		}
+		var out struct {
+			Persisted bool   `json:"persisted"`
+			Status    string `json:"status"`
+		}
+		if json.Unmarshal([]byte(results[i].Content), &out) == nil && (out.Persisted || out.Status == "nothing_added_already_present") {
+			return true
+		}
+	}
+	return false
+}
+
 // processEventsWithToolLoop handles the AI stream and implements the tool call
 // continuation loop. When the AI stops for tool use, tool results are sent back
 // and the AI continues generating. This loops until the AI produces a final
@@ -413,10 +449,10 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 	// retries fired via user_intent trigger but Gemini didn't comply).
 	// The second retry uses a more imperative tone. Expert and empty-stream
 	// guards remain one-shot since a single retry suffices for those.
-	var fabricationRetries int   // create_itinerary_items missing (max 2)
-	var expertRetried bool       // suggest_expert claimed but not called
-	var emptyStreamRetried bool  // provider returned no events
-	var everCalledItinerary bool // true if create_itinerary_items was called in ANY iteration
+	var fabricationRetries int  // create_itinerary_items missing (max 2)
+	var expertRetried bool      // suggest_expert claimed but not called
+	var emptyStreamRetried bool // provider returned no events
+	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 
 	for iteration := 0; iteration < maxToolLoopIterations; iteration++ {
 		// Stop if the client disconnected.
@@ -497,6 +533,9 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 				"iteration", iteration+1,
 				"tools_called", len(toolCalls),
 			)
+			if itinerarySettled(toolCalls, toolResults) {
+				itineraryDone = true
+			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
 			// and rebuild the system prompt so the expert answers in the same
@@ -508,13 +547,14 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 					if newPersona != nil {
 						aiReq.SystemPrompt = buildPrompt(newPersona)
 						swappedPersona = newPersona
-						// Reset all retry guards so the expert gets a fresh
+						// Reset the retry budgets so the expert gets a fresh
 						// chance to call its own tools without being treated
 						// as a continuation of the previous persona's turn.
+						// itineraryDone survives: saved items stay saved, and
+						// re-prompting the expert would only save them again.
 						fabricationRetries = 0
 						expertRetried = false
 						emptyStreamRetried = false
-						everCalledItinerary = false
 						slog.Info("tool loop: persona swapped mid-turn",
 							"session_id", sessionID,
 							"new_persona_id", newPersona.ID,
@@ -606,18 +646,10 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 		// Check which tools were actually called this turn so the recovery
 		// branches below can distinguish "the AI did the right thing" from
 		// "the AI talked about doing it but didn't".
-		calledCreateItinerary := false
-		calledSuggestExpert := false
-		for _, tc := range toolCalls {
-			lname := strings.ToLower(tc.Name)
-			if strings.Contains(lname, "create_itinerary") {
-				calledCreateItinerary = true
-				everCalledItinerary = true
-			}
-			if strings.Contains(lname, "expert") {
-				calledSuggestExpert = true
-			}
+		if itinerarySettled(toolCalls, toolResults) {
+			itineraryDone = true
 		}
+		calledSuggestExpert := calledTool(toolCalls, "expert")
 
 		// Find the most recent user message in the request so we can detect
 		// the user's intent. Skips system-injected nudges from previous
@@ -666,7 +698,7 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 		// Either trigger fires a retry (up to 2 per turn with escalating
 		// tone). The retry message names the tool explicitly so the AI
 		// can't talk its way out of calling it.
-		if aiReq.Mode == "planning" && fabricationRetries < 2 && !calledCreateItinerary && !everCalledItinerary {
+		if aiReq.Mode == "planning" && fabricationRetries < 2 && !itineraryDone {
 			triggered := ""
 			switch {
 			case impliesItineraryCreation(responseText):
