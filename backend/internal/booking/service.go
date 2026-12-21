@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -169,13 +168,8 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	// booking onto any victim trip UUID by passing it in IngestBooking.
 	// For unattached bookings (tripUUID.Valid == false) the gate is
 	// a no-op — unattached bookings are self-scoped.
-	var startTime, endTime pgtype.Timestamptz
-	if t, err := time.Parse(time.RFC3339, parsed.StartTime); err == nil {
-		startTime = pgtype.Timestamptz{Time: t, Valid: true}
-	}
-	if t, err := time.Parse(time.RFC3339, parsed.EndTime); err == nil {
-		endTime = pgtype.Timestamptz{Time: t, Valid: true}
-	}
+	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
+	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
 
 	booking, err := s.queries.CreateBookingForOwnerOrEditor(ctx, dbgen.CreateBookingForOwnerOrEditorParams{
 		UserID:            userID,
@@ -385,13 +379,8 @@ func (s *Service) tryMergeOrPreserve(
 // predicate miss returns pgx.ErrNoRows; the caller (tryMergeOrPreserve)
 // is responsible for distinguishing that from a true error.
 func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, bookingID uuid.UUID, parsed *ParsedBooking, rawText string) (*dbgen.Booking, error) {
-	var startTime, endTime pgtype.Timestamptz
-	if t, err := time.Parse(time.RFC3339, parsed.StartTime); err == nil {
-		startTime = pgtype.Timestamptz{Time: t, Valid: true}
-	}
-	if t, err := time.Parse(time.RFC3339, parsed.EndTime); err == nil {
-		endTime = pgtype.Timestamptz{Time: t, Valid: true}
-	}
+	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
+	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
 
 	// Type intentionally NOT passed — the SQL no longer mutates type on
 	// merge (see db/queries/bookings.sql MergeBooking comment).
@@ -443,12 +432,12 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 // When either provider string is empty the provider check is skipped so that
 // bookings with no provider field can still be fuzzy-matched by date alone.
 func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking) (dbgen.Booking, bool, error) {
-	startTime, err := time.Parse(time.RFC3339, parsed.StartTime)
-	if err != nil {
+	startTime, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
+	if !ok {
 		// Can't fuzzy-match without a parseable start time. Not an
 		// error — many legitimate bookings have no start time (manual
 		// paste, partial confirmations); the caller proceeds to create.
-		return dbgen.Booking{}, false, nil //nolint:nilerr // missing start_time is a no-fuzzy signal, not a failure
+		return dbgen.Booking{}, false, nil
 	}
 
 	candidate, err := s.queries.FindBookingFuzzy(ctx, dbgen.FindBookingFuzzyParams{
@@ -465,6 +454,14 @@ func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID
 		// fell through and created a duplicate booking, defeating the
 		// dedup feature on flaky-DB conditions.
 		return dbgen.Booking{}, false, err
+	}
+
+	// Two confirmation codes that differ are two bookings, however alike
+	// their brand and dates (two hotels of one chain, two legs on one airline).
+	newCode := strings.TrimSpace(parsed.ConfirmationCode)
+	oldCode := strings.TrimSpace(candidate.ConfirmationCode.String)
+	if newCode != "" && oldCode != "" && !strings.EqualFold(newCode, oldCode) {
+		return dbgen.Booking{}, false, nil
 	}
 
 	// Provider name similarity check: skip when either is empty.
