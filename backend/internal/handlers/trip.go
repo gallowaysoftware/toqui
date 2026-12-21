@@ -475,6 +475,7 @@ func (h *TripHandler) ReorderItineraryItem(ctx context.Context, req *connect.Req
 	if moved.EndTime.Valid {
 		protoItem.EndTime = timestamppb.New(moved.EndTime.Time)
 	}
+	protoItem.Timezone = moved.Timezone.String
 	if moved.EstimatedCostCents.Valid {
 		protoItem.EstimatedCostCents = &moved.EstimatedCostCents.Int64
 	}
@@ -668,6 +669,7 @@ func itineraryToProto(tripID string, items []dbgen.ItineraryItem, coordsMap map[
 		if item.EndTime.Valid {
 			protoItem.EndTime = timestamppb.New(item.EndTime.Time)
 		}
+		protoItem.Timezone = item.Timezone.String
 		if c, ok := coordsMap[item.ID]; ok && (c.Latitude != 0 || c.Longitude != 0) {
 			protoItem.Location = &toquiv1.LatLng{
 				Latitude:  c.Latitude,

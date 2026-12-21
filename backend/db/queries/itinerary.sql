@@ -55,8 +55,8 @@ WHERE trip_id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = $1 AND trips.user_id = $2);
 
 -- name: CreateItineraryItemFromBooking :one
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, sqlc.narg(timezone))
 RETURNING *;
 
 -- name: CreateItineraryItemFromBookingForOwnerOrEditor :one
@@ -69,9 +69,9 @@ RETURNING *;
 --
 -- Parameters: $1=trip_id $2=day_number $3=order_in_day $4=type
 -- $5=title $6=description $7=start_time $8=end_time $9=booking_id
--- $10=caller_user_id
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9
+-- $10=caller_user_id $11=timezone
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, sqlc.narg(timezone)
 FROM trips t
 WHERE t.id = $1
   AND (

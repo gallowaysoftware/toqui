@@ -17,7 +17,10 @@ export function SuggestionChips({ suggestions, onSelect }: SuggestionChipsProps)
   const { colors } = useTheme();
 
   const styles = StyleSheet.create({
-    row: { flexDirection: "row", gap: 8, paddingHorizontal: 16 },
+    // A horizontal ScrollView grows along its parent's main axis by default,
+    // which in a column stretches every chip to the parent's full height.
+    scroll: { flexGrow: 0, alignSelf: "stretch" },
+    row: { flexDirection: "row", gap: 8, paddingHorizontal: 16, flexGrow: 1, justifyContent: "center" },
     chip: {
       flexDirection: "row",
       alignItems: "center",
@@ -41,6 +44,7 @@ export function SuggestionChips({ suggestions, onSelect }: SuggestionChipsProps)
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      style={styles.scroll}
       contentContainerStyle={styles.row}
     >
       {suggestions.map(({ key, icon: Icon, label }) => (

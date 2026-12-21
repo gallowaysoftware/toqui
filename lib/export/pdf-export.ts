@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 import type { Trip, Itinerary } from "@gen/toqui/v1/trip_pb";
 import { getDayColor } from "@/components/map/colors";
+import { formatItemStartTime } from "@/lib/itineraryTime";
 
 function escapeHtml(str: string): string {
   return str
@@ -20,9 +21,7 @@ function buildItineraryHTML(trip: Trip, itinerary: Itinerary): string {
       .slice()
       .sort((a, b) => a.orderInDay - b.orderInDay)
       .map((item) => {
-        const time = item.startTime
-          ? new Date(Number(item.startTime.seconds) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-          : "";
+        const time = formatItemStartTime(item) ?? "";
         return `
           <div style="margin-left:16px;padding:8px 0;border-bottom:1px solid #eee;">
             <div style="display:flex;justify-content:space-between;">

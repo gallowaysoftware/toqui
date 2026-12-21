@@ -177,3 +177,25 @@ func TestDayNumberForDate(t *testing.T) {
 		t.Errorf("no trip start: day %d, want 1", got)
 	}
 }
+
+func TestItemTimezone(t *testing.T) {
+	tests := []struct {
+		name    string
+		hasTime bool
+		tz      string
+		want    pgtype.Text
+	}{
+		{"zone of a timed item", true, "America/Cancun", pgtype.Text{String: "America/Cancun", Valid: true}},
+		{"no time to show", false, "America/Cancun", pgtype.Text{}},
+		{"no zone", true, "", pgtype.Text{}},
+		{"server zone", true, "Local", pgtype.Text{}},
+		{"not a zone", true, "Cancun time", pgtype.Text{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := itemTimezone(tt.hasTime, tt.tz); got != tt.want {
+				t.Errorf("got %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}

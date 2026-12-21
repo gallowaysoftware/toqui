@@ -151,7 +151,7 @@ func TestIngestEmail_ReturnJourneyGetsItsOwnDay(t *testing.T) {
 	}
 
 	rows, err := env.Pool.Query(ctx,
-		"SELECT day_number, title, start_time FROM itinerary_items WHERE booking_id = $1 ORDER BY day_number",
+		"SELECT day_number, title, start_time, COALESCE(timezone, '') FROM itinerary_items WHERE booking_id = $1 ORDER BY day_number",
 		resp.Msg.Bookings[0].Id)
 	if err != nil {
 		t.Fatalf("list items: %v", err)
@@ -160,11 +160,12 @@ func TestIngestEmail_ReturnJourneyGetsItsOwnDay(t *testing.T) {
 		day   int32
 		title string
 		start pgtype.Timestamptz
+		zone  string
 	}
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.day, &it.title, &it.start); err != nil {
+		if err := rows.Scan(&it.day, &it.title, &it.start, &it.zone); err != nil {
 			t.Fatalf("scan: %v", err)
 		}
 		items = append(items, it)
@@ -177,6 +178,9 @@ func TestIngestEmail_ReturnJourneyGetsItsOwnDay(t *testing.T) {
 	}
 	if items[0].day != 1 {
 		t.Errorf("outbound on day %d, want 1", items[0].day)
+	}
+	if items[0].zone != "America/Halifax" || items[1].zone != "America/Cancun" {
+		t.Errorf("zones = %q and %q, want each journey's departure zone", items[0].zone, items[1].zone)
 	}
 	ret := items[1]
 	if ret.day != 9 || ret.title != "Flight CUN → YYG (AC 1373, AC 632)" {

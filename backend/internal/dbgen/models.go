@@ -119,6 +119,7 @@ type ItineraryItem struct {
 	EstimatedCostCents pgtype.Int8        `json:"estimated_cost_cents"`
 	CostCurrency       pgtype.Text        `json:"cost_currency"`
 	BookingID          pgtype.UUID        `json:"booking_id"`
+	Timezone           pgtype.Text        `json:"timezone"`
 }
 
 type ProInterest struct {

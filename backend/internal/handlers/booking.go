@@ -786,6 +786,7 @@ func (h *BookingHandler) autoLinkBookingToItinerary(ctx context.Context, callerI
 		EndTime:     endTime,
 		BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
 		UserID:      callerID,
+		Timezone:    itemTimezone(b.StartTime.Valid, b.Timezone.String),
 	})
 	if createErr != nil {
 		slog.Warn("auto-link booking to itinerary failed", "error", createErr, "booking_id", b.ID, "trip_id", tripID)
@@ -807,6 +808,7 @@ func (h *BookingHandler) autoLinkBookingToItinerary(ctx context.Context, callerI
 			StartTime:   pgtype.Timestamptz{Time: instant, Valid: hasInstant},
 			BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
 			UserID:      callerID,
+			Timezone:    itemTimezone(hasInstant, j[0].DepartureTimezone),
 		})
 		if err != nil {
 			slog.Warn("auto-link later flight journey failed", "error", err, "booking_id", b.ID, "trip_id", tripID)
@@ -814,6 +816,15 @@ func (h *BookingHandler) autoLinkBookingToItinerary(ctx context.Context, callerI
 		}
 		slog.Info("auto-linked later flight journey", "booking_id", b.ID, "trip_id", tripID, "day", day)
 	}
+}
+
+// itemTimezone is the zone an itinerary item's start time is shown in: NULL
+// for an item with no time to show, or a zone this server cannot load.
+func itemTimezone(hasTime bool, tz string) pgtype.Text {
+	if _, ok := booking.LoadZone(tz); !hasTime || !ok {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: strings.TrimSpace(tz), Valid: true}
 }
 
 // dayNumberForBooking maps a booking's start time to a 1-based itinerary
