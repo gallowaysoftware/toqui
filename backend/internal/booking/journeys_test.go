@@ -102,6 +102,15 @@ func TestLaterJourneys(t *testing.T) {
 	}
 }
 
+func TestLaterJourneys_OtherFieldsInAnyShape(t *testing.T) {
+	later := LaterJourneys(flightWithLegs(t, `{"passengers":[{"name":"A","seats":["CUN-YYZ: 09A"]}],"legs":[
+		{"departure_airport":"YYG","arrival_airport":"MEX","departure_time":"2027-03-20T05:00:00","arrival_time":"2027-03-20T11:45:00"},
+		{"departure_airport":"CUN","arrival_airport":"YYG","departure_time":"2027-03-28T14:10:00","arrival_time":"2027-03-29T01:10:00"}]}`))
+	if len(later) != 1 {
+		t.Errorf("later journeys = %+v, want the return", later)
+	}
+}
+
 func TestJourneyDeparture_UTCTimeReadInAirportZone(t *testing.T) {
 	_, hasInstant, local, _ := JourneyDeparture([]FlightLeg{{DepartureTime: "2027-03-28T03:10:00Z", DepartureTimezone: "America/Vancouver"}})
 	if !hasInstant || local.Day() != 27 || local.Hour() != 20 {

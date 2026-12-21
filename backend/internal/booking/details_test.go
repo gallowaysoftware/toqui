@@ -663,3 +663,18 @@ func TestUnmarshalDetails_Transfer(t *testing.T) {
 		t.Errorf("VehicleType: got %q, want %q", td.VehicleType, "Sedan")
 	}
 }
+
+func TestFlightDetails_PassengersAsNamesOrObjects(t *testing.T) {
+	d, err := UnmarshalDetails("flight", []byte(`{"airline":"Air Canada","passengers":[
+		"A B", {"name":"C D","seats":["CUN-YYZ: 09A"]}, {"ticket":"014"}, 7, " "]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd := d.(*FlightDetails)
+	if fd.Airline != "Air Canada" || len(fd.Passengers) != 2 || fd.Passengers[0] != "A B" || fd.Passengers[1] != "C D" {
+		t.Errorf("got airline %q passengers %q", fd.Airline, fd.Passengers)
+	}
+	if _, err := UnmarshalDetails("flight", []byte(`{"passengers":null}`)); err != nil {
+		t.Errorf("null passengers: %v", err)
+	}
+}

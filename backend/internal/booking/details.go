@@ -3,6 +3,7 @@ package booking
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // FlightLeg represents a single segment of a multi-leg flight.
@@ -20,19 +21,49 @@ type FlightLeg struct {
 }
 
 type FlightDetails struct {
-	Airline           string   `json:"airline,omitempty"`
-	FlightNumber      string   `json:"flight_number,omitempty"`
-	DepartureAirport  string   `json:"departure_airport,omitempty"`
-	ArrivalAirport    string   `json:"arrival_airport,omitempty"`
-	DepartureTerminal string   `json:"departure_terminal,omitempty"`
-	ArrivalTerminal   string   `json:"arrival_terminal,omitempty"`
-	Seat              string   `json:"seat,omitempty"`
-	CabinClass        string   `json:"cabin_class,omitempty"`
-	Passengers        []string `json:"passengers,omitempty"`
+	Airline           string         `json:"airline,omitempty"`
+	FlightNumber      string         `json:"flight_number,omitempty"`
+	DepartureAirport  string         `json:"departure_airport,omitempty"`
+	ArrivalAirport    string         `json:"arrival_airport,omitempty"`
+	DepartureTerminal string         `json:"departure_terminal,omitempty"`
+	ArrivalTerminal   string         `json:"arrival_terminal,omitempty"`
+	Seat              string         `json:"seat,omitempty"`
+	CabinClass        string         `json:"cabin_class,omitempty"`
+	Passengers        PassengerNames `json:"passengers,omitempty"`
 	// Legs holds individual segments for multi-leg, connecting, or round-trip
 	// flights. The top-level fields (FlightNumber, DepartureAirport, etc.)
 	// always reflect the first outbound leg for backward compatibility.
 	Legs []FlightLeg `json:"legs,omitempty"`
+}
+
+// PassengerNames reads passengers given either as names or as objects with
+// a name (the parser returns both), so one shape cannot fail the decode of
+// the whole FlightDetails.
+type PassengerNames []string
+
+func (p *PassengerNames) UnmarshalJSON(b []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	names := make([]string, 0, len(raw))
+	for _, r := range raw {
+		var name string
+		if json.Unmarshal(r, &name) != nil {
+			var obj struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(r, &obj) != nil {
+				continue
+			}
+			name = obj.Name
+		}
+		if name = strings.TrimSpace(name); name != "" {
+			names = append(names, name)
+		}
+	}
+	*p = names
+	return nil
 }
 
 type HotelDetails struct {
