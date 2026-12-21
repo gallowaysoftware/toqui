@@ -65,7 +65,7 @@ func IsRoundTrip(b dbgen.Booking) bool {
 	if len(later) == 0 {
 		return false
 	}
-	legs := flightLegs(b)
+	legs := FlightLegs(b)
 	home := strings.ToUpper(strings.TrimSpace(legs[0].DepartureAirport))
 	last := later[len(later)-1]
 	end := strings.ToUpper(strings.TrimSpace(last[len(last)-1].ArrivalAirport))
@@ -75,17 +75,17 @@ func IsRoundTrip(b dbgen.Booking) bool {
 // LaterJourneys returns every journey of a flight booking after the first:
 // the legs its own start time and itinerary day do not cover.
 func LaterJourneys(b dbgen.Booking) [][]FlightLeg {
-	journeys := FlightJourneys(flightLegs(b))
+	journeys := FlightJourneys(FlightLegs(b))
 	if len(journeys) < 2 {
 		return nil
 	}
 	return journeys[1:]
 }
 
-// flightLegs decodes only the legs: the model varies the shape of other
-// fields (passengers as names or as objects), which would fail a decode
-// of the whole FlightDetails.
-func flightLegs(b dbgen.Booking) []FlightLeg {
+// FlightLegs returns a flight booking's segments. It decodes only the legs:
+// the model varies the shape of other fields (passengers as names or as
+// objects), which would fail a decode of the whole FlightDetails.
+func FlightLegs(b dbgen.Booking) []FlightLeg {
 	if b.Type != "flight" || len(b.DetailsJson) == 0 {
 		return nil
 	}
@@ -125,11 +125,25 @@ func JourneyDeparture(j []FlightLeg) (instant time.Time, hasInstant bool, local 
 	}
 	instant, hasInstant = parseBookingTime(first.DepartureTime, first.DepartureTimezone)
 	if hasInstant {
-		if loc, err := time.LoadLocation(first.DepartureTimezone); err == nil && first.DepartureTimezone != "" {
+		if loc, ok := LoadZone(first.DepartureTimezone); ok {
 			local = instant.In(loc)
 		}
 	}
 	return instant, hasInstant, local, hasLocal
+}
+
+// LegClock renders a leg time as the wall clock printed on the ticket,
+// dropping any offset the parser attached: "Tue Mar 23 07:50", or the date
+// alone when the leg has no time of day. It returns "" for an unreadable time.
+func LegClock(s string) string {
+	t, ok := legTime(s)
+	if !ok {
+		return ""
+	}
+	if len(strings.TrimSpace(s)) <= len("2006-01-02") {
+		return t.Format("Mon Jan 2")
+	}
+	return t.Format("Mon Jan 2 15:04")
 }
 
 // legTime reads a leg time as its wall clock, ignoring any offset.

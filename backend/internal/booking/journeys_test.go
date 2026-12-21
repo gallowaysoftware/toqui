@@ -158,3 +158,19 @@ func TestJourneyTitle_NoFlightNumbers(t *testing.T) {
 		t.Errorf("title %q", got)
 	}
 }
+
+func TestLegClock(t *testing.T) {
+	tests := map[string]string{
+		"2027-03-23T07:50:00":       "Tue Mar 23 07:50",
+		"2027-03-23T13:50:00Z":      "Tue Mar 23 13:50",
+		"2027-03-23T11:26:00-05:00": "Tue Mar 23 11:26",
+		"2027-03-23":                "Tue Mar 23",
+		"":                          "",
+		"tomorrow morning":          "",
+	}
+	for in, want := range tests {
+		if got := LegClock(in); got != want {
+			t.Errorf("LegClock(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

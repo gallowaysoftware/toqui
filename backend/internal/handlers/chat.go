@@ -20,6 +20,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/chat"
 	"github.com/gallowaysoftware/toqui/backend/internal/chatstore"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -809,6 +810,89 @@ func sanitizeForPrompt(s string, maxLen int) string {
 	return result
 }
 
+// bookingWhen renders a booking's start and end on the wall clock of the
+// booking's own timezone and names that zone, so the model can answer "what
+// time" without converting. Without a usable zone it says UTC.
+func bookingWhen(b dbgen.Booking) string {
+	if !b.StartTime.Valid {
+		return ""
+	}
+	loc, zone := time.UTC, "UTC"
+	l, zoned := booking.LoadZone(b.Timezone.String)
+	if zoned {
+		loc, zone = l, strings.TrimSpace(b.Timezone.String)
+	}
+	// A booking with only a date is stored as midnight in its zone. Without
+	// a zone nothing is stored date-only, so midnight UTC is a real time.
+	dateOnly := func(t time.Time) bool {
+		return zoned && t.Hour() == 0 && t.Minute() == 0 && t.Second() == 0
+	}
+	format := func(t time.Time) string {
+		if dateOnly(t) {
+			return t.Format("Mon Jan 2 2006")
+		}
+		return t.Format("Mon Jan 2 2006 15:04")
+	}
+	start := b.StartTime.Time.In(loc)
+	suffix := ", " + zone + " time"
+	if !b.EndTime.Valid {
+		return format(start) + suffix
+	}
+	end := b.EndTime.Time.In(loc)
+	sameDay := end.Year() == start.Year() && end.YearDay() == start.YearDay()
+	switch {
+	case booking.EndsInAnotherZone(b.Type):
+		if legsGiveArrival(b) {
+			return format(start) + suffix
+		}
+		// Such an end is only ever stored from a full instant, so midnight
+		// here is a real time.
+		return format(start) + suffix + "; ends " + end.Format("Mon Jan 2 2006 15:04") + " on that same clock, which may not be the local time where it ends"
+	case !sameDay:
+		return format(start) + " to " + format(end) + suffix
+	case dateOnly(end):
+		return format(start) + suffix
+	default:
+		return format(start) + " to " + end.Format("15:04") + suffix
+	}
+}
+
+func legsGiveArrival(b dbgen.Booking) bool {
+	for _, l := range booking.FlightLegs(b) {
+		if booking.LegClock(l.ArrivalTime) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+const maxLegsInPrompt = 8
+
+// bookingLegs lists a flight's segments so the model can see arrivals,
+// connections and the return journey, none of which the booking's own start
+// time covers.
+func bookingLegs(b dbgen.Booking) string {
+	var parts []string
+	for _, l := range booking.FlightLegs(b) {
+		if l.FlightNumber == "" && l.DepartureAirport == "" && l.ArrivalAirport == "" {
+			continue
+		}
+		if len(parts) == maxLegsInPrompt {
+			parts = append(parts, "...")
+			break
+		}
+		part := fmt.Sprintf("%s %s to %s", l.FlightNumber, l.DepartureAirport, l.ArrivalAirport)
+		if dep := booking.LegClock(l.DepartureTime); dep != "" {
+			part += " departs " + dep
+		}
+		if arr := booking.LegClock(l.ArrivalTime); arr != "" {
+			part += " arrives " + arr
+		}
+		parts = append(parts, sanitizeForPrompt(part, 120))
+	}
+	return strings.Join(parts, "; ")
+}
+
 // buildTripContext returns system prompt context for planning/companion mode:
 // the trip's metadata so the AI knows what it's helping with.
 func buildTripContext(title, description, destinationCountry string, destinationCountries []string, startDate, endDate, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string) string {
@@ -937,12 +1021,8 @@ func buildTripContext(title, description, destinationCountry string, destination
 			if b.Provider.Valid && b.Provider.String != "" {
 				fmt.Fprintf(&sb, " [%s]", sanitizeForPrompt(b.Provider.String, 100))
 			}
-			if b.StartTime.Valid {
-				fmt.Fprintf(&sb, " (%s", b.StartTime.Time.Format("Jan 2"))
-				if b.EndTime.Valid {
-					fmt.Fprintf(&sb, " to %s", b.EndTime.Time.Format("Jan 2"))
-				}
-				sb.WriteString(")")
+			if when := bookingWhen(b); when != "" {
+				fmt.Fprintf(&sb, " (%s)", when)
 			}
 			if b.ConfirmationCode.Valid && b.ConfirmationCode.String != "" {
 				fmt.Fprintf(&sb, " Confirmation: %s", sanitizeForPrompt(b.ConfirmationCode.String, 50))
@@ -963,13 +1043,16 @@ func buildTripContext(title, description, destinationCountry string, destination
 					var extras []string
 					for _, key := range []string{"airline", "flight_number", "hotel_name", "room_type", "check_in_time", "check_out_time", "meeting_point", "notes"} {
 						if v, ok := details[key]; ok && v != nil && fmt.Sprintf("%v", v) != "" {
-							extras = append(extras, fmt.Sprintf("%s: %v", key, v))
+							extras = append(extras, fmt.Sprintf("%s: %s", key, sanitizeForPrompt(fmt.Sprintf("%v", v), 200)))
 						}
 					}
 					if len(extras) > 0 {
 						fmt.Fprintf(&sb, " | %s", strings.Join(extras, ", "))
 					}
 				}
+			}
+			if legs := bookingLegs(b); legs != "" {
+				fmt.Fprintf(&sb, "\n    Flight legs, each in its airport's local time: %s", legs)
 			}
 			// Include truncated raw source for bookings so AI can answer
 			// detailed questions (terminal, check-in time, etc.)
