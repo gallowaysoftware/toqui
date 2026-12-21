@@ -138,6 +138,12 @@ type Config struct {
 	IMAPMailbox      string        // default "INBOX"
 	IMAPPollInterval time.Duration // default 60s
 	IMAPTLS          bool          // default true; false only for local/testing
+
+	// Resend inbound-email webhook, an alternative to IMAP for booking
+	// import. Enabled when ResendAPIKey (above) and the signing secret are
+	// both set; the key must be allowed to read received emails.
+	ResendWebhookSecret    string
+	ResendRequireDMARCPass bool
 }
 
 // Load builds a Config using the three-layer loading strategy:
@@ -199,6 +205,8 @@ func Load() (*Config, error) {
 		IMAPMailbox:              getEnv("IMAP_MAILBOX", "INBOX"),
 		IMAPPollInterval:         getEnvDuration("IMAP_POLL_INTERVAL", 60*time.Second),
 		IMAPTLS:                  getEnvBool("IMAP_TLS", true),
+		ResendWebhookSecret:      strings.TrimSpace(os.Getenv("RESEND_WEBHOOK_SECRET")),
+		ResendRequireDMARCPass:   getEnvBool("RESEND_REQUIRE_DMARC_PASS", true),
 	}
 
 	// Layer 3: resolve gcsm:// references

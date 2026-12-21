@@ -97,6 +97,12 @@ services:
       IMAP_MAILBOX: "${IMAP_MAILBOX:-}"
       IMAP_POLL_INTERVAL: "${IMAP_POLL_INTERVAL:-}"
       IMAP_TLS: "${IMAP_TLS:-}"
+      # Or by webhook, through Resend inbound (see DEPLOYMENT.md). The key
+      # also enables outbound welcome/invite emails from EMAIL_FROM.
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      RESEND_WEBHOOK_SECRET: "${RESEND_WEBHOOK_SECRET:-}"
+      RESEND_REQUIRE_DMARC_PASS: "${RESEND_REQUIRE_DMARC_PASS:-}"
+      EMAIL_FROM: "${EMAIL_FROM:-}"
       # Optional web search for the chat AI. Uncomment the `searxng` service
       # below (or point at your own instance) and set SEARXNG_URL, or supply
       # Google Custom Search keys. Blank = graceful "no web access".

@@ -42,7 +42,7 @@ func (f *fakeIngester) IngestEmail(ctx context.Context, req *connect.Request[toq
 }
 
 func newPoller(users userLookup, ing emailIngester) *Poller {
-	return &Poller{cfg: IMAPConfig{Mailbox: "INBOX"}, users: users, ingester: ing}
+	return &Poller{cfg: IMAPConfig{Mailbox: "INBOX"}, importer: NewImporter(users, ing)}
 }
 
 const sampleEmail = "From: traveler@example.com\r\n" +
