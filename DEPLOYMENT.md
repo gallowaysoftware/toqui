@@ -221,7 +221,8 @@ SEARXNG_URL=http://searxng:8080
 ```
 
 Point `SEARXNG_URL` at an existing instance (e.g. one already on your server)
-instead if you have one.
+instead if you have one. If that instance sits behind an authenticating proxy,
+set `SEARXNG_TOKEN`; it is sent as `Authorization: Bearer <token>`.
 
 **Google Custom Search (hosted).** Set `GOOGLE_CUSTOM_SEARCH_API_KEY` +
 `GOOGLE_CUSTOM_SEARCH_CX` (and `SEARCH_PROVIDER=google`, or leave it blank to

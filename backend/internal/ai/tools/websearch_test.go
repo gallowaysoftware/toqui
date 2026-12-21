@@ -52,7 +52,7 @@ func TestWebSearch_SearXNGBackend(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tool := NewWebSearchSearXNG(srv.URL)
+	tool := NewWebSearchSearXNG(srv.URL, "")
 	raw, err := tool.Execute(context.Background(), json.RawMessage(`{"query":"paris landmarks"}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
@@ -88,7 +88,7 @@ func TestWebSearch_SearXNGCapsResults(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	raw, err := NewWebSearchSearXNG(srv.URL).Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
+	raw, err := NewWebSearchSearXNG(srv.URL, "").Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestWebSearch_SearXNGTrailingSlashTrimmed(t *testing.T) {
 	defer srv.Close()
 
 	// Pass a base URL with a trailing slash — the tool must not produce //search.
-	_, err := NewWebSearchSearXNG(srv.URL+"/").Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
+	_, err := NewWebSearchSearXNG(srv.URL+"/", "").Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
 	if err != nil {
 		t.Fatalf("execute: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestWebSearch_BackendFailureDegradesGracefully(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	raw, err := NewWebSearchSearXNG(srv.URL).Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
+	raw, err := NewWebSearchSearXNG(srv.URL, "").Execute(context.Background(), json.RawMessage(`{"query":"x"}`))
 	if err != nil {
 		t.Fatalf("backend failure returned a Go error: %v", err)
 	}
@@ -210,5 +210,23 @@ func TestPlaceLookup_BackendFailureDegradesGracefully(t *testing.T) {
 	}
 	if payload["status"] != "no_place_data" {
 		t.Errorf("status = %v, want no_place_data", payload["status"])
+	}
+}
+
+func TestWebSearch_SearXNGBearerToken(t *testing.T) {
+	cases := map[string]string{"": "", "s3cret": "Bearer s3cret"}
+	for token, want := range cases {
+		var got string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got = r.Header.Get("Authorization")
+			_, _ = w.Write([]byte(`{"results":[]}`))
+		}))
+		if _, err := NewWebSearchSearXNG(srv.URL, token).Execute(context.Background(), json.RawMessage(`{"query":"x"}`)); err != nil {
+			t.Fatalf("token %q: execute: %v", token, err)
+		}
+		srv.Close()
+		if got != want {
+			t.Errorf("token %q: Authorization = %q, want %q", token, got, want)
+		}
 	}
 }

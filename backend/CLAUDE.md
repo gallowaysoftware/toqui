@@ -240,6 +240,7 @@ Config loads in three layers via `internal/config/`:
 | `ANTHROPIC_API_KEY` | (none) | Claude API key |
 | `OPENAI_API_KEY` | (none) | Key for OpenAI or any OpenAI-compatible endpoint |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Point at Ollama (`http://host:11434/v1`), OpenRouter, vLLM, LM Studio, etc. |
+| `OPENAI_EXTRA_BODY` | (none) | JSON object added to every OpenAI request, e.g. `{"chat_template_kwargs":{"enable_thinking":false}}` for a local reasoning model. `max_tokens`/`temperature` here override every call's own budget (including 4-token classifier calls). May not set `model`/`messages`/`stream`/`stream_options`/`tools`/`tool_choice`/`n`; invalid JSON stops startup when `OPENAI_API_KEY` is set |
 | `AI_MODEL_FAST/SMART/BEST` | see Models table | Claude model overrides |
 | `AI_GEMINI_MODEL_FAST/SMART/BEST` | see Models table | Gemini model overrides |
 | `OPENAI_MODEL_FAST/SMART/BEST` | `gpt-4o-mini` / `gpt-4o` / `gpt-4o` | OpenAI-compatible model overrides |
@@ -253,6 +254,7 @@ Config loads in three layers via `internal/config/`:
 | `GOOGLE_REDIRECT_URI` | `http://localhost:8090/auth/google/callback` | OAuth redirect URI |
 | `SEARCH_PROVIDER` | (auto) | `web_search` backend: `searxng` \| `google` \| blank (auto: SearXNG if `SEARXNG_URL` set, else Google if its keys set, else stub) |
 | `SEARXNG_URL` | (none) | SearXNG instance URL for `web_search` (needs its JSON format enabled) |
+| `SEARXNG_TOKEN` | (none) | Sent as `Authorization: Bearer` to `SEARXNG_URL`, for an instance behind an authenticating proxy |
 | `GOOGLE_CUSTOM_SEARCH_API_KEY` / `GOOGLE_CUSTOM_SEARCH_CX` | (none) | Google Custom Search backend for `web_search`; without a backend the tool is a stub returning `no_web_access` |
 | `GOOGLE_PLACES_API_KEY` | (none) | Backs `nearby_places`, `place_lookup`, and itinerary-item geocoding; `place_lookup` is a graceful stub without it |
 | `FRONTEND_URL` | `http://localhost:3000` | Primary CORS origin + OAuth redirect target + guide CTA URL |

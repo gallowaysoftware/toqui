@@ -74,6 +74,9 @@ services:
       AI_PROVIDER: openai
       OPENAI_API_KEY: vibe-local
       OPENAI_BASE_URL: ${HUM_URL:?set HUM_URL in .env}/v1
+      # Reasoning models return empty content on small budgets unless thinking
+      # is off: {"chat_template_kwargs":{"enable_thinking":false}}
+      OPENAI_EXTRA_BODY: ${OPENAI_EXTRA_BODY:-}
       # Swap-safe tier mapping (topology.md UC3): all three tiers → one
       # co-resident tools def so a tool-loop turn never swap-storms a cell.
       OPENAI_MODEL_FAST: ${TOQUI_MODEL:-qwen3.6-27b-tools}
@@ -84,6 +87,8 @@ services:
       ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:?set ALLOWED_EMAIL_DOMAINS in .env}
       # 0 = keep chat forever (personal deploy).
       CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-0}
+      SEARXNG_URL: ${SEARXNG_URL:-}
+      SEARXNG_TOKEN: ${SEARXNG_TOKEN:-}
       # Single sign-on via your existing Authelia (or any OIDC provider).
       # Leave OIDC_ISSUER unset for email+password only. When set, a "Sign in
       # with <name>" button appears. Authelia asserts email_verified, so the

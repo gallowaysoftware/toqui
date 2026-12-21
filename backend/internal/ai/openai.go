@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -31,10 +32,11 @@ const openAIDefaultBaseURL = "https://api.openai.com/v1"
 // self-hosters can target OpenRouter, Ollama (http://host:11434/v1), vLLM,
 // LM Studio, Together AI, etc. without code changes.
 type OpenAIProvider struct {
-	apiKey  string
-	baseURL string
-	model   string
-	client  *http.Client
+	apiKey    string
+	baseURL   string
+	model     string
+	extraBody map[string]any
+	client    *http.Client
 }
 
 // NewOpenAIProvider creates a provider talking to ${baseURL}/chat/completions.
@@ -51,6 +53,38 @@ func NewOpenAIProvider(apiKey, baseURL string) *OpenAIProvider {
 		model:   openAIModels[ModelTierSmart],
 		client:  &http.Client{Timeout: 5 * time.Minute},
 	}
+}
+
+// openAIReservedKeys are request fields the provider builds itself; letting
+// OPENAI_EXTRA_BODY replace them would break streaming or tool dispatch
+// (n > 1 interleaves choices, which processStream does not separate).
+var openAIReservedKeys = []string{"model", "messages", "stream", "stream_options", "tools", "tool_choice", "n"}
+
+// ParseOpenAIExtraBody parses OPENAI_EXTRA_BODY: a JSON object whose fields
+// are added to every /chat/completions request, for server-specific knobs
+// such as {"chat_template_kwargs":{"enable_thinking":false}}. Empty input
+// yields nil.
+func ParseOpenAIExtraBody(raw string) (map[string]any, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var extra map[string]any
+	if err := json.Unmarshal([]byte(raw), &extra); err != nil {
+		return nil, fmt.Errorf("OPENAI_EXTRA_BODY must be a JSON object: %w", err)
+	}
+	for _, k := range openAIReservedKeys {
+		if _, ok := extra[k]; ok {
+			return nil, fmt.Errorf("OPENAI_EXTRA_BODY may not set %q", k)
+		}
+	}
+	return extra, nil
+}
+
+// WithExtraBody sets fields added to every request body. They override the
+// provider's own max_tokens and temperature, but never a reserved key.
+func (o *OpenAIProvider) WithExtraBody(extra map[string]any) *OpenAIProvider {
+	o.extraBody = extra
+	return o
 }
 
 func (o *OpenAIProvider) Name() string {
@@ -269,6 +303,12 @@ func (o *OpenAIProvider) buildRequest(req *ChatRequest) map[string]any {
 		}
 		body["tools"] = tools
 		body["tool_choice"] = "auto"
+	}
+
+	for k, v := range o.extraBody {
+		if !slices.Contains(openAIReservedKeys, k) {
+			body[k] = v
+		}
 	}
 
 	return body
