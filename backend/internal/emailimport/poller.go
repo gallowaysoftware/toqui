@@ -3,7 +3,6 @@ package emailimport
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"log/slog"
 	"net"
 	"strconv"
@@ -12,12 +11,9 @@ import (
 	"connectrpc.com/connect"
 	"github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
-	"github.com/jackc/pgx/v5"
 
 	toquiv1 "github.com/gallowaysoftware/toqui/backend/gen/toqui/v1"
-	"github.com/gallowaysoftware/toqui/backend/internal/auth"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
-	"github.com/gallowaysoftware/toqui/backend/internal/email"
 )
 
 // IMAPConfig configures the booking-import poller.
@@ -70,8 +66,7 @@ const maxIngestAttempts = 5
 // no service-to-service auth — enabled only when IMAP creds are configured.
 type Poller struct {
 	cfg      IMAPConfig
-	users    userLookup
-	ingester emailIngester
+	importer *Importer
 
 	// attempts tracks transient-failure counts per message UID across
 	// cycles, so a message that never succeeds is eventually dead-lettered.
@@ -89,7 +84,7 @@ func NewPoller(cfg IMAPConfig, users userLookup, ingester emailIngester) *Poller
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 60 * time.Second
 	}
-	return &Poller{cfg: cfg, users: users, ingester: ingester, attempts: map[imap.UID]int{}}
+	return &Poller{cfg: cfg, importer: NewImporter(users, ingester), attempts: map[imap.UID]int{}}
 }
 
 // Start runs the poll loop until ctx is cancelled. Callers run it in a
@@ -222,47 +217,10 @@ func (p *Poller) finish(c *imapclient.Client, conn net.Conn, uid imap.UID, seen 
 	delete(p.attempts, uid)
 }
 
-// processMessage routes one raw message to its sender's account and ingests
-// it. It returns whether the message should be marked \Seen: true on
-// success or a permanent rejection (unknown sender, unroutable, empty body),
-// false on a transient failure so a later cycle retries. It's separated from
-// the IMAP transport so it can be unit-tested without a mail server.
+// processMessage imports one raw message and reports whether to mark it
+// \Seen: yes unless the failure was transient.
 func (p *Poller) processMessage(ctx context.Context, raw []byte) (markSeen bool) {
-	parsed := email.Parse(string(raw))
-	if parsed.FromAddress == "" {
-		slog.Warn("imap: message has no From address, skipping")
-		return true // unroutable — don't retry forever
-	}
-
-	user, err := p.users.GetUserByEmail(ctx, parsed.FromAddress)
-	if errors.Is(err, pgx.ErrNoRows) {
-		slog.Info("imap: sender is not a Toqui user, skipping", "from", pseudonymize(parsed.FromAddress))
-		return true // unknown sender — don't retry forever
-	}
-	if err != nil {
-		slog.Error("imap: user lookup failed", "error", err)
-		return false // transient DB error — retry next cycle
-	}
-
-	authCtx := auth.ContextWithUserID(ctx, user.ID)
-	_, err = p.ingester.IngestEmail(authCtx, connect.NewRequest(&toquiv1.IngestEmailRequest{
-		RawEmail: string(raw),
-	}))
-	if err == nil {
-		slog.Info("imap: imported booking from forwarded email", "user_id", user.ID)
-		return true
-	}
-
-	switch connect.CodeOf(err) {
-	case connect.CodeInvalidArgument, connect.CodePermissionDenied:
-		// Nothing parseable, or not allowed — permanent for this message.
-		slog.Warn("imap: message rejected, marking seen", "user_id", user.ID, "code", connect.CodeOf(err).String())
-		return true
-	default:
-		// AI provider down, DB blip, etc. — leave unseen to retry.
-		slog.Error("imap: ingest failed (transient), will retry", "user_id", user.ID, "error", err)
-		return false
-	}
+	return p.importer.Import(ctx, raw) != Retry
 }
 
 func (p *Poller) markSeen(c *imapclient.Client, conn net.Conn, uid imap.UID) {

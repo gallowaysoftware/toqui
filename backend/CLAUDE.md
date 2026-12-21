@@ -90,14 +90,14 @@ There is no Firestore. Chat persistence moved to Postgres (`internal/chatstore`,
 | `internal/requestid/`   | Request ID middleware — generates unique IDs, sets `X-Request-ID`                         |
 | `internal/telemetry/`   | Optional OpenTelemetry init + HTTP metrics middleware (no-op without OTLP endpoint)       |
 | `internal/email/`       | Resend API client — outbound transactional email (welcome, collaboration invites; skipped when `RESEND_API_KEY` unset) — plus `Parse()`, an inbound RFC 822 / MIME → plain-text extractor (multipart, quoted-printable/base64, HTML-strip) used by `IngestEmail`. |
-| `internal/emailimport/` | (1) `ResolveTrip` — which trip an imported booking email attaches to (subject title-match → most-recent planning → most-recent any → unattached); (2) `Poller` — opt-in in-process IMAP background job (mirrors `internal/lifecycle` Jobs) that watches a forwarding mailbox, matches each message to its sender's account, and ingests via the `IngestEmail` handler. Enabled only when `IMAP_HOST`+`IMAP_USERNAME`+`IMAP_PASSWORD` are set. |
+| `internal/emailimport/` | (1) `ResolveTrip` — which trip an imported booking email attaches to (subject title-match → most-recent planning → most-recent any → unattached); (2) `Importer` — matches a raw message's `From` to an account and ingests it via the `IngestEmail` handler; shared by (3) and (4); (3) `Poller` — opt-in in-process IMAP background job (mirrors `internal/lifecycle` Jobs) that watches a forwarding mailbox. Enabled only when `IMAP_HOST`+`IMAP_USERNAME`+`IMAP_PASSWORD` are set; (4) `ResendWebhook` — opt-in `POST /webhooks/resend/inbound` for Resend's `email.received` events: verifies the Svix signature, dedupes on `svix-id`, answers 202, and a background worker fetches the email and, on a DMARC pass (by default), downloads the raw MIME and imports it. Enabled when `RESEND_API_KEY`+`RESEND_WEBHOOK_SECRET` are set. |
 | `internal/integration/` | Integration test suite (build tag: `integration`)                                         |
 | `tests/agentic/`        | Agentic test personas, booking artifacts, baselines, report schema                        |
 | `tests/bruno/`          | Bruno HTTP client collections for manual API testing                                      |
 | `proto/toqui/v1/`       | Protobuf service definitions (7 files, 6 services, 36 RPCs)                               |
 | `gen/toqui/v1/`         | Generated Go proto code (regenerate: `make proto`)                                        |
 
-Deleted in the SaaS-to-OSS transition (do not reference): `internal/payment`, `internal/subscription`, `internal/tier`, `internal/usage`, waitlist, referral, admin routes, age gate, consents, the Resend inbound-email webhook, and Firestore.
+Deleted in the SaaS-to-OSS transition (do not reference): `internal/payment`, `internal/subscription`, `internal/tier`, `internal/usage`, waitlist, referral, admin routes, age gate, consents, the SaaS-era `/webhooks/email/inbound` route, and Firestore. (`/webhooks/resend/inbound` is its opt-in self-host replacement.)
 
 ### Services (proto/toqui/v1/)
 
@@ -265,7 +265,9 @@ Config loads in three layers via `internal/config/`:
 | `IMAP_MAILBOX` / `IMAP_POLL_INTERVAL` / `IMAP_TLS` | `INBOX` / `60s` / `true` | Poller mailbox, cadence, and TLS toggle (`false` only for a local plaintext test server). |
 | `LLM_CACHE_ENABLED` | `true` | LLM response cache for popular destination intros |
 | `LLM_CACHE_TTL` | `1h` | Response cache TTL |
-| `RESEND_API_KEY` | (none) | Outbound transactional email (welcome, collab invites). Unset = emails skipped |
+| `RESEND_API_KEY` | (none) | Outbound transactional email (welcome, collab invites). Unset = emails skipped. Also the key the inbound webhook reads received emails with, which needs a full-access key |
+| `RESEND_WEBHOOK_SECRET` | (none) | `whsec_…` signing secret of a Resend receiving webhook pointed at `/webhooks/resend/inbound`. With `RESEND_API_KEY`, enables webhook booking import; a malformed secret stops startup |
+| `RESEND_REQUIRE_DMARC_PASS` | `true` | Webhook import takes only mail whose DMARC verdict is `pass`, the one check that binds `From` to the sender. `false` rejects only `dmarc=fail` and `spf=fail` without a DKIM pass, so a forged `From` on a domain with no DMARC record is imported |
 | `EMAIL_FROM` | `Toqui <hello@toqui.travel>` | From address for outbound emails |
 | `GCS_EXPORT_BUCKET` | (none) | GCS bucket for GDPR exports (empty = local filesystem) |
 | `EXPORT_LOCAL_DIR` | `/tmp/toqui-exports` | Local export directory when GCS is not configured |
@@ -548,7 +550,10 @@ The Dockerfile produces a distroless image with two binaries:
 ### Debug (local only)
 - `GET /debug/pprof/*` — disabled outside `TARGET_ENV=local`
 
-The waitlist, referral, usage, checkout, subscription, admin, and inbound-email-webhook routes no longer exist.
+### Webhooks
+- `POST /webhooks/resend/inbound` — Resend `email.received` events for booking import (`internal/emailimport`); registered only when `RESEND_API_KEY`+`RESEND_WEBHOOK_SECRET` are set. Svix-signed; answers 202 and imports in the background.
+
+The waitlist, referral, usage, checkout, subscription and admin routes no longer exist.
 
 ### Destination Guides Generator (`cmd/genguides`)
 
@@ -571,7 +576,7 @@ Request → [otelhttp*] → recovery → requestID → requestLogging → securi
 - **CORS**: strict allowlist (`CORS_ALLOWED_ORIGINS`, falling back to `FRONTEND_URL`), echoes matched origin with `Access-Control-Allow-Credentials: true`
 - **Cookie auth**: bridges `toqui_access` cookie → `Authorization: Bearer`; passthrough if the header is already present
 - **IP rate limit**: 120 req/min sustained, burst 20, all routes; runs after cookieAuth so authenticated requests can be keyed by identity instead of spoofable `X-Forwarded-For`
-- **CSRF**: Origin/Referer validation on POST/PUT/DELETE/PATCH against the CORS allowlist; rejections logged via slog. The `/webhooks/` prefix is exempt but no webhook routes currently exist. Non-browser clients (no Origin/Referer) pass through.
+- **CSRF**: Origin/Referer validation on POST/PUT/DELETE/PATCH against the CORS allowlist; rejections logged via slog. The `/webhooks/` prefix is exempt; its one route, `/webhooks/resend/inbound`, checks a Svix signature instead. Non-browser clients (no Origin/Referer) pass through.
 - **Request body limits**: REST POST handlers use `http.MaxBytesReader` (1MB)
 
 ### JWT Token Types

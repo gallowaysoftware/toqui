@@ -201,6 +201,49 @@ Notes:
   that users forward to, filtered into a dedicated folder — set
   `IMAP_MAILBOX` to that folder.
 
+### Receiving by webhook (Resend inbound)
+
+Instead of a mailbox, [Resend](https://resend.com) can receive mail for a
+domain and notify Toqui. No mailbox credentials are involved, and a
+forwarded confirmation is imported within seconds.
+
+1. In Resend, add a domain, e.g. `in.example.com` (a subdomain leaves your
+   main mail untouched), and enable receiving on it: add the MX record
+   Resend shows. To also send Toqui's welcome and invite emails from it,
+   add the SPF and DKIM records Resend shows for sending.
+2. Create a webhook for the `email.received` event pointing at
+   `https://<your API host>/webhooks/resend/inbound`, and copy its
+   `whsec_…` signing secret.
+3. Set on the backend:
+
+```
+RESEND_API_KEY=re_...             # full access: it reads received emails
+RESEND_WEBHOOK_SECRET=whsec_...
+RESEND_REQUIRE_DMARC_PASS=true    # default
+EMAIL_FROM=Toqui <toqui@in.example.com>
+```
+
+Users then forward confirmations to any address at that domain, and the
+same `From` matching applies. Unlike IMAP, the sender is authenticated:
+Resend reports SPF, DKIM and DMARC for each message, and by default Toqui
+imports only mail whose **DMARC** verdict is `pass`. SPF and DKIM on their
+own vouch for the sending server and the signing domain, not the `From`
+header; only DMARC ties them to it. So each user's email domain must
+publish a DMARC record (Gmail and Outlook.com do; a Google Workspace or
+custom domain needs SPF or DKIM aligned with it, plus a `_dmarc` TXT
+record). `RESEND_REQUIRE_DMARC_PASS=false` drops that requirement and
+rejects only outright failures, which lets a forged `From` on a domain
+without DMARC through.
+
+`RESEND_API_KEY` also enables Toqui's outbound welcome and invite emails,
+sent from `EMAIL_FROM`. Leave `EMAIL_FROM` unset and they go out as
+`hello@toqui.travel`, which Resend will refuse for your account.
+
+Toqui answers each delivery at once and imports it in the background. It
+retries transient failures (Resend or AI provider down) a few times, then
+logs and drops the message. Imports still queued when the backend stops are
+lost. Replay any dropped event from Resend's dashboard.
+
 ---
 
 ## Optional: web search for the AI
@@ -255,7 +298,9 @@ docker compose exec postgres pg_dump -U toqui toqui > backup.sql
 The AGPL build has no third-party telemetry: no PostHog, no Sentry,
 no Google Analytics. Errors go to stdout/stderr; logs are yours.
 The AI provider you choose is the only third party that sees user
-content (per their own terms).
+content (per their own terms), unless you enable Resend: then Resend also
+handles outbound emails and, with the inbound webhook, the forwarded
+booking emails.
 
 If you re-add analytics, the AGPL obligates you to publish those
 modifications. That's the point — the privacy story is enforceable

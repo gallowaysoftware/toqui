@@ -88,6 +88,11 @@ services:
       # 0 = keep chat forever (personal deploy).
       CHAT_RETENTION_DAYS: ${CHAT_RETENTION_DAYS:-0}
       SEARXNG_URL: ${SEARXNG_URL:-}
+      # Booking import by webhook (DEPLOYMENT.md, Resend inbound).
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_WEBHOOK_SECRET: ${RESEND_WEBHOOK_SECRET:-}
+      RESEND_REQUIRE_DMARC_PASS: ${RESEND_REQUIRE_DMARC_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
       SEARXNG_TOKEN: ${SEARXNG_TOKEN:-}
       # Single sign-on via your existing Authelia (or any OIDC provider).
       # Leave OIDC_ISSUER unset for email+password only. When set, a "Sign in

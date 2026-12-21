@@ -445,6 +445,26 @@ func main() {
 
 	// Health checks (public, no auth — for load balancer probes)
 	healthHandler := handlers.NewHealthHandler(pool, startTime)
+	// Resend inbound-email webhook — opt-in booking import. Under /webhooks/,
+	// so CSRF-exempt; it authenticates by signature instead.
+	var resendWebhook *emailimport.ResendWebhook
+	if cfg.ResendAPIKey != "" && cfg.ResendWebhookSecret != "" {
+		wh, err := emailimport.NewResendWebhook(emailimport.ResendConfig{
+			APIKey:           cfg.ResendAPIKey,
+			WebhookSecret:    cfg.ResendWebhookSecret,
+			RequireDMARCPass: cfg.ResendRequireDMARCPass,
+		}, emailimport.NewImporter(queries, bookingHandler))
+		if err != nil {
+			slog.Error("invalid Resend config", "error", err)
+			os.Exit(1)
+		}
+		resendWebhook = wh
+		mux.Handle("/webhooks/resend/inbound", resendWebhook)
+		slog.Info("resend inbound webhook enabled", "path", "/webhooks/resend/inbound")
+	} else {
+		slog.Info("resend inbound webhook disabled (RESEND_API_KEY/RESEND_WEBHOOK_SECRET not both set)")
+	}
+
 	mux.HandleFunc("/health", healthHandler.HandleHealth)
 	mux.HandleFunc("/ready", healthHandler.HandleReadiness)
 
@@ -564,7 +584,7 @@ func main() {
 	}
 
 	// CSRF protection — validate Origin/Referer on state-changing requests.
-	// Webhooks are exempt (they use ECDSA signature verification).
+	// Webhooks are exempt; each verifies its own signature.
 	csrfProtected := csrf.Middleware(mux, corsOrigins, []string{"/webhooks/"})
 
 	// Middleware chain: recovery → request ID → request logging → security headers → CORS → cookie auth → IP rate limit → CSRF → metrics → handler
@@ -617,6 +637,9 @@ func main() {
 		go poller.Start(jobsCtx)
 	} else {
 		slog.Info("imap booking-import poller disabled (IMAP_HOST/USERNAME/PASSWORD not all set)")
+	}
+	if resendWebhook != nil {
+		go resendWebhook.Start(jobsCtx)
 	}
 
 	// Graceful shutdown
