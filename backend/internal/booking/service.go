@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -41,6 +43,7 @@ type bookingQueries interface {
 	// are best-effort — failures here log a warning but do not fail the
 	// ingest, since the booking has already been written.
 	GetTripByID(ctx context.Context, arg dbgen.GetTripByIDParams) (dbgen.Trip, error)
+	GetTripByIDOrCollaborator(ctx context.Context, arg dbgen.GetTripByIDOrCollaboratorParams) (dbgen.Trip, error)
 	ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
 }
 
@@ -49,6 +52,7 @@ var _ bookingQueries = (*dbgen.Queries)(nil)
 type Service struct {
 	queries    bookingQueries
 	aiProvider ai.Provider
+	now        func() time.Time // nil means time.Now
 }
 
 func NewService(pool *pgxpool.Pool, aiProvider ai.Provider) *Service {
@@ -107,17 +111,22 @@ func (s *Service) IngestEmail(ctx context.Context, userID uuid.UUID, tripID stri
 }
 
 func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, typeHint string, rawText string, source string) (*IngestResult, error) {
-	parsed, err := s.parseWithAI(ctx, rawText, typeHint)
-	if err != nil {
-		return nil, fmt.Errorf("parse booking: %w", err)
-	}
-
 	var tripUUID pgtype.UUID
 	if tripID != "" {
 		id, err := uuid.Parse(tripID)
 		if err == nil {
 			tripUUID = pgtype.UUID{Bytes: id, Valid: true}
 		}
+	}
+
+	today := s.today()
+	tripRow, hasTrip := s.tripWithDates(ctx, userID, tripUUID)
+	parsed, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, hasTrip))
+	if err != nil {
+		return nil, fmt.Errorf("parse booking: %w", err)
+	}
+	if hasTrip {
+		correctLastYear(parsed, today, tripRow)
 	}
 
 	// Step 1 — exact confirmation code match: same user + trip + code → merge.
@@ -521,11 +530,12 @@ func providerTokens(s string) []string {
 	return strings.Fields(buf.String())
 }
 
-func (s *Service) parseWithAI(ctx context.Context, rawText string, typeHint string) (*ParsedBooking, error) {
+func (s *Service) parseWithAI(ctx context.Context, rawText string, typeHint string, dateContext string) (*ParsedBooking, error) {
 	prompt := rawText
 	if typeHint != "" {
 		prompt = fmt.Sprintf("Type hint: %s\n\n%s", typeHint, rawText)
 	}
+	prompt = dateContext + "\n\n" + prompt
 
 	req := &ai.ChatRequest{
 		SystemPrompt: `You are a booking confirmation parser. Extract structured booking information from the text provided.
@@ -559,6 +569,8 @@ ferry: {"operator":"","vessel_name":"","departure_port":"","arrival_port":"","de
 bus: {"operator":"","route_number":"","departure_station":"","arrival_station":"","departure_time":"","arrival_time":"","seat":"","class":"","platform":""}
 cruise: {"cruise_line":"","ship_name":"","departure_port":"","arrival_port":"","cabin_number":"","cabin_type":"","deck":"","num_passengers":0,"ports_of_call":[]}
 transfer: {"operator":"","vehicle_type":"","pickup_location":"","dropoff_location":"","pickup_time":"","num_passengers":0,"driver_name":"","flight_number":""}
+
+Dates without a year: confirmations often omit it. Take the year that puts the date inside the trip's dates when they are given, otherwise the date's next occurrence on or after today. Both are stated before the text.
 
 Only include fields that are present in the source text. Return ONLY valid JSON, no other text.`,
 		Messages: []ai.Message{
@@ -803,4 +815,79 @@ Return ONLY valid JSON, no other text.`,
 	}
 
 	return &result, nil
+}
+
+func (s *Service) today() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// tripWithDates returns the booking's trip when it has both dates. The lookup
+// is best-effort: a booking still parses without it.
+func (s *Service) tripWithDates(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID) (dbgen.Trip, bool) {
+	if !tripUUID.Valid {
+		return dbgen.Trip{}, false
+	}
+	trip, err := s.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{ID: tripUUID.Bytes, UserID: userID})
+	if err != nil || !trip.StartDate.Valid || !trip.EndDate.Valid {
+		return dbgen.Trip{}, false
+	}
+	return trip, true
+}
+
+// dateContext tells the parser today's date and the trip's dates, so it can
+// supply a year the text leaves out.
+func dateContext(today time.Time, trip dbgen.Trip, hasTrip bool) string {
+	out := "Today's date: " + today.Format("2006-01-02") + "."
+	if hasTrip {
+		out += " The trip runs from " + trip.StartDate.Time.Format("2006-01-02") +
+			" to " + trip.EndDate.Time.Format("2006-01-02") + "."
+	}
+	return out
+}
+
+// correctLastYear moves a booking forward one year when the parser gave it a
+// date already past that, one year on, falls inside its trip: the usual
+// result of a confirmation that omits the year. Anything else is left alone,
+// including every booking of a trip a year or longer, where both years can be
+// right.
+func correctLastYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
+	if !trip.EndDate.Time.Before(trip.StartDate.Time.AddDate(1, 0, 0)) {
+		return
+	}
+	start, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
+	if !ok || !start.Before(today) {
+		return
+	}
+	// A day of slack each side: trip dates are local, start is an instant.
+	from := trip.StartDate.Time.AddDate(0, 0, -1)
+	to := trip.EndDate.Time.AddDate(0, 0, 2)
+	next := start.AddDate(1, 0, 0)
+	if next.Before(from) || !next.Before(to) {
+		return
+	}
+	shifted := nextYear(parsed.StartTime)
+	newStart, ok := parseBookingTime(shifted, parsed.Timezone)
+	if !ok { // Feb 29 has no next-year twin
+		return
+	}
+	parsed.StartTime = shifted
+	if end, ok := parseBookingTime(parsed.EndTime, parsed.Timezone); ok && end.Before(newStart) {
+		parsed.EndTime = nextYear(parsed.EndTime)
+	}
+}
+
+// nextYear adds one to the leading YYYY of an ISO 8601 date or datetime.
+func nextYear(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) < 5 || s[4] != '-' {
+		return s
+	}
+	y, err := strconv.Atoi(s[:4])
+	if err != nil {
+		return s
+	}
+	return fmt.Sprintf("%04d", y+1) + s[4:]
 }

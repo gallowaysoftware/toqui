@@ -39,6 +39,7 @@ type stubQueries struct {
 	deleteBookingFn                     func(ctx context.Context, arg dbgen.DeleteBookingParams) (int64, error)
 	linkBookingToTripForOwnerOrEditorFn func(ctx context.Context, arg dbgen.LinkBookingToTripForOwnerOrEditorParams) (dbgen.Booking, error)
 	getTripByIDFn                       func(ctx context.Context, arg dbgen.GetTripByIDParams) (dbgen.Trip, error)
+	getTripByIDOrCollaboratorFn         func(ctx context.Context, arg dbgen.GetTripByIDOrCollaboratorParams) (dbgen.Trip, error)
 	listItineraryItemsByTripFn          func(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
 
 	createBookingCalls []dbgen.CreateBookingForOwnerOrEditorParams
@@ -140,6 +141,13 @@ func (s *stubQueries) LinkBookingToTripForOwnerOrEditor(ctx context.Context, arg
 func (s *stubQueries) GetTripByID(ctx context.Context, arg dbgen.GetTripByIDParams) (dbgen.Trip, error) {
 	if s.getTripByIDFn != nil {
 		return s.getTripByIDFn(ctx, arg)
+	}
+	return dbgen.Trip{ID: arg.ID, UserID: arg.UserID}, nil
+}
+
+func (s *stubQueries) GetTripByIDOrCollaborator(ctx context.Context, arg dbgen.GetTripByIDOrCollaboratorParams) (dbgen.Trip, error) {
+	if s.getTripByIDOrCollaboratorFn != nil {
+		return s.getTripByIDOrCollaboratorFn(ctx, arg)
 	}
 	return dbgen.Trip{ID: arg.ID, UserID: arg.UserID}, nil
 }
