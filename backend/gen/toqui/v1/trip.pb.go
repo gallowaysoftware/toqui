@@ -418,7 +418,12 @@ type ItineraryItem struct {
 	// Estimated cost in cents (e.g. 2500 = $25.00). Optional.
 	EstimatedCostCents *int64 `protobuf:"varint,10,opt,name=estimated_cost_cents,json=estimatedCostCents,proto3,oneof" json:"estimated_cost_cents,omitempty"`
 	// ISO 4217 currency code for the cost (e.g. "USD", "EUR"). Optional.
-	CostCurrency  string `protobuf:"bytes,11,opt,name=cost_currency,json=costCurrency,proto3" json:"cost_currency,omitempty"`
+	CostCurrency string `protobuf:"bytes,11,opt,name=cost_currency,json=costCurrency,proto3" json:"cost_currency,omitempty"`
+	// IANA zone (e.g. "America/Cancun") that start_time is read in: a
+	// flight's departure airport, a hotel's city. Transport can end in
+	// another zone, so it says nothing about end_time. Empty when unknown;
+	// clients then fall back to the viewer's zone.
+	Timezone      string `protobuf:"bytes,12,opt,name=timezone,proto3" json:"timezone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -526,6 +531,13 @@ func (x *ItineraryItem) GetEstimatedCostCents() int64 {
 func (x *ItineraryItem) GetCostCurrency() string {
 	if x != nil {
 		return x.CostCurrency
+	}
+	return ""
+}
+
+func (x *ItineraryItem) GetTimezone() string {
+	if x != nil {
+		return x.Timezone
 	}
 	return ""
 }
@@ -1664,7 +1676,7 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"day_number\x18\x02 \x01(\x05R\tdayNumber\x12\x12\n" +
 	"\x04date\x18\x03 \x01(\tR\x04date\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\x12-\n" +
-	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xa2\x04\n" +
+	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xbe\x04\n" +
 	"\rItineraryItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\forder_in_day\x18\x02 \x01(\x05R\n" +
@@ -1679,7 +1691,8 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"\bmetadata\x18\t \x03(\v2%.toqui.v1.ItineraryItem.MetadataEntryR\bmetadata\x125\n" +
 	"\x14estimated_cost_cents\x18\n" +
 	" \x01(\x03H\x00R\x12estimatedCostCents\x88\x01\x01\x12#\n" +
-	"\rcost_currency\x18\v \x01(\tR\fcostCurrency\x1a;\n" +
+	"\rcost_currency\x18\v \x01(\tR\fcostCurrency\x12\x1a\n" +
+	"\btimezone\x18\f \x01(\tR\btimezone\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x17\n" +

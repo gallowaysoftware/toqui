@@ -3,6 +3,7 @@ package handlers
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -181,5 +182,16 @@ func TestItineraryItemToProto_AllFields(t *testing.T) {
 	}
 	if item.EstimatedCostCents == nil || *item.EstimatedCostCents != 2500 {
 		t.Errorf("EstimatedCostCents = %v, want 2500", item.EstimatedCostCents)
+	}
+}
+
+func TestItineraryToProto_Timezone(t *testing.T) {
+	items := []dbgen.ItineraryItem{
+		{ID: uuid.New(), DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Timezone: pgtype.Text{String: "America/Cancun", Valid: true}},
+		{ID: uuid.New(), DayNumber: pgtype.Int4{Int32: 1, Valid: true}},
+	}
+	got := itineraryToProto("trip", items, nil).Days[0].Items
+	if got[0].Timezone != "America/Cancun" || got[1].Timezone != "" {
+		t.Errorf("timezones = %q and %q, want America/Cancun and empty", got[0].Timezone, got[1].Timezone)
 	}
 }

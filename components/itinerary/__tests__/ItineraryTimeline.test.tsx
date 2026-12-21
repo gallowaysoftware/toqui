@@ -49,6 +49,7 @@ function makeItem(overrides: Partial<{
   startTime: { seconds: bigint | number };
   endTime: { seconds: bigint | number };
   metadata: Record<string, string>;
+  timezone: string;
 }> = {}) {
   return {
     id: overrides.id ?? crypto.randomUUID(),
@@ -60,6 +61,7 @@ function makeItem(overrides: Partial<{
     startTime: overrides.startTime,
     endTime: overrides.endTime,
     metadata: overrides.metadata ?? {},
+    timezone: overrides.timezone ?? "",
     $typeName: "toqui.v1.ItineraryItem" as const,
     $unknown: undefined,
   };
@@ -244,6 +246,23 @@ describe("ItineraryTimeline", () => {
       ]);
       render(<ItineraryTimeline itinerary={itinerary} />);
       expect(screen.getByText("attraction")).toBeTruthy();
+    });
+
+    it("shows the start time on the item's own clock", () => {
+      const seconds = Date.UTC(2027, 2, 28, 19, 10) / 1000;
+      const itinerary = makeItinerary([
+        makeDay({
+          dayNumber: 1,
+          items: [
+            makeItem({ title: "Flight home", startTime: { seconds }, timezone: "America/Cancun", orderInDay: 1 }),
+          ],
+        }),
+      ]);
+      render(<ItineraryTimeline itinerary={itinerary} />);
+      const cancun = new Date(seconds * 1000).toLocaleTimeString([], {
+        hour: "2-digit", minute: "2-digit", timeZone: "America/Cancun",
+      });
+      expect(screen.getByText((text) => text.includes(cancun))).toBeTruthy();
     });
 
     it("does not render type element when type is empty string", () => {

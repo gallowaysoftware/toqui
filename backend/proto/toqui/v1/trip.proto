@@ -92,6 +92,11 @@ message ItineraryItem {
   optional int64 estimated_cost_cents = 10;
   // ISO 4217 currency code for the cost (e.g. "USD", "EUR"). Optional.
   string cost_currency = 11;
+  // IANA zone (e.g. "America/Cancun") that start_time is read in: a
+  // flight's departure airport, a hotel's city. Transport can end in
+  // another zone, so it says nothing about end_time. Empty when unknown;
+  // clients then fall back to the viewer's zone.
+  string timezone = 12;
 }
 
 message CreateTripRequest {
