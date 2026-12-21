@@ -45,6 +45,30 @@ const (
 	// AuthServiceGetAuthProvidersProcedure is the fully-qualified name of the AuthService's
 	// GetAuthProviders RPC.
 	AuthServiceGetAuthProvidersProcedure = "/toqui.v1.AuthService/GetAuthProviders"
+	// AuthServiceBeginPasskeyLoginProcedure is the fully-qualified name of the AuthService's
+	// BeginPasskeyLogin RPC.
+	AuthServiceBeginPasskeyLoginProcedure = "/toqui.v1.AuthService/BeginPasskeyLogin"
+	// AuthServiceFinishPasskeyLoginProcedure is the fully-qualified name of the AuthService's
+	// FinishPasskeyLogin RPC.
+	AuthServiceFinishPasskeyLoginProcedure = "/toqui.v1.AuthService/FinishPasskeyLogin"
+	// AuthServiceBeginPasskeySignupProcedure is the fully-qualified name of the AuthService's
+	// BeginPasskeySignup RPC.
+	AuthServiceBeginPasskeySignupProcedure = "/toqui.v1.AuthService/BeginPasskeySignup"
+	// AuthServiceFinishPasskeySignupProcedure is the fully-qualified name of the AuthService's
+	// FinishPasskeySignup RPC.
+	AuthServiceFinishPasskeySignupProcedure = "/toqui.v1.AuthService/FinishPasskeySignup"
+	// AuthServiceBeginPasskeyRegistrationProcedure is the fully-qualified name of the AuthService's
+	// BeginPasskeyRegistration RPC.
+	AuthServiceBeginPasskeyRegistrationProcedure = "/toqui.v1.AuthService/BeginPasskeyRegistration"
+	// AuthServiceFinishPasskeyRegistrationProcedure is the fully-qualified name of the AuthService's
+	// FinishPasskeyRegistration RPC.
+	AuthServiceFinishPasskeyRegistrationProcedure = "/toqui.v1.AuthService/FinishPasskeyRegistration"
+	// AuthServiceListPasskeysProcedure is the fully-qualified name of the AuthService's ListPasskeys
+	// RPC.
+	AuthServiceListPasskeysProcedure = "/toqui.v1.AuthService/ListPasskeys"
+	// AuthServiceDeletePasskeyProcedure is the fully-qualified name of the AuthService's DeletePasskey
+	// RPC.
+	AuthServiceDeletePasskeyProcedure = "/toqui.v1.AuthService/DeletePasskey"
 	// AuthServiceRefreshTokenProcedure is the fully-qualified name of the AuthService's RefreshToken
 	// RPC.
 	AuthServiceRefreshTokenProcedure = "/toqui.v1.AuthService/RefreshToken"
@@ -69,6 +93,19 @@ type AuthServiceClient interface {
 	EmailRegister(context.Context, *connect.Request[v1.EmailRegisterRequest]) (*connect.Response[v1.EmailRegisterResponse], error)
 	EmailLogin(context.Context, *connect.Request[v1.EmailLoginRequest]) (*connect.Response[v1.EmailLoginResponse], error)
 	GetAuthProviders(context.Context, *connect.Request[v1.GetAuthProvidersRequest]) (*connect.Response[v1.GetAuthProvidersResponse], error)
+	// Passkeys (WebAuthn). Each ceremony is a Begin call, which returns the
+	// options for navigator.credentials and a single-use ceremony id, then a
+	// Finish call carrying the browser's answer. Login needs no email: the
+	// passkey names the account. Signup creates an account that has no password.
+	BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error)
+	FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error)
+	BeginPasskeySignup(context.Context, *connect.Request[v1.BeginPasskeySignupRequest]) (*connect.Response[v1.BeginPasskeySignupResponse], error)
+	FinishPasskeySignup(context.Context, *connect.Request[v1.FinishPasskeySignupRequest]) (*connect.Response[v1.FinishPasskeySignupResponse], error)
+	// Add a passkey to the signed-in account.
+	BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error)
+	FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error)
+	ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error)
+	DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error)
 	RefreshToken(context.Context, *connect.Request[v1.RefreshTokenRequest]) (*connect.Response[v1.RefreshTokenResponse], error)
 	GetCurrentUser(context.Context, *connect.Request[v1.GetCurrentUserRequest]) (*connect.Response[v1.GetCurrentUserResponse], error)
 	// Privacy / data lifecycle
@@ -117,6 +154,54 @@ func NewAuthServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 			connect.WithSchema(authServiceMethods.ByName("GetAuthProviders")),
 			connect.WithClientOptions(opts...),
 		),
+		beginPasskeyLogin: connect.NewClient[v1.BeginPasskeyLoginRequest, v1.BeginPasskeyLoginResponse](
+			httpClient,
+			baseURL+AuthServiceBeginPasskeyLoginProcedure,
+			connect.WithSchema(authServiceMethods.ByName("BeginPasskeyLogin")),
+			connect.WithClientOptions(opts...),
+		),
+		finishPasskeyLogin: connect.NewClient[v1.FinishPasskeyLoginRequest, v1.FinishPasskeyLoginResponse](
+			httpClient,
+			baseURL+AuthServiceFinishPasskeyLoginProcedure,
+			connect.WithSchema(authServiceMethods.ByName("FinishPasskeyLogin")),
+			connect.WithClientOptions(opts...),
+		),
+		beginPasskeySignup: connect.NewClient[v1.BeginPasskeySignupRequest, v1.BeginPasskeySignupResponse](
+			httpClient,
+			baseURL+AuthServiceBeginPasskeySignupProcedure,
+			connect.WithSchema(authServiceMethods.ByName("BeginPasskeySignup")),
+			connect.WithClientOptions(opts...),
+		),
+		finishPasskeySignup: connect.NewClient[v1.FinishPasskeySignupRequest, v1.FinishPasskeySignupResponse](
+			httpClient,
+			baseURL+AuthServiceFinishPasskeySignupProcedure,
+			connect.WithSchema(authServiceMethods.ByName("FinishPasskeySignup")),
+			connect.WithClientOptions(opts...),
+		),
+		beginPasskeyRegistration: connect.NewClient[v1.BeginPasskeyRegistrationRequest, v1.BeginPasskeyRegistrationResponse](
+			httpClient,
+			baseURL+AuthServiceBeginPasskeyRegistrationProcedure,
+			connect.WithSchema(authServiceMethods.ByName("BeginPasskeyRegistration")),
+			connect.WithClientOptions(opts...),
+		),
+		finishPasskeyRegistration: connect.NewClient[v1.FinishPasskeyRegistrationRequest, v1.FinishPasskeyRegistrationResponse](
+			httpClient,
+			baseURL+AuthServiceFinishPasskeyRegistrationProcedure,
+			connect.WithSchema(authServiceMethods.ByName("FinishPasskeyRegistration")),
+			connect.WithClientOptions(opts...),
+		),
+		listPasskeys: connect.NewClient[v1.ListPasskeysRequest, v1.ListPasskeysResponse](
+			httpClient,
+			baseURL+AuthServiceListPasskeysProcedure,
+			connect.WithSchema(authServiceMethods.ByName("ListPasskeys")),
+			connect.WithClientOptions(opts...),
+		),
+		deletePasskey: connect.NewClient[v1.DeletePasskeyRequest, v1.DeletePasskeyResponse](
+			httpClient,
+			baseURL+AuthServiceDeletePasskeyProcedure,
+			connect.WithSchema(authServiceMethods.ByName("DeletePasskey")),
+			connect.WithClientOptions(opts...),
+		),
 		refreshToken: connect.NewClient[v1.RefreshTokenRequest, v1.RefreshTokenResponse](
 			httpClient,
 			baseURL+AuthServiceRefreshTokenProcedure,
@@ -146,15 +231,23 @@ func NewAuthServiceClient(httpClient connect.HTTPClient, baseURL string, opts ..
 
 // authServiceClient implements AuthServiceClient.
 type authServiceClient struct {
-	googleLogin      *connect.Client[v1.GoogleLoginRequest, v1.GoogleLoginResponse]
-	oIDCLogin        *connect.Client[v1.OIDCLoginRequest, v1.OIDCLoginResponse]
-	emailRegister    *connect.Client[v1.EmailRegisterRequest, v1.EmailRegisterResponse]
-	emailLogin       *connect.Client[v1.EmailLoginRequest, v1.EmailLoginResponse]
-	getAuthProviders *connect.Client[v1.GetAuthProvidersRequest, v1.GetAuthProvidersResponse]
-	refreshToken     *connect.Client[v1.RefreshTokenRequest, v1.RefreshTokenResponse]
-	getCurrentUser   *connect.Client[v1.GetCurrentUserRequest, v1.GetCurrentUserResponse]
-	deleteAccount    *connect.Client[v1.DeleteAccountRequest, v1.DeleteAccountResponse]
-	exportData       *connect.Client[v1.ExportDataRequest, v1.ExportDataResponse]
+	googleLogin               *connect.Client[v1.GoogleLoginRequest, v1.GoogleLoginResponse]
+	oIDCLogin                 *connect.Client[v1.OIDCLoginRequest, v1.OIDCLoginResponse]
+	emailRegister             *connect.Client[v1.EmailRegisterRequest, v1.EmailRegisterResponse]
+	emailLogin                *connect.Client[v1.EmailLoginRequest, v1.EmailLoginResponse]
+	getAuthProviders          *connect.Client[v1.GetAuthProvidersRequest, v1.GetAuthProvidersResponse]
+	beginPasskeyLogin         *connect.Client[v1.BeginPasskeyLoginRequest, v1.BeginPasskeyLoginResponse]
+	finishPasskeyLogin        *connect.Client[v1.FinishPasskeyLoginRequest, v1.FinishPasskeyLoginResponse]
+	beginPasskeySignup        *connect.Client[v1.BeginPasskeySignupRequest, v1.BeginPasskeySignupResponse]
+	finishPasskeySignup       *connect.Client[v1.FinishPasskeySignupRequest, v1.FinishPasskeySignupResponse]
+	beginPasskeyRegistration  *connect.Client[v1.BeginPasskeyRegistrationRequest, v1.BeginPasskeyRegistrationResponse]
+	finishPasskeyRegistration *connect.Client[v1.FinishPasskeyRegistrationRequest, v1.FinishPasskeyRegistrationResponse]
+	listPasskeys              *connect.Client[v1.ListPasskeysRequest, v1.ListPasskeysResponse]
+	deletePasskey             *connect.Client[v1.DeletePasskeyRequest, v1.DeletePasskeyResponse]
+	refreshToken              *connect.Client[v1.RefreshTokenRequest, v1.RefreshTokenResponse]
+	getCurrentUser            *connect.Client[v1.GetCurrentUserRequest, v1.GetCurrentUserResponse]
+	deleteAccount             *connect.Client[v1.DeleteAccountRequest, v1.DeleteAccountResponse]
+	exportData                *connect.Client[v1.ExportDataRequest, v1.ExportDataResponse]
 }
 
 // GoogleLogin calls toqui.v1.AuthService.GoogleLogin.
@@ -180,6 +273,46 @@ func (c *authServiceClient) EmailLogin(ctx context.Context, req *connect.Request
 // GetAuthProviders calls toqui.v1.AuthService.GetAuthProviders.
 func (c *authServiceClient) GetAuthProviders(ctx context.Context, req *connect.Request[v1.GetAuthProvidersRequest]) (*connect.Response[v1.GetAuthProvidersResponse], error) {
 	return c.getAuthProviders.CallUnary(ctx, req)
+}
+
+// BeginPasskeyLogin calls toqui.v1.AuthService.BeginPasskeyLogin.
+func (c *authServiceClient) BeginPasskeyLogin(ctx context.Context, req *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error) {
+	return c.beginPasskeyLogin.CallUnary(ctx, req)
+}
+
+// FinishPasskeyLogin calls toqui.v1.AuthService.FinishPasskeyLogin.
+func (c *authServiceClient) FinishPasskeyLogin(ctx context.Context, req *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error) {
+	return c.finishPasskeyLogin.CallUnary(ctx, req)
+}
+
+// BeginPasskeySignup calls toqui.v1.AuthService.BeginPasskeySignup.
+func (c *authServiceClient) BeginPasskeySignup(ctx context.Context, req *connect.Request[v1.BeginPasskeySignupRequest]) (*connect.Response[v1.BeginPasskeySignupResponse], error) {
+	return c.beginPasskeySignup.CallUnary(ctx, req)
+}
+
+// FinishPasskeySignup calls toqui.v1.AuthService.FinishPasskeySignup.
+func (c *authServiceClient) FinishPasskeySignup(ctx context.Context, req *connect.Request[v1.FinishPasskeySignupRequest]) (*connect.Response[v1.FinishPasskeySignupResponse], error) {
+	return c.finishPasskeySignup.CallUnary(ctx, req)
+}
+
+// BeginPasskeyRegistration calls toqui.v1.AuthService.BeginPasskeyRegistration.
+func (c *authServiceClient) BeginPasskeyRegistration(ctx context.Context, req *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error) {
+	return c.beginPasskeyRegistration.CallUnary(ctx, req)
+}
+
+// FinishPasskeyRegistration calls toqui.v1.AuthService.FinishPasskeyRegistration.
+func (c *authServiceClient) FinishPasskeyRegistration(ctx context.Context, req *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error) {
+	return c.finishPasskeyRegistration.CallUnary(ctx, req)
+}
+
+// ListPasskeys calls toqui.v1.AuthService.ListPasskeys.
+func (c *authServiceClient) ListPasskeys(ctx context.Context, req *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error) {
+	return c.listPasskeys.CallUnary(ctx, req)
+}
+
+// DeletePasskey calls toqui.v1.AuthService.DeletePasskey.
+func (c *authServiceClient) DeletePasskey(ctx context.Context, req *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error) {
+	return c.deletePasskey.CallUnary(ctx, req)
 }
 
 // RefreshToken calls toqui.v1.AuthService.RefreshToken.
@@ -213,6 +346,19 @@ type AuthServiceHandler interface {
 	EmailRegister(context.Context, *connect.Request[v1.EmailRegisterRequest]) (*connect.Response[v1.EmailRegisterResponse], error)
 	EmailLogin(context.Context, *connect.Request[v1.EmailLoginRequest]) (*connect.Response[v1.EmailLoginResponse], error)
 	GetAuthProviders(context.Context, *connect.Request[v1.GetAuthProvidersRequest]) (*connect.Response[v1.GetAuthProvidersResponse], error)
+	// Passkeys (WebAuthn). Each ceremony is a Begin call, which returns the
+	// options for navigator.credentials and a single-use ceremony id, then a
+	// Finish call carrying the browser's answer. Login needs no email: the
+	// passkey names the account. Signup creates an account that has no password.
+	BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error)
+	FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error)
+	BeginPasskeySignup(context.Context, *connect.Request[v1.BeginPasskeySignupRequest]) (*connect.Response[v1.BeginPasskeySignupResponse], error)
+	FinishPasskeySignup(context.Context, *connect.Request[v1.FinishPasskeySignupRequest]) (*connect.Response[v1.FinishPasskeySignupResponse], error)
+	// Add a passkey to the signed-in account.
+	BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error)
+	FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error)
+	ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error)
+	DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error)
 	RefreshToken(context.Context, *connect.Request[v1.RefreshTokenRequest]) (*connect.Response[v1.RefreshTokenResponse], error)
 	GetCurrentUser(context.Context, *connect.Request[v1.GetCurrentUserRequest]) (*connect.Response[v1.GetCurrentUserResponse], error)
 	// Privacy / data lifecycle
@@ -257,6 +403,54 @@ func NewAuthServiceHandler(svc AuthServiceHandler, opts ...connect.HandlerOption
 		connect.WithSchema(authServiceMethods.ByName("GetAuthProviders")),
 		connect.WithHandlerOptions(opts...),
 	)
+	authServiceBeginPasskeyLoginHandler := connect.NewUnaryHandler(
+		AuthServiceBeginPasskeyLoginProcedure,
+		svc.BeginPasskeyLogin,
+		connect.WithSchema(authServiceMethods.ByName("BeginPasskeyLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceFinishPasskeyLoginHandler := connect.NewUnaryHandler(
+		AuthServiceFinishPasskeyLoginProcedure,
+		svc.FinishPasskeyLogin,
+		connect.WithSchema(authServiceMethods.ByName("FinishPasskeyLogin")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceBeginPasskeySignupHandler := connect.NewUnaryHandler(
+		AuthServiceBeginPasskeySignupProcedure,
+		svc.BeginPasskeySignup,
+		connect.WithSchema(authServiceMethods.ByName("BeginPasskeySignup")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceFinishPasskeySignupHandler := connect.NewUnaryHandler(
+		AuthServiceFinishPasskeySignupProcedure,
+		svc.FinishPasskeySignup,
+		connect.WithSchema(authServiceMethods.ByName("FinishPasskeySignup")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceBeginPasskeyRegistrationHandler := connect.NewUnaryHandler(
+		AuthServiceBeginPasskeyRegistrationProcedure,
+		svc.BeginPasskeyRegistration,
+		connect.WithSchema(authServiceMethods.ByName("BeginPasskeyRegistration")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceFinishPasskeyRegistrationHandler := connect.NewUnaryHandler(
+		AuthServiceFinishPasskeyRegistrationProcedure,
+		svc.FinishPasskeyRegistration,
+		connect.WithSchema(authServiceMethods.ByName("FinishPasskeyRegistration")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceListPasskeysHandler := connect.NewUnaryHandler(
+		AuthServiceListPasskeysProcedure,
+		svc.ListPasskeys,
+		connect.WithSchema(authServiceMethods.ByName("ListPasskeys")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authServiceDeletePasskeyHandler := connect.NewUnaryHandler(
+		AuthServiceDeletePasskeyProcedure,
+		svc.DeletePasskey,
+		connect.WithSchema(authServiceMethods.ByName("DeletePasskey")),
+		connect.WithHandlerOptions(opts...),
+	)
 	authServiceRefreshTokenHandler := connect.NewUnaryHandler(
 		AuthServiceRefreshTokenProcedure,
 		svc.RefreshToken,
@@ -293,6 +487,22 @@ func NewAuthServiceHandler(svc AuthServiceHandler, opts ...connect.HandlerOption
 			authServiceEmailLoginHandler.ServeHTTP(w, r)
 		case AuthServiceGetAuthProvidersProcedure:
 			authServiceGetAuthProvidersHandler.ServeHTTP(w, r)
+		case AuthServiceBeginPasskeyLoginProcedure:
+			authServiceBeginPasskeyLoginHandler.ServeHTTP(w, r)
+		case AuthServiceFinishPasskeyLoginProcedure:
+			authServiceFinishPasskeyLoginHandler.ServeHTTP(w, r)
+		case AuthServiceBeginPasskeySignupProcedure:
+			authServiceBeginPasskeySignupHandler.ServeHTTP(w, r)
+		case AuthServiceFinishPasskeySignupProcedure:
+			authServiceFinishPasskeySignupHandler.ServeHTTP(w, r)
+		case AuthServiceBeginPasskeyRegistrationProcedure:
+			authServiceBeginPasskeyRegistrationHandler.ServeHTTP(w, r)
+		case AuthServiceFinishPasskeyRegistrationProcedure:
+			authServiceFinishPasskeyRegistrationHandler.ServeHTTP(w, r)
+		case AuthServiceListPasskeysProcedure:
+			authServiceListPasskeysHandler.ServeHTTP(w, r)
+		case AuthServiceDeletePasskeyProcedure:
+			authServiceDeletePasskeyHandler.ServeHTTP(w, r)
 		case AuthServiceRefreshTokenProcedure:
 			authServiceRefreshTokenHandler.ServeHTTP(w, r)
 		case AuthServiceGetCurrentUserProcedure:
@@ -328,6 +538,38 @@ func (UnimplementedAuthServiceHandler) EmailLogin(context.Context, *connect.Requ
 
 func (UnimplementedAuthServiceHandler) GetAuthProviders(context.Context, *connect.Request[v1.GetAuthProvidersRequest]) (*connect.Response[v1.GetAuthProvidersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.GetAuthProviders is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) BeginPasskeyLogin(context.Context, *connect.Request[v1.BeginPasskeyLoginRequest]) (*connect.Response[v1.BeginPasskeyLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.BeginPasskeyLogin is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) FinishPasskeyLogin(context.Context, *connect.Request[v1.FinishPasskeyLoginRequest]) (*connect.Response[v1.FinishPasskeyLoginResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.FinishPasskeyLogin is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) BeginPasskeySignup(context.Context, *connect.Request[v1.BeginPasskeySignupRequest]) (*connect.Response[v1.BeginPasskeySignupResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.BeginPasskeySignup is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) FinishPasskeySignup(context.Context, *connect.Request[v1.FinishPasskeySignupRequest]) (*connect.Response[v1.FinishPasskeySignupResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.FinishPasskeySignup is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) BeginPasskeyRegistration(context.Context, *connect.Request[v1.BeginPasskeyRegistrationRequest]) (*connect.Response[v1.BeginPasskeyRegistrationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.BeginPasskeyRegistration is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) FinishPasskeyRegistration(context.Context, *connect.Request[v1.FinishPasskeyRegistrationRequest]) (*connect.Response[v1.FinishPasskeyRegistrationResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.FinishPasskeyRegistration is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) ListPasskeys(context.Context, *connect.Request[v1.ListPasskeysRequest]) (*connect.Response[v1.ListPasskeysResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.ListPasskeys is not implemented"))
+}
+
+func (UnimplementedAuthServiceHandler) DeletePasskey(context.Context, *connect.Request[v1.DeletePasskeyRequest]) (*connect.Response[v1.DeletePasskeyResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("toqui.v1.AuthService.DeletePasskey is not implemented"))
 }
 
 func (UnimplementedAuthServiceHandler) RefreshToken(context.Context, *connect.Request[v1.RefreshTokenRequest]) (*connect.Response[v1.RefreshTokenResponse], error) {

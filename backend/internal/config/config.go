@@ -74,6 +74,11 @@ type Config struct {
 	// If empty, defaults to FrontendURL only.
 	CORSAllowedOrigins []string
 
+	// WebAuthnRPID overrides the passkey relying-party id, which otherwise is
+	// FrontendURL's host. Set it to a parent domain to share passkeys across
+	// subdomains; changing it later orphans every passkey already registered.
+	WebAuthnRPID string
+
 	// Google APIs (tools)
 	GoogleCustomSearchAPIKey string
 	GoogleCustomSearchCX     string
@@ -195,6 +200,7 @@ func Load() (*Config, error) {
 		ResendAPIKey:             os.Getenv("RESEND_API_KEY"),
 		EmailFrom:                getEnv("EMAIL_FROM", "Toqui <hello@toqui.travel>"),
 		CORSAllowedOrigins:       parseCSVEnv("CORS_ALLOWED_ORIGINS"),
+		WebAuthnRPID:             strings.TrimSpace(os.Getenv("WEBAUTHN_RP_ID")),
 		GCSExportBucket:          getEnv("GCS_EXPORT_BUCKET", ""),
 		ExportLocalDir:           getEnv("EXPORT_LOCAL_DIR", "/tmp/toqui-exports"),
 		ChatRetentionDays:        getEnvInt("CHAT_RETENTION_DAYS", 90),

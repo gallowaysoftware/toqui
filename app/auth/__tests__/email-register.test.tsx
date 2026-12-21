@@ -8,6 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 
 const mockReplace = vi.fn();
 const mockRegisterWithEmail = vi.fn();
+const mockRegisterWithPasskey = vi.fn();
 
 vi.mock("react-native", async () => {
   const actual = await vi.importActual<typeof import("react-native")>("react-native");
@@ -20,6 +21,10 @@ vi.mock("react-native", async () => {
     useColorScheme: () => "light",
   };
 });
+
+vi.mock("lucide-react-native", () => ({
+  KeyRound: () => createElement("span", { "data-testid": "key-icon" }),
+}));
 
 vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), back: vi.fn() }),
@@ -40,11 +45,23 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  useAuth: () => ({ registerWithEmail: mockRegisterWithEmail }),
+  useAuth: () => ({ registerWithEmail: mockRegisterWithEmail, registerWithPasskey: mockRegisterWithPasskey }),
 }));
+
+const passkeyState = { enabled: false, supported: true };
+
+vi.mock("@/lib/hooks/useAuthProviders", () => ({
+  useAuthProviders: () => ({ data: { passkeys: passkeyState.enabled } }),
+}));
+
+vi.mock("@/lib/passkeys", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/passkeys")>("@/lib/passkeys");
+  return { ...actual, passkeysSupported: () => passkeyState.supported };
+});
 
 import EmailRegisterScreen from "@/app/auth/email-register";
 import { ThemeProvider } from "@/lib/theme";
+import { PasskeyError } from "@/lib/passkeys";
 
 function renderScreen() {
   return render(createElement(ThemeProvider, null, createElement(EmailRegisterScreen)));
@@ -53,6 +70,9 @@ function renderScreen() {
 beforeEach(() => {
   mockReplace.mockClear();
   mockRegisterWithEmail.mockClear();
+  mockRegisterWithPasskey.mockReset();
+  passkeyState.enabled = false;
+  passkeyState.supported = true;
 });
 
 describe("EmailRegisterScreen", () => {
@@ -168,5 +188,104 @@ describe("EmailRegisterScreen", () => {
     expect(screen.getByTestId("email-register-error")).toHaveTextContent(
       en.auth.register.errors.missingFields,
     );
+  });
+});
+
+describe("EmailRegisterScreen passkeys", () => {
+  async function fillNameAndEmail() {
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-register-name"), { target: { value: "  Newt  " } });
+      fireEvent.change(screen.getByTestId("email-register-email"), { target: { value: " new@x.com " } });
+    });
+  }
+
+  it("offers no passkey button when the server has passkeys off", async () => {
+    await act(async () => { renderScreen(); });
+    expect(screen.queryByTestId("passkey-register")).not.toBeInTheDocument();
+  });
+
+  it("creates the account with a passkey and no password", async () => {
+    passkeyState.enabled = true;
+    mockRegisterWithPasskey.mockResolvedValueOnce(undefined);
+    await act(async () => { renderScreen(); });
+    await fillNameAndEmail();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    expect(mockRegisterWithPasskey).toHaveBeenCalledWith("new@x.com", "Newt");
+    expect(mockRegisterWithEmail).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(tabs)"));
+  });
+
+  it("asks for a name and email before opening the passkey prompt", async () => {
+    passkeyState.enabled = true;
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    expect(mockRegisterWithPasskey).not.toHaveBeenCalled();
+    expect(screen.getByTestId("email-register-error")).toHaveTextContent(en.auth.passkey.errors.missingFields);
+  });
+
+  it("stays quiet when the passkey prompt is dismissed", async () => {
+    passkeyState.enabled = true;
+    mockRegisterWithPasskey.mockRejectedValueOnce(new PasskeyError("cancelled"));
+    await act(async () => { renderScreen(); });
+    await fillNameAndEmail();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    expect(screen.queryByTestId("email-register-error")).not.toBeInTheDocument();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [Code.InvalidArgument, en.auth.passkey.errors.createFailed],
+    [Code.FailedPrecondition, en.auth.passkey.errors.createFailed],
+    [Code.AlreadyExists, en.auth.register.errors.alreadyExists],
+  ])("blames the passkey, not the form, when the server refuses the finished passkey with %s", async (code, message) => {
+    passkeyState.enabled = true;
+    mockRegisterWithPasskey.mockRejectedValueOnce(new PasskeyError("rejected", new ConnectError("no", code)));
+    await act(async () => { renderScreen(); });
+    await fillNameAndEmail();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("email-register-error")).toHaveTextContent(message);
+    });
+  });
+
+  it("shows progress on the passkey button only, while the prompt is open", async () => {
+    passkeyState.enabled = true;
+    let finish: () => void = () => {};
+    mockRegisterWithPasskey.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    await act(async () => { renderScreen(); });
+    await fillNameAndEmail();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    expect(screen.getByTestId("passkey-register")).toHaveTextContent(en.auth.passkey.waiting);
+    expect(screen.getByTestId("email-register-submit")).toHaveTextContent(en.auth.register.submit);
+    expect(screen.getByTestId("email-register-submit")).toBeDisabled();
+    await act(async () => { finish(); });
+  });
+
+  it.each([
+    [Code.AlreadyExists, en.auth.register.errors.alreadyExists],
+    [Code.PermissionDenied, en.auth.passkey.errors.domainNotAllowed],
+    [Code.InvalidArgument, en.auth.passkey.errors.invalidDetails],
+    [Code.Internal, en.auth.passkey.errors.createFailed],
+  ])("explains server refusal %s", async (code, message) => {
+    passkeyState.enabled = true;
+    mockRegisterWithPasskey.mockRejectedValueOnce(new ConnectError("no", code));
+    await act(async () => { renderScreen(); });
+    await fillNameAndEmail();
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-register")); });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("email-register-error")).toHaveTextContent(message);
+    });
   });
 });

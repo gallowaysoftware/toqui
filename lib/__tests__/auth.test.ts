@@ -13,6 +13,12 @@ const mockOIDCLogin = vi.fn();
 const mockEmailLogin = vi.fn();
 const mockEmailRegister = vi.fn();
 const mockRefreshToken = vi.fn();
+const mockBeginPasskeyLogin = vi.fn();
+const mockFinishPasskeyLogin = vi.fn();
+const mockBeginPasskeySignup = vi.fn();
+const mockFinishPasskeySignup = vi.fn();
+const mockGetPasskey = vi.fn();
+const mockCreatePasskey = vi.fn();
 
 vi.mock("@connectrpc/connect-web", () => ({
   createConnectTransport: vi.fn(() => "mock-transport"),
@@ -25,8 +31,22 @@ vi.mock("@connectrpc/connect", () => ({
     emailLogin: mockEmailLogin,
     emailRegister: mockEmailRegister,
     refreshToken: mockRefreshToken,
+    beginPasskeyLogin: mockBeginPasskeyLogin,
+    finishPasskeyLogin: mockFinishPasskeyLogin,
+    beginPasskeySignup: mockBeginPasskeySignup,
+    finishPasskeySignup: mockFinishPasskeySignup,
   })),
 }));
+
+vi.mock("../passkeys", async () => {
+  const actual = await vi.importActual<typeof import("../passkeys")>("../passkeys");
+  return {
+    PasskeyError: actual.PasskeyError,
+    getPasskey: (options: string) => mockGetPasskey(options),
+    createPasskey: (options: string) => mockCreatePasskey(options),
+    describeThisDevice: () => "Chrome on Linux",
+  };
+});
 
 vi.mock("@gen/toqui/v1/auth_pb", () => ({
   AuthService: "MockAuthService",
@@ -520,6 +540,109 @@ describe("AuthProvider", () => {
     ).rejects.toThrow("already exists");
 
     expect(result.current.accessToken).toBeNull();
+  });
+
+  // ── Passkeys ──────────────────────────────────────────────────────────
+
+  it("loginWithPasskey answers the server's challenge and persists the session", async () => {
+    mockBeginPasskeyLogin.mockResolvedValueOnce({ ceremonyId: "c-1", optionsJson: "{\"challenge\":\"x\"}" });
+    mockGetPasskey.mockResolvedValueOnce("{\"id\":\"cred\"}");
+    mockFinishPasskeyLogin.mockResolvedValueOnce({
+      accessToken: "pk-at",
+      refreshToken: "pk-rt",
+      user: { id: "u-pk", email: "pk@x.com", name: "Pk" },
+    });
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.loginWithPasskey();
+    });
+
+    expect(mockGetPasskey).toHaveBeenCalledWith("{\"challenge\":\"x\"}");
+    expect(mockFinishPasskeyLogin).toHaveBeenCalledWith({ ceremonyId: "c-1", credentialJson: "{\"id\":\"cred\"}" });
+    expect(result.current.accessToken).toBe("pk-at");
+    expect(result.current.user).toEqual({ id: "u-pk", email: "pk@x.com", name: "Pk" });
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("pk-rt");
+  });
+
+  it("loginWithPasskey leaves the user signed out when the prompt is dismissed", async () => {
+    mockBeginPasskeyLogin.mockResolvedValueOnce({ ceremonyId: "c-2", optionsJson: "{}" });
+    mockGetPasskey.mockRejectedValueOnce(new Error("passkey cancelled"));
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await expect(
+      act(async () => {
+        await result.current.loginWithPasskey();
+      }),
+    ).rejects.toThrow("passkey cancelled");
+
+    expect(mockFinishPasskeyLogin).not.toHaveBeenCalled();
+    expect(result.current.accessToken).toBeNull();
+  });
+
+  it("registerWithPasskey creates the passkey for the new account and names it after the device", async () => {
+    mockBeginPasskeySignup.mockResolvedValueOnce({ ceremonyId: "c-3", optionsJson: "{\"rp\":{}}" });
+    mockCreatePasskey.mockResolvedValueOnce("{\"id\":\"new\"}");
+    mockFinishPasskeySignup.mockResolvedValueOnce({
+      accessToken: "su-at",
+      refreshToken: "su-rt",
+      user: { id: "u-su", email: "su@x.com", name: "Su" },
+    });
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.registerWithPasskey("su@x.com", "Su");
+    });
+
+    expect(mockBeginPasskeySignup).toHaveBeenCalledWith({ email: "su@x.com", name: "Su" });
+    expect(mockCreatePasskey).toHaveBeenCalledWith("{\"rp\":{}}");
+    expect(mockFinishPasskeySignup).toHaveBeenCalledWith({
+      ceremonyId: "c-3",
+      credentialJson: "{\"id\":\"new\"}",
+      passkeyName: "Chrome on Linux",
+    });
+    expect(result.current.accessToken).toBe("su-at");
+  });
+
+  it("registerWithPasskey marks a server refusal of the finished passkey as rejected, keeping the cause", async () => {
+    const refusal = new Error("the passkey could not be verified");
+    mockBeginPasskeySignup.mockResolvedValueOnce({ ceremonyId: "c-4", optionsJson: "{}" });
+    mockCreatePasskey.mockResolvedValueOnce("{}");
+    mockFinishPasskeySignup.mockRejectedValueOnce(refusal);
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let caught: unknown;
+    await act(async () => {
+      await result.current.registerWithPasskey("su@x.com", "Su").catch((err: unknown) => {
+        caught = err;
+      });
+    });
+
+    expect(caught).toMatchObject({ name: "PasskeyError", reason: "rejected", cause: refusal });
+    expect(result.current.accessToken).toBeNull();
+  });
+
+  it("registerWithPasskey passes a refusal of the name or email through untouched", async () => {
+    const refusal = new Error("email already registered");
+    mockBeginPasskeySignup.mockRejectedValueOnce(refusal);
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await expect(
+      act(async () => {
+        await result.current.registerWithPasskey("dup@x.com", "Dup");
+      }),
+    ).rejects.toBe(refusal);
+    expect(mockCreatePasskey).not.toHaveBeenCalled();
   });
 
   // ── Login propagation error ───────────────────────────────────────────

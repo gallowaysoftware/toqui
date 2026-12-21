@@ -23,6 +23,20 @@ service AuthService {
   rpc EmailLogin(EmailLoginRequest) returns (EmailLoginResponse);
   rpc GetAuthProviders(GetAuthProvidersRequest) returns (GetAuthProvidersResponse);
 
+  // Passkeys (WebAuthn). Each ceremony is a Begin call, which returns the
+  // options for navigator.credentials and a single-use ceremony id, then a
+  // Finish call carrying the browser's answer. Login needs no email: the
+  // passkey names the account. Signup creates an account that has no password.
+  rpc BeginPasskeyLogin(BeginPasskeyLoginRequest) returns (BeginPasskeyLoginResponse);
+  rpc FinishPasskeyLogin(FinishPasskeyLoginRequest) returns (FinishPasskeyLoginResponse);
+  rpc BeginPasskeySignup(BeginPasskeySignupRequest) returns (BeginPasskeySignupResponse);
+  rpc FinishPasskeySignup(FinishPasskeySignupRequest) returns (FinishPasskeySignupResponse);
+  // Add a passkey to the signed-in account.
+  rpc BeginPasskeyRegistration(BeginPasskeyRegistrationRequest) returns (BeginPasskeyRegistrationResponse);
+  rpc FinishPasskeyRegistration(FinishPasskeyRegistrationRequest) returns (FinishPasskeyRegistrationResponse);
+  rpc ListPasskeys(ListPasskeysRequest) returns (ListPasskeysResponse);
+  rpc DeletePasskey(DeletePasskeyRequest) returns (DeletePasskeyResponse);
+
   rpc RefreshToken(RefreshTokenRequest) returns (RefreshTokenResponse);
   rpc GetCurrentUser(GetCurrentUserRequest) returns (GetCurrentUserResponse);
 
@@ -93,7 +107,88 @@ message GetAuthProvidersResponse {
   bool email_password = 1;  // always true
   bool google_oauth = 2;    // env-gated (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET set)
   OIDCProviderInfo oidc = 3;  // env-gated (OIDC_ISSUER + OIDC_CLIENT_ID + OIDC_CLIENT_SECRET set)
+  bool passkeys = 4;        // false when the relying-party id cannot be derived from FRONTEND_URL
 }
+
+message BeginPasskeyLoginRequest {}
+
+message BeginPasskeyLoginResponse {
+  string ceremony_id = 1;
+  // PublicKeyCredentialRequestOptions as JSON; binary members are base64url.
+  string options_json = 2;
+}
+
+message FinishPasskeyLoginRequest {
+  string ceremony_id = 1 [(buf.validate.field).string.uuid = true];
+  // The PublicKeyCredential from navigator.credentials.get, as JSON.
+  string credential_json = 2 [(buf.validate.field).string.min_len = 1, (buf.validate.field).string.max_len = 65536];
+}
+
+message FinishPasskeyLoginResponse {
+  string access_token = 1;
+  string refresh_token = 2;
+  User user = 3;
+}
+
+message BeginPasskeySignupRequest {
+  string email = 1 [(buf.validate.field).string.email = true];
+  string name = 2 [(buf.validate.field).string.min_len = 1, (buf.validate.field).string.max_len = 100];
+}
+
+message BeginPasskeySignupResponse {
+  string ceremony_id = 1;
+  // PublicKeyCredentialCreationOptions as JSON; binary members are base64url.
+  string options_json = 2;
+}
+
+message FinishPasskeySignupRequest {
+  string ceremony_id = 1 [(buf.validate.field).string.uuid = true];
+  // The PublicKeyCredential from navigator.credentials.create, as JSON.
+  string credential_json = 2 [(buf.validate.field).string.min_len = 1, (buf.validate.field).string.max_len = 65536];
+  string passkey_name = 3 [(buf.validate.field).string.max_len = 100];
+}
+
+message FinishPasskeySignupResponse {
+  string access_token = 1;
+  string refresh_token = 2;
+  User user = 3;
+}
+
+message BeginPasskeyRegistrationRequest {}
+
+message BeginPasskeyRegistrationResponse {
+  string ceremony_id = 1;
+  string options_json = 2;
+}
+
+message FinishPasskeyRegistrationRequest {
+  string ceremony_id = 1 [(buf.validate.field).string.uuid = true];
+  string credential_json = 2 [(buf.validate.field).string.min_len = 1, (buf.validate.field).string.max_len = 65536];
+  string passkey_name = 3 [(buf.validate.field).string.max_len = 100];
+}
+
+message FinishPasskeyRegistrationResponse {
+  Passkey passkey = 1;
+}
+
+message Passkey {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
+  google.protobuf.Timestamp last_used_at = 4;  // unset until the passkey first signs in
+}
+
+message ListPasskeysRequest {}
+
+message ListPasskeysResponse {
+  repeated Passkey passkeys = 1;
+}
+
+message DeletePasskeyRequest {
+  string id = 1 [(buf.validate.field).string.uuid = true];
+}
+
+message DeletePasskeyResponse {}
 
 // OIDCProviderInfo tells the frontend how to run the OIDC authorization-code
 // + PKCE flow: it does discovery against `issuer`, uses the public

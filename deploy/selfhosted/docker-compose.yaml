@@ -70,6 +70,8 @@ services:
       # from the browser, so CORS must allow the app's public origin.
       FRONTEND_URL: ${TOQUI_APP_URL:?set TOQUI_APP_URL in .env}
       CORS_ALLOWED_ORIGINS: ${TOQUI_APP_URL}
+      # Passkeys bind to the app's host; set only to share them across subdomains.
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-}
       # LLM via the hum front. Any non-empty key; hum has no auth of its own.
       AI_PROVIDER: openai
       OPENAI_API_KEY: vibe-local

@@ -5,6 +5,7 @@
 package dbgen
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -213,4 +214,24 @@ type UserPreference struct {
 	Key       string    `json:"key"`
 	Value     string    `json:"value"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type WebauthnChallenge struct {
+	ID           uuid.UUID       `json:"id"`
+	Purpose      string          `json:"purpose"`
+	UserID       pgtype.UUID     `json:"user_id"`
+	Session      json.RawMessage `json:"session"`
+	PendingEmail pgtype.Text     `json:"pending_email"`
+	PendingName  pgtype.Text     `json:"pending_name"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+}
+
+type WebauthnCredential struct {
+	ID           uuid.UUID          `json:"id"`
+	UserID       uuid.UUID          `json:"user_id"`
+	CredentialID []byte             `json:"credential_id"`
+	Credential   json.RawMessage    `json:"credential"`
+	Name         string             `json:"name"`
+	CreatedAt    time.Time          `json:"created_at"`
+	LastUsedAt   pgtype.Timestamptz `json:"last_used_at"`
 }

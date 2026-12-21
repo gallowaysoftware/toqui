@@ -100,9 +100,12 @@ func (j *Jobs) cleanupExpiredTokens(ctx context.Context) {
 	}
 	if err := j.queries.DeleteExpiredRefreshTokens(ctx); err != nil {
 		slog.Error("lifecycle: failed to cleanup expired refresh tokens", "error", err)
-		return
+	} else {
+		slog.Info("lifecycle: expired refresh tokens cleaned up")
 	}
-	slog.Info("lifecycle: expired refresh tokens cleaned up")
+	if err := j.queries.DeleteExpiredWebauthnChallenges(ctx); err != nil {
+		slog.Error("lifecycle: failed to cleanup expired passkey challenges", "error", err)
+	}
 }
 
 // purgeExpiredChat deletes chat sessions whose expire_at has passed
