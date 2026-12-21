@@ -228,6 +228,30 @@ func TestDetectConflicts_RoundTripNoMissingFlightWarning(t *testing.T) {
 	}
 }
 
+func TestDetectConflicts_LoneRoundTripBookingNoMissingFlightWarning(t *testing.T) {
+	base := time.Date(2027, 3, 20, 12, 0, 0, 0, time.UTC)
+	flight := mkFlight(t, "YYG", "MEX", base.Add(-6*time.Hour), base)
+	flight.DetailsJson = []byte(`{"legs":[
+		{"departure_airport":"YYG","arrival_airport":"MEX","departure_time":"2027-03-20T05:00:00","arrival_time":"2027-03-20T11:45:00"},
+		{"departure_airport":"CUN","arrival_airport":"YYG","departure_time":"2027-03-28T14:10:00","arrival_time":"2027-03-29T01:10:00"}]}`)
+
+	if got := DetectConflicts([]dbgen.Booking{flight}); hasConflict(got, ConflictMissingReturnFlight) {
+		t.Errorf("did not expect missing_return_flight on a booking with a return journey, got %+v", got)
+	}
+}
+
+func TestDetectConflicts_OneWayStopoverStillMissesReturn(t *testing.T) {
+	base := time.Date(2027, 3, 20, 21, 0, 0, 0, time.UTC)
+	flight := mkFlight(t, "YYZ", "KEF", base, base.Add(6*time.Hour))
+	flight.DetailsJson = []byte(`{"legs":[
+		{"departure_airport":"YYZ","arrival_airport":"KEF","departure_time":"2027-03-20T21:00:00","arrival_time":"2027-03-21T06:30:00"},
+		{"departure_airport":"KEF","arrival_airport":"CDG","departure_time":"2027-03-24T07:40:00","arrival_time":"2027-03-24T13:00:00"}]}`)
+
+	if got := DetectConflicts([]dbgen.Booking{flight}); !hasConflict(got, ConflictMissingReturnFlight) {
+		t.Errorf("expected missing_return_flight on a one-way stopover, got %+v", got)
+	}
+}
+
 func TestDetectConflicts_EmptyBookings(t *testing.T) {
 	got := DetectConflicts(nil)
 	if got != nil {

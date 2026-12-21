@@ -158,3 +158,22 @@ func TestDayNumberForBooking(t *testing.T) {
 		})
 	}
 }
+
+func TestDayNumberForDate(t *testing.T) {
+	trip := mkTrip("2027-03-20", "")
+	for _, c := range []struct {
+		local time.Time
+		want  int32
+	}{
+		{time.Date(2027, 3, 28, 14, 10, 0, 0, time.UTC), 9},
+		{time.Date(2027, 3, 28, 23, 59, 0, 0, time.FixedZone("", -5*3600)), 9},
+		{time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), 1},
+	} {
+		if got := dayNumberForDate(trip, c.local); got != c.want {
+			t.Errorf("dayNumberForDate(%v) = %d, want %d", c.local, got, c.want)
+		}
+	}
+	if got := dayNumberForDate(mkTrip("", ""), time.Date(2027, 3, 28, 0, 0, 0, 0, time.UTC)); got != 1 {
+		t.Errorf("no trip start: day %d, want 1", got)
+	}
+}

@@ -14,6 +14,9 @@ type FlightLeg struct {
 	DepartureTime    string `json:"departure_time,omitempty"`
 	ArrivalTime      string `json:"arrival_time,omitempty"`
 	Cabin            string `json:"cabin,omitempty"`
+	// DepartureTimezone is the IANA zone of DepartureAirport; the leg times
+	// are local wall clock without an offset.
+	DepartureTimezone string `json:"departure_timezone,omitempty"`
 }
 
 type FlightDetails struct {
