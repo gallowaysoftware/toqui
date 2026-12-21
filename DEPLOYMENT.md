@@ -24,6 +24,13 @@ If the backend is reachable from the internet, also set
 `ALLOWED_EMAIL_DOMAINS` — registration is otherwise open to anyone,
 and every account chats on your AI key.
 
+The web frontend needs `EXPO_PUBLIC_API_URL`: the backend's URL as a
+browser reaches it. The frontend container also writes that URL's origin
+into its Content-Security-Policy. The browser blocks API calls to any other
+origin, and the container refuses to start unless the value begins with
+a lowercase `http(s)://host[:port]` (a hostname or IPv4 address; IPv6
+literals are not accepted).
+
 Google OAuth is **optional**. Without `GOOGLE_CLIENT_ID` +
 `GOOGLE_CLIENT_SECRET`, the frontend hides the Google button and users
 sign in with email + password only.
