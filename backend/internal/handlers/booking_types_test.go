@@ -307,3 +307,23 @@ func TestSetBookingDetailsOneof_Transfer(t *testing.T) {
 		t.Errorf("VehicleType: got %q, want %q", td.VehicleType, "Sedan")
 	}
 }
+
+func TestSetBookingDetailsOneof_FlightPassengersAsObjects(t *testing.T) {
+	raw := json.RawMessage(`{"airline":"Air Canada","seat":"02C",
+		"passengers":[{"name":"A B","seats":["YYG-YYZ: 02C"],"ticket":"014"}],
+		"legs":[{"flight_number":"AC 629","departure_airport":"YYG","arrival_airport":"YYZ"}]}`)
+
+	proto := &toquiv1.Booking{}
+	setBookingDetailsOneof(proto, "flight", raw)
+
+	fd := proto.GetFlightDetails()
+	if fd == nil {
+		t.Fatal("expected FlightDetails oneof, got nil")
+	}
+	if fd.Airline != "Air Canada" || fd.Seat != "02C" || len(fd.Legs) != 1 {
+		t.Errorf("got airline %q seat %q legs %d", fd.Airline, fd.Seat, len(fd.Legs))
+	}
+	if len(fd.Passengers) != 1 || fd.Passengers[0] != "A B" {
+		t.Errorf("passengers = %q, want [A B]", fd.Passengers)
+	}
+}

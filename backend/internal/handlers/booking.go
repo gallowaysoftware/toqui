@@ -545,7 +545,7 @@ func setBookingDetailsOneof(proto *toquiv1.Booking, bookingType string, raw json
 					ArrivalTerminal:   d.ArrivalTerminal,
 					Seat:              d.Seat,
 					CabinClass:        d.CabinClass,
-					Passengers:        d.Passengers,
+					Passengers:        []string(d.Passengers),
 					Legs:              protoLegs,
 				},
 			}

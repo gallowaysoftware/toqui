@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -81,19 +82,20 @@ func LaterJourneys(b dbgen.Booking) [][]FlightLeg {
 	return journeys[1:]
 }
 
+// flightLegs decodes only the legs: the model varies the shape of other
+// fields (passengers as names or as objects), which would fail a decode
+// of the whole FlightDetails.
 func flightLegs(b dbgen.Booking) []FlightLeg {
-	if b.Type != "flight" {
+	if b.Type != "flight" || len(b.DetailsJson) == 0 {
 		return nil
 	}
-	d, err := UnmarshalDetails("flight", b.DetailsJson)
-	if err != nil {
+	var d struct {
+		Legs []FlightLeg `json:"legs"`
+	}
+	if err := json.Unmarshal(b.DetailsJson, &d); err != nil {
 		return nil
 	}
-	fd, ok := d.(*FlightDetails)
-	if !ok || fd == nil {
-		return nil
-	}
-	return fd.Legs
+	return d.Legs
 }
 
 // JourneyTitle names a journey by its end airports and flight numbers, e.g.
