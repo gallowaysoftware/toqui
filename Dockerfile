@@ -19,7 +19,7 @@ FROM nginx:alpine
 
 COPY --from=build /app/dist/web /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY security-headers.conf /etc/nginx/security-headers.conf
+COPY security-headers.conf /etc/nginx/security-headers.conf.template
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 
 EXPOSE 8080
