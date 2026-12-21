@@ -101,6 +101,22 @@
         "missingFields": "Name, email, and password are required",
         "generic": "Sign-up failed. Please try again."
       }
+    },
+    "passkey": {
+      "signIn": "Sign in with a passkey",
+      "orPassword": "or use your password",
+      "create": "Create account with a passkey",
+      "orUsePassword": "or set a password instead",
+      "registerSubtitle": "A passkey signs you in with your fingerprint, face or screen lock. No password to remember.",
+      "waiting": "Waiting for your passkey...",
+      "errors": {
+        "signInFailed": "That passkey didn't sign you in. Try again, or use your password.",
+        "tooManyAttempts": "Too many failed attempts. Please wait a few minutes and try again.",
+        "missingFields": "Name and email are required",
+        "domainNotAllowed": "This server doesn't accept sign-ups from that email address.",
+        "invalidDetails": "Check your name and email, then try again.",
+        "createFailed": "The passkey couldn't be created. Please try again."
+      }
     }
   },
   "companion": {
@@ -277,6 +293,29 @@
       "freeDescription": "Basic travel planning with AI companion",
       "proDescription": "Full access to expert personas and best-fit recommendations",
       "learnMore": "Learn More"
+    },
+    "passkeys": {
+      "title": "Passkeys",
+      "description": "Sign in with your fingerprint, face or screen lock instead of a password.",
+      "empty": "No passkeys yet.",
+      "add": "Add a passkey",
+      "adding": "Waiting for your device...",
+      "unsupported": "This browser doesn't support passkeys.",
+      "created": "Added {{date}}",
+      "lastUsed": "Last used {{date}}",
+      "neverUsed": "Not used yet",
+      "remove": "Remove",
+      "removeLabel": "Remove passkey {{name}}",
+      "removeTitle": "Remove this passkey?",
+      "removeMessage": "\"{{name}}\" will no longer sign you in. Also delete it from your device or password manager.",
+      "errors": {
+        "alreadyRegistered": "This device already has a passkey for your account.",
+        "addFailed": "The passkey couldn't be added. Please try again.",
+        "limit": "You've reached the passkey limit. Remove one first.",
+        "lastMethod": "You can't remove your last passkey because your account has no password.",
+        "removeFailed": "The passkey couldn't be removed. Please try again.",
+        "loadFailed": "Your passkeys couldn't be loaded."
+      }
     }
   },
   "trial": {

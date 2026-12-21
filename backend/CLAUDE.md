@@ -74,7 +74,7 @@ There is no Firestore. Chat persistence moved to Postgres (`internal/chatstore`,
 | `internal/ai/tools/`    | Global LLM tool registry: `web_search` (Google Custom Search or SearXNG backend, or graceful stub) and `place_lookup` (Google Places, or graceful stub) — both always registered |
 | `internal/lifecycle/`   | GDPR deletion, trip archival, chat purge, data export, background jobs                    |
 | `internal/exportstorage/` | Export storage abstraction (GCS when `GCS_EXPORT_BUCKET` set, local filesystem otherwise) |
-| `internal/auth/`        | Email+password (bcrypt) + optional Google OAuth + JWT + auth interceptor + refresh token rotation (JTI/family) + auth cookies |
+| `internal/auth/`        | Email+password (bcrypt) + passkeys (WebAuthn) + optional Google OAuth + JWT + auth interceptor + refresh token rotation (JTI/family) + auth cookies |
 | `internal/trip/`        | Trip CRUD, status transitions, destination management                                     |
 | `internal/booking/`     | Booking ingestion + AI parsing (paste, email text, manual) + dedup/merge                  |
 | `internal/location/`    | Ephemeral location cache (30 min TTL), nearby places (Google Places)                      |
@@ -125,7 +125,7 @@ Request → validate.Interceptor → auth.Interceptor → ratelimit.Interceptor 
 ```
 
 - **validate**: Enforces `buf.validate` constraints on request protos (string lengths, UUID format, lat/lng bounds). Returns `InvalidArgument` on failure.
-- **auth**: Extracts JWT from `Authorization` header, validates, injects user ID into context. Returns `Unauthenticated` on failure. Public (no-auth) methods: `GoogleLogin`, `OIDCLogin`, `EmailRegister`, `EmailLogin`, `GetAuthProviders`, `RefreshToken`.
+- **auth**: Extracts JWT from `Authorization` header, validates, injects user ID into context. Returns `Unauthenticated` on failure. Public (no-auth) methods: `GoogleLogin`, `OIDCLogin`, `EmailRegister`, `EmailLogin`, `GetAuthProviders`, `RefreshToken`, `BeginPasskeyLogin`, `FinishPasskeyLogin`, `BeginPasskeySignup`, `FinishPasskeySignup`.
 - **ratelimit**: Per-user token bucket (10 requests / 60 seconds). Returns `ResourceExhausted` when exceeded.
 
 The age-verification and consent interceptors from the SaaS era are gone. There are no per-user usage caps or tiers — the only AI throttles are the per-user rate limiter and the optional global `DAILY_AI_TOKEN_BUDGET`.
@@ -259,6 +259,7 @@ Config loads in three layers via `internal/config/`:
 | `GOOGLE_PLACES_API_KEY` | (none) | Backs `nearby_places`, `place_lookup`, and itinerary-item geocoding; `place_lookup` is a graceful stub without it |
 | `FRONTEND_URL` | `http://localhost:3000` | Primary CORS origin + OAuth redirect target + guide CTA URL |
 | `CORS_ALLOWED_ORIGINS` | (falls back to FRONTEND_URL) | Comma-separated CORS allowlist |
+| `WEBAUTHN_RP_ID` | host of `FRONTEND_URL` | Passkey relying-party id. Set to a parent domain to share passkeys across subdomains. Changing it orphans every registered passkey |
 | `ALLOWED_EMAIL_DOMAINS` | (none = allow all) | Comma-separated signup domain allowlist |
 | `CHAT_RETENTION_DAYS` | `90` | Chat retention window after trip completion (also purges idle `_lobby` chats). `0` = keep forever |
 | `IMAP_HOST` / `IMAP_PORT` / `IMAP_USERNAME` / `IMAP_PASSWORD` | (none) / `993` / (none) / (none) | Email booking-import poller. All of host+username+password required to enable it. |
@@ -493,7 +494,7 @@ The Dockerfile produces a distroless image with two binaries:
 
 ## Auth Flow
 
-**Email + password is the primary login; Google OAuth is optional and env-gated.** Facebook and Apple sign-in were removed.
+**Email + password and passkeys are the built-in logins; Google OAuth and OIDC are optional and env-gated.** Facebook and Apple sign-in were removed.
 
 **Dual-mode transport**: native apps use `Authorization: Bearer` directly; web browsers use HttpOnly cookies bridged into the Bearer flow by `internal/middleware/cookieauth.go` — all handlers and interceptors see `Authorization: Bearer` regardless of client type.
 
@@ -501,7 +502,20 @@ The Dockerfile produces a distroless image with two binaries:
 
 - `AuthService/EmailRegister` — `{email, password (>=12 chars), name}`. bcrypt cost 12. Duplicate email → `AlreadyExists`; domain-allowlist failure → `PermissionDenied`.
 - `AuthService/EmailLogin` — All failure modes (unknown email, OAuth-only user, wrong password) collapse to `Unauthenticated` "invalid email or password" to prevent enumeration; a dummy bcrypt comparison keeps timing equivalent. Per-IP lockout applies (see Auth Lockout).
-- `AuthService/GetAuthProviders` (public) — frontends call before render; returns `{email_password: true, google_oauth: <env-gated>, oidc: {enabled, issuer, client_id, name}}`. The frontend runs OIDC discovery + PKCE against `issuer`/`client_id` and labels the button `name`.
+- `AuthService/GetAuthProviders` (public) — frontends call before render; returns `{email_password: true, google_oauth: <env-gated>, oidc: {enabled, issuer, client_id, name}, passkeys: <derived>}`. The frontend runs OIDC discovery + PKCE against `issuer`/`client_id` and labels the button `name`.
+
+### Passkeys (on whenever the web app has an https domain)
+
+WebAuthn via `go-webauthn` (`internal/auth/passkey.go`, handlers in `internal/handlers/auth_passkey.go`). The relying-party id is `WEBAUTHN_RP_ID`, else the host of `FRONTEND_URL`; the allowed origins are the CORS allowlist entries under that id. When none qualifies (an IP address, plain http off localhost) startup logs `passkeys disabled`, the `Begin…`/`Finish…` RPCs return `Unimplemented` and `GetAuthProviders.passkeys` is false (`ListPasskeys` and `DeletePasskey` keep working, so passkeys registered earlier can still be removed).
+
+Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials` and a `ceremony_id`) then `Finish…` (carries the browser's answer as JSON). The challenge lives in `webauthn_challenges` for 5 minutes and the finish call deletes the row as it reads it, so an answer cannot be replayed. Passkeys are always discoverable and user-verifying: one is the whole sign-in.
+
+- `BeginPasskeyLogin` / `FinishPasskeyLogin` (public) — no email; the passkey's user handle (the 16 bytes of `users.id`) names the account. Every failure past request validation is `Unauthenticated` "passkey sign-in failed" and counts toward the per-IP lockout. A sign count that goes backwards is refused.
+- `BeginPasskeySignup` / `FinishPasskeySignup` (public) — `{email, name}` creates an account with no password. Domain allowlist applies; a registered email is `AlreadyExists`, as in `EmailRegister`. The user row is inserted only once the passkey verifies.
+- `BeginPasskeyRegistration` / `FinishPasskeyRegistration` (authenticated) — add a passkey to the signed-in account, at most 10; existing ones are sent as `excludeCredentials`.
+- `ListPasskeys` / `DeletePasskey` (authenticated) — deleting the last passkey is `FailedPrecondition` unless the account has a password, or a Google identity on a server with Google enabled, since there is no email recovery. A configured OIDC provider does not count: nothing records whether it would assert that account's email.
+
+`webauthn_credentials.credential` is the library's credential record as JSON (public key, flags, sign count). Extension outputs the server did not ask for are ignored rather than rejected, because password managers volunteer them. Native apps have no passkey UI yet: the client only offers it where `window.PublicKeyCredential` exists.
 
 ### Google OAuth (optional)
 
@@ -593,17 +607,17 @@ DB-backed with JTI and family tracking (`refresh_tokens` table):
 1. **Login** creates a new token family; JTI + family stored.
 2. **Refresh** validates JTI, revokes the used token, issues a new one in the same family.
 3. **Reuse detection**: presenting a revoked token revokes the entire family (breach response).
-4. **Cleanup**: hourly lifecycle job runs `DeleteExpiredRefreshTokens`.
+4. **Cleanup**: hourly lifecycle job runs `DeleteExpiredRefreshTokens` and `DeleteExpiredWebauthnChallenges`.
 
 ### Auth Lockout
 
-Per-IP failure tracking via `AuthLimiter` (`internal/ratelimit/`): 5 failed attempts within 15 minutes → IP blocked 15 minutes. Applied to `EmailLogin`/`EmailRegister`, `POST /auth/exchange`, and refresh. Success clears the counter.
+Per-IP failure tracking via `AuthLimiter` (`internal/ratelimit/`): 5 failed attempts within 15 minutes → IP blocked 15 minutes. Applied to `EmailLogin`/`EmailRegister`, the public passkey RPCs (only `FinishPasskeyLogin` records failures), `POST /auth/exchange`, and refresh. Success clears the counter.
 
 ### Audit Logging
 
 Structured events via `internal/audit/` (slog to stdout). Events actually emitted:
 
-- `auth.login`, `auth.login_denied.domain`, `auth.token_refresh`, `auth.token_refresh_denied`, `auth.token_reuse_detected`, `auth.logout`, `auth.account_delete`, `auth.data_export`
+- `auth.login`, `auth.login_denied.domain`, `auth.token_refresh`, `auth.token_refresh_denied`, `auth.token_reuse_detected`, `auth.logout`, `auth.account_delete`, `auth.data_export`, `auth.passkey_login_denied`, `auth.passkey_add`, `auth.passkey_remove`
 - `trip.share`, `trip.unshare`, `trip.invite`, `trip.invite_accept`, `trip.collaborator_remove`
 - `booking.merge` — booking mutated via the dedup/merge path (attrs: `via` = confirmation_code | fuzzy_match | race_recovery)
 
@@ -622,7 +636,7 @@ Structured events via `internal/audit/` (slog to stdout). Events actually emitte
 
 Background jobs (`internal/lifecycle/jobs.go`, started from `main.go`, stopped on graceful shutdown):
 
-- **Hourly**: delete expired refresh tokens + purge chat sessions past `expire_at` (messages cascade). Both also run once at startup.
+- **Hourly**: delete expired refresh tokens and passkey challenges + purge chat sessions past `expire_at` (messages cascade). Both also run once at startup.
 - **Daily** (random 0–60 min offset to avoid thundering herd): archive trips past `archive_after`, purging their chat first.
 - **Hourly**: retry failed account deletions.
 

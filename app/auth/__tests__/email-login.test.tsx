@@ -8,6 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 
 const mockReplace = vi.fn();
 const mockLoginWithEmail = vi.fn();
+const mockLoginWithPasskey = vi.fn();
 
 vi.mock("react-native", async () => {
   const actual = await vi.importActual<typeof import("react-native")>("react-native");
@@ -20,6 +21,10 @@ vi.mock("react-native", async () => {
     useColorScheme: () => "light",
   };
 });
+
+vi.mock("lucide-react-native", () => ({
+  KeyRound: () => createElement("span", { "data-testid": "key-icon" }),
+}));
 
 vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), back: vi.fn() }),
@@ -40,11 +45,23 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  useAuth: () => ({ loginWithEmail: mockLoginWithEmail }),
+  useAuth: () => ({ loginWithEmail: mockLoginWithEmail, loginWithPasskey: mockLoginWithPasskey }),
 }));
+
+const passkeyState = { enabled: false, supported: true };
+
+vi.mock("@/lib/hooks/useAuthProviders", () => ({
+  useAuthProviders: () => ({ data: { passkeys: passkeyState.enabled } }),
+}));
+
+vi.mock("@/lib/passkeys", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/passkeys")>("@/lib/passkeys");
+  return { ...actual, passkeysSupported: () => passkeyState.supported };
+});
 
 import EmailLoginScreen from "@/app/auth/email-login";
 import { ThemeProvider } from "@/lib/theme";
+import { PasskeyError } from "@/lib/passkeys";
 
 function renderScreen() {
   return render(createElement(ThemeProvider, null, createElement(EmailLoginScreen)));
@@ -53,6 +70,9 @@ function renderScreen() {
 beforeEach(() => {
   mockReplace.mockClear();
   mockLoginWithEmail.mockClear();
+  mockLoginWithPasskey.mockReset();
+  passkeyState.enabled = false;
+  passkeyState.supported = true;
 });
 
 describe("EmailLoginScreen", () => {
@@ -152,5 +172,96 @@ describe("EmailLoginScreen", () => {
         en.auth.login.errors.generic,
       );
     });
+  });
+});
+
+describe("EmailLoginScreen passkeys", () => {
+  it("offers no passkey button when the server has passkeys off", async () => {
+    await act(async () => { renderScreen(); });
+    expect(screen.queryByTestId("passkey-login")).not.toBeInTheDocument();
+  });
+
+  it("offers no passkey button in a browser without WebAuthn", async () => {
+    passkeyState.enabled = true;
+    passkeyState.supported = false;
+    await act(async () => { renderScreen(); });
+    expect(screen.queryByTestId("passkey-login")).not.toBeInTheDocument();
+  });
+
+  it("signs in with a passkey without asking for an email", async () => {
+    passkeyState.enabled = true;
+    mockLoginWithPasskey.mockResolvedValueOnce(undefined);
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-login")); });
+
+    expect(mockLoginWithPasskey).toHaveBeenCalledTimes(1);
+    expect(mockLoginWithEmail).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/(tabs)"));
+  });
+
+  it("stays quiet when the passkey prompt is dismissed, and lets the user try again", async () => {
+    passkeyState.enabled = true;
+    mockLoginWithPasskey.mockRejectedValueOnce(new PasskeyError("cancelled"));
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-login")); });
+
+    expect(screen.queryByTestId("email-login-error")).not.toBeInTheDocument();
+    expect(mockReplace).not.toHaveBeenCalled();
+    expect(screen.getByTestId("passkey-login")).not.toBeDisabled();
+  });
+
+  it("shows a passkey error when the server rejects the passkey", async () => {
+    passkeyState.enabled = true;
+    mockLoginWithPasskey.mockRejectedValueOnce(new ConnectError("passkey sign-in failed", Code.Unauthenticated));
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-login")); });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("email-login-error")).toHaveTextContent(en.auth.passkey.errors.signInFailed);
+    });
+  });
+
+  it("says so when the address is locked out", async () => {
+    passkeyState.enabled = true;
+    mockLoginWithPasskey.mockRejectedValueOnce(new ConnectError("too many", Code.ResourceExhausted));
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-login")); });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("email-login-error")).toHaveTextContent(en.auth.passkey.errors.tooManyAttempts);
+    });
+  });
+
+  it("shows progress on the passkey button only, while the prompt is open", async () => {
+    passkeyState.enabled = true;
+    let finish: () => void = () => {};
+    mockLoginWithPasskey.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    await act(async () => { renderScreen(); });
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-login")); });
+
+    expect(screen.getByTestId("passkey-login")).toHaveTextContent(en.auth.passkey.waiting);
+    expect(screen.getByTestId("email-login-submit")).toHaveTextContent(en.auth.login.submit);
+    expect(screen.getByTestId("email-login-submit")).toBeDisabled();
+    await act(async () => { finish(); });
+  });
+
+  it("still signs in with a password when passkeys are offered", async () => {
+    passkeyState.enabled = true;
+    mockLoginWithEmail.mockResolvedValueOnce(undefined);
+    await act(async () => { renderScreen(); });
+
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-login-email"), { target: { value: "u@x.com" } });
+      fireEvent.change(screen.getByTestId("email-login-password"), { target: { value: "supersecret123" } });
+    });
+    await act(async () => { fireEvent.click(screen.getByTestId("email-login-submit")); });
+
+    expect(mockLoginWithEmail).toHaveBeenCalledWith("u@x.com", "supersecret123");
+    expect(mockLoginWithPasskey).not.toHaveBeenCalled();
   });
 });

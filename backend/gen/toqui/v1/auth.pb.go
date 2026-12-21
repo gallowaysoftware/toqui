@@ -536,6 +536,7 @@ type GetAuthProvidersResponse struct {
 	EmailPassword bool                   `protobuf:"varint,1,opt,name=email_password,json=emailPassword,proto3" json:"email_password,omitempty"` // always true
 	GoogleOauth   bool                   `protobuf:"varint,2,opt,name=google_oauth,json=googleOauth,proto3" json:"google_oauth,omitempty"`       // env-gated (GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET set)
 	Oidc          *OIDCProviderInfo      `protobuf:"bytes,3,opt,name=oidc,proto3" json:"oidc,omitempty"`                                         // env-gated (OIDC_ISSUER + OIDC_CLIENT_ID + OIDC_CLIENT_SECRET set)
+	Passkeys      bool                   `protobuf:"varint,4,opt,name=passkeys,proto3" json:"passkeys,omitempty"`                                // false when the relying-party id cannot be derived from FRONTEND_URL
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -591,6 +592,861 @@ func (x *GetAuthProvidersResponse) GetOidc() *OIDCProviderInfo {
 	return nil
 }
 
+func (x *GetAuthProvidersResponse) GetPasskeys() bool {
+	if x != nil {
+		return x.Passkeys
+	}
+	return false
+}
+
+type BeginPasskeyLoginRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyLoginRequest) Reset() {
+	*x = BeginPasskeyLoginRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyLoginRequest) ProtoMessage() {}
+
+func (x *BeginPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyLoginRequest.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyLoginRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{10}
+}
+
+type BeginPasskeyLoginResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	// PublicKeyCredentialRequestOptions as JSON; binary members are base64url.
+	OptionsJson   string `protobuf:"bytes,2,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyLoginResponse) Reset() {
+	*x = BeginPasskeyLoginResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyLoginResponse) ProtoMessage() {}
+
+func (x *BeginPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyLoginResponse.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyLoginResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *BeginPasskeyLoginResponse) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *BeginPasskeyLoginResponse) GetOptionsJson() string {
+	if x != nil {
+		return x.OptionsJson
+	}
+	return ""
+}
+
+type FinishPasskeyLoginRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	// The PublicKeyCredential from navigator.credentials.get, as JSON.
+	CredentialJson string `protobuf:"bytes,2,opt,name=credential_json,json=credentialJson,proto3" json:"credential_json,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyLoginRequest) Reset() {
+	*x = FinishPasskeyLoginRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyLoginRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyLoginRequest) ProtoMessage() {}
+
+func (x *FinishPasskeyLoginRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyLoginRequest.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyLoginRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *FinishPasskeyLoginRequest) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *FinishPasskeyLoginRequest) GetCredentialJson() string {
+	if x != nil {
+		return x.CredentialJson
+	}
+	return ""
+}
+
+type FinishPasskeyLoginResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccessToken   string                 `protobuf:"bytes,1,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
+	RefreshToken  string                 `protobuf:"bytes,2,opt,name=refresh_token,json=refreshToken,proto3" json:"refresh_token,omitempty"`
+	User          *User                  `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyLoginResponse) Reset() {
+	*x = FinishPasskeyLoginResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyLoginResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyLoginResponse) ProtoMessage() {}
+
+func (x *FinishPasskeyLoginResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyLoginResponse.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyLoginResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *FinishPasskeyLoginResponse) GetAccessToken() string {
+	if x != nil {
+		return x.AccessToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyLoginResponse) GetRefreshToken() string {
+	if x != nil {
+		return x.RefreshToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeyLoginResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+type BeginPasskeySignupRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Email         string                 `protobuf:"bytes,1,opt,name=email,proto3" json:"email,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeySignupRequest) Reset() {
+	*x = BeginPasskeySignupRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeySignupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeySignupRequest) ProtoMessage() {}
+
+func (x *BeginPasskeySignupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeySignupRequest.ProtoReflect.Descriptor instead.
+func (*BeginPasskeySignupRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *BeginPasskeySignupRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *BeginPasskeySignupRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type BeginPasskeySignupResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	// PublicKeyCredentialCreationOptions as JSON; binary members are base64url.
+	OptionsJson   string `protobuf:"bytes,2,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeySignupResponse) Reset() {
+	*x = BeginPasskeySignupResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeySignupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeySignupResponse) ProtoMessage() {}
+
+func (x *BeginPasskeySignupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeySignupResponse.ProtoReflect.Descriptor instead.
+func (*BeginPasskeySignupResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *BeginPasskeySignupResponse) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *BeginPasskeySignupResponse) GetOptionsJson() string {
+	if x != nil {
+		return x.OptionsJson
+	}
+	return ""
+}
+
+type FinishPasskeySignupRequest struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	// The PublicKeyCredential from navigator.credentials.create, as JSON.
+	CredentialJson string `protobuf:"bytes,2,opt,name=credential_json,json=credentialJson,proto3" json:"credential_json,omitempty"`
+	PasskeyName    string `protobuf:"bytes,3,opt,name=passkey_name,json=passkeyName,proto3" json:"passkey_name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FinishPasskeySignupRequest) Reset() {
+	*x = FinishPasskeySignupRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeySignupRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeySignupRequest) ProtoMessage() {}
+
+func (x *FinishPasskeySignupRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeySignupRequest.ProtoReflect.Descriptor instead.
+func (*FinishPasskeySignupRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *FinishPasskeySignupRequest) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *FinishPasskeySignupRequest) GetCredentialJson() string {
+	if x != nil {
+		return x.CredentialJson
+	}
+	return ""
+}
+
+func (x *FinishPasskeySignupRequest) GetPasskeyName() string {
+	if x != nil {
+		return x.PasskeyName
+	}
+	return ""
+}
+
+type FinishPasskeySignupResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AccessToken   string                 `protobuf:"bytes,1,opt,name=access_token,json=accessToken,proto3" json:"access_token,omitempty"`
+	RefreshToken  string                 `protobuf:"bytes,2,opt,name=refresh_token,json=refreshToken,proto3" json:"refresh_token,omitempty"`
+	User          *User                  `protobuf:"bytes,3,opt,name=user,proto3" json:"user,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishPasskeySignupResponse) Reset() {
+	*x = FinishPasskeySignupResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeySignupResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeySignupResponse) ProtoMessage() {}
+
+func (x *FinishPasskeySignupResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeySignupResponse.ProtoReflect.Descriptor instead.
+func (*FinishPasskeySignupResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *FinishPasskeySignupResponse) GetAccessToken() string {
+	if x != nil {
+		return x.AccessToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeySignupResponse) GetRefreshToken() string {
+	if x != nil {
+		return x.RefreshToken
+	}
+	return ""
+}
+
+func (x *FinishPasskeySignupResponse) GetUser() *User {
+	if x != nil {
+		return x.User
+	}
+	return nil
+}
+
+type BeginPasskeyRegistrationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyRegistrationRequest) Reset() {
+	*x = BeginPasskeyRegistrationRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyRegistrationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyRegistrationRequest) ProtoMessage() {}
+
+func (x *BeginPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{18}
+}
+
+type BeginPasskeyRegistrationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId    string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	OptionsJson   string                 `protobuf:"bytes,2,opt,name=options_json,json=optionsJson,proto3" json:"options_json,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BeginPasskeyRegistrationResponse) Reset() {
+	*x = BeginPasskeyRegistrationResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BeginPasskeyRegistrationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BeginPasskeyRegistrationResponse) ProtoMessage() {}
+
+func (x *BeginPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BeginPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
+func (*BeginPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *BeginPasskeyRegistrationResponse) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *BeginPasskeyRegistrationResponse) GetOptionsJson() string {
+	if x != nil {
+		return x.OptionsJson
+	}
+	return ""
+}
+
+type FinishPasskeyRegistrationRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	CeremonyId     string                 `protobuf:"bytes,1,opt,name=ceremony_id,json=ceremonyId,proto3" json:"ceremony_id,omitempty"`
+	CredentialJson string                 `protobuf:"bytes,2,opt,name=credential_json,json=credentialJson,proto3" json:"credential_json,omitempty"`
+	PasskeyName    string                 `protobuf:"bytes,3,opt,name=passkey_name,json=passkeyName,proto3" json:"passkey_name,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyRegistrationRequest) Reset() {
+	*x = FinishPasskeyRegistrationRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyRegistrationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyRegistrationRequest) ProtoMessage() {}
+
+func (x *FinishPasskeyRegistrationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyRegistrationRequest.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyRegistrationRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetCeremonyId() string {
+	if x != nil {
+		return x.CeremonyId
+	}
+	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetCredentialJson() string {
+	if x != nil {
+		return x.CredentialJson
+	}
+	return ""
+}
+
+func (x *FinishPasskeyRegistrationRequest) GetPasskeyName() string {
+	if x != nil {
+		return x.PasskeyName
+	}
+	return ""
+}
+
+type FinishPasskeyRegistrationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Passkey       *Passkey               `protobuf:"bytes,1,opt,name=passkey,proto3" json:"passkey,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *FinishPasskeyRegistrationResponse) Reset() {
+	*x = FinishPasskeyRegistrationResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *FinishPasskeyRegistrationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*FinishPasskeyRegistrationResponse) ProtoMessage() {}
+
+func (x *FinishPasskeyRegistrationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use FinishPasskeyRegistrationResponse.ProtoReflect.Descriptor instead.
+func (*FinishPasskeyRegistrationResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *FinishPasskeyRegistrationResponse) GetPasskey() *Passkey {
+	if x != nil {
+		return x.Passkey
+	}
+	return nil
+}
+
+type Passkey struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	LastUsedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=last_used_at,json=lastUsedAt,proto3" json:"last_used_at,omitempty"` // unset until the passkey first signs in
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Passkey) Reset() {
+	*x = Passkey{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Passkey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Passkey) ProtoMessage() {}
+
+func (x *Passkey) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Passkey.ProtoReflect.Descriptor instead.
+func (*Passkey) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *Passkey) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Passkey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Passkey) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *Passkey) GetLastUsedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LastUsedAt
+	}
+	return nil
+}
+
+type ListPasskeysRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPasskeysRequest) Reset() {
+	*x = ListPasskeysRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPasskeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPasskeysRequest) ProtoMessage() {}
+
+func (x *ListPasskeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPasskeysRequest.ProtoReflect.Descriptor instead.
+func (*ListPasskeysRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{23}
+}
+
+type ListPasskeysResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Passkeys      []*Passkey             `protobuf:"bytes,1,rep,name=passkeys,proto3" json:"passkeys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPasskeysResponse) Reset() {
+	*x = ListPasskeysResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPasskeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPasskeysResponse) ProtoMessage() {}
+
+func (x *ListPasskeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPasskeysResponse.ProtoReflect.Descriptor instead.
+func (*ListPasskeysResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ListPasskeysResponse) GetPasskeys() []*Passkey {
+	if x != nil {
+		return x.Passkeys
+	}
+	return nil
+}
+
+type DeletePasskeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePasskeyRequest) Reset() {
+	*x = DeletePasskeyRequest{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePasskeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePasskeyRequest) ProtoMessage() {}
+
+func (x *DeletePasskeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePasskeyRequest.ProtoReflect.Descriptor instead.
+func (*DeletePasskeyRequest) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *DeletePasskeyRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+type DeletePasskeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePasskeyResponse) Reset() {
+	*x = DeletePasskeyResponse{}
+	mi := &file_toqui_v1_auth_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePasskeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePasskeyResponse) ProtoMessage() {}
+
+func (x *DeletePasskeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_auth_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePasskeyResponse.ProtoReflect.Descriptor instead.
+func (*DeletePasskeyResponse) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{26}
+}
+
 // OIDCProviderInfo tells the frontend how to run the OIDC authorization-code
 // + PKCE flow: it does discovery against `issuer`, uses the public
 // `client_id`, and labels the button with `name`.
@@ -606,7 +1462,7 @@ type OIDCProviderInfo struct {
 
 func (x *OIDCProviderInfo) Reset() {
 	*x = OIDCProviderInfo{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[10]
+	mi := &file_toqui_v1_auth_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -618,7 +1474,7 @@ func (x *OIDCProviderInfo) String() string {
 func (*OIDCProviderInfo) ProtoMessage() {}
 
 func (x *OIDCProviderInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[10]
+	mi := &file_toqui_v1_auth_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -631,7 +1487,7 @@ func (x *OIDCProviderInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OIDCProviderInfo.ProtoReflect.Descriptor instead.
 func (*OIDCProviderInfo) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{10}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *OIDCProviderInfo) GetEnabled() bool {
@@ -671,7 +1527,7 @@ type RefreshTokenRequest struct {
 
 func (x *RefreshTokenRequest) Reset() {
 	*x = RefreshTokenRequest{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[11]
+	mi := &file_toqui_v1_auth_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -683,7 +1539,7 @@ func (x *RefreshTokenRequest) String() string {
 func (*RefreshTokenRequest) ProtoMessage() {}
 
 func (x *RefreshTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[11]
+	mi := &file_toqui_v1_auth_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -696,7 +1552,7 @@ func (x *RefreshTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshTokenRequest.ProtoReflect.Descriptor instead.
 func (*RefreshTokenRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{11}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *RefreshTokenRequest) GetRefreshToken() string {
@@ -717,7 +1573,7 @@ type RefreshTokenResponse struct {
 
 func (x *RefreshTokenResponse) Reset() {
 	*x = RefreshTokenResponse{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[12]
+	mi := &file_toqui_v1_auth_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -729,7 +1585,7 @@ func (x *RefreshTokenResponse) String() string {
 func (*RefreshTokenResponse) ProtoMessage() {}
 
 func (x *RefreshTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[12]
+	mi := &file_toqui_v1_auth_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -742,7 +1598,7 @@ func (x *RefreshTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshTokenResponse.ProtoReflect.Descriptor instead.
 func (*RefreshTokenResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{12}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RefreshTokenResponse) GetAccessToken() string {
@@ -774,7 +1630,7 @@ type GetCurrentUserRequest struct {
 
 func (x *GetCurrentUserRequest) Reset() {
 	*x = GetCurrentUserRequest{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[13]
+	mi := &file_toqui_v1_auth_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -786,7 +1642,7 @@ func (x *GetCurrentUserRequest) String() string {
 func (*GetCurrentUserRequest) ProtoMessage() {}
 
 func (x *GetCurrentUserRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[13]
+	mi := &file_toqui_v1_auth_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -799,7 +1655,7 @@ func (x *GetCurrentUserRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCurrentUserRequest.ProtoReflect.Descriptor instead.
 func (*GetCurrentUserRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{13}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{30}
 }
 
 type GetCurrentUserResponse struct {
@@ -811,7 +1667,7 @@ type GetCurrentUserResponse struct {
 
 func (x *GetCurrentUserResponse) Reset() {
 	*x = GetCurrentUserResponse{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[14]
+	mi := &file_toqui_v1_auth_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -823,7 +1679,7 @@ func (x *GetCurrentUserResponse) String() string {
 func (*GetCurrentUserResponse) ProtoMessage() {}
 
 func (x *GetCurrentUserResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[14]
+	mi := &file_toqui_v1_auth_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -836,7 +1692,7 @@ func (x *GetCurrentUserResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCurrentUserResponse.ProtoReflect.Descriptor instead.
 func (*GetCurrentUserResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{14}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GetCurrentUserResponse) GetUser() *User {
@@ -859,7 +1715,7 @@ type User struct {
 
 func (x *User) Reset() {
 	*x = User{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[15]
+	mi := &file_toqui_v1_auth_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -871,7 +1727,7 @@ func (x *User) String() string {
 func (*User) ProtoMessage() {}
 
 func (x *User) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[15]
+	mi := &file_toqui_v1_auth_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -884,7 +1740,7 @@ func (x *User) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use User.ProtoReflect.Descriptor instead.
 func (*User) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{15}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *User) GetId() string {
@@ -933,7 +1789,7 @@ type DeleteAccountRequest struct {
 
 func (x *DeleteAccountRequest) Reset() {
 	*x = DeleteAccountRequest{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[16]
+	mi := &file_toqui_v1_auth_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -945,7 +1801,7 @@ func (x *DeleteAccountRequest) String() string {
 func (*DeleteAccountRequest) ProtoMessage() {}
 
 func (x *DeleteAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[16]
+	mi := &file_toqui_v1_auth_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -958,7 +1814,7 @@ func (x *DeleteAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAccountRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAccountRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{16}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DeleteAccountRequest) GetConfirm() bool {
@@ -978,7 +1834,7 @@ type DeleteAccountResponse struct {
 
 func (x *DeleteAccountResponse) Reset() {
 	*x = DeleteAccountResponse{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[17]
+	mi := &file_toqui_v1_auth_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -990,7 +1846,7 @@ func (x *DeleteAccountResponse) String() string {
 func (*DeleteAccountResponse) ProtoMessage() {}
 
 func (x *DeleteAccountResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[17]
+	mi := &file_toqui_v1_auth_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1003,7 +1859,7 @@ func (x *DeleteAccountResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAccountResponse.ProtoReflect.Descriptor instead.
 func (*DeleteAccountResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{17}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteAccountResponse) GetRequestId() string {
@@ -1029,7 +1885,7 @@ type ExportDataRequest struct {
 
 func (x *ExportDataRequest) Reset() {
 	*x = ExportDataRequest{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[18]
+	mi := &file_toqui_v1_auth_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1041,7 +1897,7 @@ func (x *ExportDataRequest) String() string {
 func (*ExportDataRequest) ProtoMessage() {}
 
 func (x *ExportDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[18]
+	mi := &file_toqui_v1_auth_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1054,7 +1910,7 @@ func (x *ExportDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportDataRequest.ProtoReflect.Descriptor instead.
 func (*ExportDataRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{18}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{35}
 }
 
 type ExportDataResponse struct {
@@ -1067,7 +1923,7 @@ type ExportDataResponse struct {
 
 func (x *ExportDataResponse) Reset() {
 	*x = ExportDataResponse{}
-	mi := &file_toqui_v1_auth_proto_msgTypes[19]
+	mi := &file_toqui_v1_auth_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1079,7 +1935,7 @@ func (x *ExportDataResponse) String() string {
 func (*ExportDataResponse) ProtoMessage() {}
 
 func (x *ExportDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_auth_proto_msgTypes[19]
+	mi := &file_toqui_v1_auth_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1092,7 +1948,7 @@ func (x *ExportDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportDataResponse.ProtoReflect.Descriptor instead.
 func (*ExportDataResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{19}
+	return file_toqui_v1_auth_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ExportDataResponse) GetRequestId() string {
@@ -1147,11 +2003,66 @@ const file_toqui_v1_auth_proto_rawDesc = "" +
 	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12#\n" +
 	"\rrefresh_token\x18\x02 \x01(\tR\frefreshToken\x12\"\n" +
 	"\x04user\x18\x03 \x01(\v2\x0e.toqui.v1.UserR\x04user\"\x19\n" +
-	"\x17GetAuthProvidersRequest\"\x94\x01\n" +
+	"\x17GetAuthProvidersRequest\"\xb0\x01\n" +
 	"\x18GetAuthProvidersResponse\x12%\n" +
 	"\x0eemail_password\x18\x01 \x01(\bR\remailPassword\x12!\n" +
 	"\fgoogle_oauth\x18\x02 \x01(\bR\vgoogleOauth\x12.\n" +
-	"\x04oidc\x18\x03 \x01(\v2\x1a.toqui.v1.OIDCProviderInfoR\x04oidc\"u\n" +
+	"\x04oidc\x18\x03 \x01(\v2\x1a.toqui.v1.OIDCProviderInfoR\x04oidc\x12\x1a\n" +
+	"\bpasskeys\x18\x04 \x01(\bR\bpasskeys\"\x1a\n" +
+	"\x18BeginPasskeyLoginRequest\"_\n" +
+	"\x19BeginPasskeyLoginResponse\x12\x1f\n" +
+	"\vceremony_id\x18\x01 \x01(\tR\n" +
+	"ceremonyId\x12!\n" +
+	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"|\n" +
+	"\x19FinishPasskeyLoginRequest\x12)\n" +
+	"\vceremony_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\n" +
+	"ceremonyId\x124\n" +
+	"\x0fcredential_json\x18\x02 \x01(\tB\v\xbaH\br\x06\x10\x01\x18\x80\x80\x04R\x0ecredentialJson\"\x88\x01\n" +
+	"\x1aFinishPasskeyLoginResponse\x12!\n" +
+	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12#\n" +
+	"\rrefresh_token\x18\x02 \x01(\tR\frefreshToken\x12\"\n" +
+	"\x04user\x18\x03 \x01(\v2\x0e.toqui.v1.UserR\x04user\"Y\n" +
+	"\x19BeginPasskeySignupRequest\x12\x1d\n" +
+	"\x05email\x18\x01 \x01(\tB\a\xbaH\x04r\x02`\x01R\x05email\x12\x1d\n" +
+	"\x04name\x18\x02 \x01(\tB\t\xbaH\x06r\x04\x10\x01\x18dR\x04name\"`\n" +
+	"\x1aBeginPasskeySignupResponse\x12\x1f\n" +
+	"\vceremony_id\x18\x01 \x01(\tR\n" +
+	"ceremonyId\x12!\n" +
+	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"\xa9\x01\n" +
+	"\x1aFinishPasskeySignupRequest\x12)\n" +
+	"\vceremony_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\n" +
+	"ceremonyId\x124\n" +
+	"\x0fcredential_json\x18\x02 \x01(\tB\v\xbaH\br\x06\x10\x01\x18\x80\x80\x04R\x0ecredentialJson\x12*\n" +
+	"\fpasskey_name\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x18dR\vpasskeyName\"\x89\x01\n" +
+	"\x1bFinishPasskeySignupResponse\x12!\n" +
+	"\faccess_token\x18\x01 \x01(\tR\vaccessToken\x12#\n" +
+	"\rrefresh_token\x18\x02 \x01(\tR\frefreshToken\x12\"\n" +
+	"\x04user\x18\x03 \x01(\v2\x0e.toqui.v1.UserR\x04user\"!\n" +
+	"\x1fBeginPasskeyRegistrationRequest\"f\n" +
+	" BeginPasskeyRegistrationResponse\x12\x1f\n" +
+	"\vceremony_id\x18\x01 \x01(\tR\n" +
+	"ceremonyId\x12!\n" +
+	"\foptions_json\x18\x02 \x01(\tR\voptionsJson\"\xaf\x01\n" +
+	" FinishPasskeyRegistrationRequest\x12)\n" +
+	"\vceremony_id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\n" +
+	"ceremonyId\x124\n" +
+	"\x0fcredential_json\x18\x02 \x01(\tB\v\xbaH\br\x06\x10\x01\x18\x80\x80\x04R\x0ecredentialJson\x12*\n" +
+	"\fpasskey_name\x18\x03 \x01(\tB\a\xbaH\x04r\x02\x18dR\vpasskeyName\"P\n" +
+	"!FinishPasskeyRegistrationResponse\x12+\n" +
+	"\apasskey\x18\x01 \x01(\v2\x11.toqui.v1.PasskeyR\apasskey\"\xa6\x01\n" +
+	"\aPasskey\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x129\n" +
+	"\n" +
+	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12<\n" +
+	"\flast_used_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"lastUsedAt\"\x15\n" +
+	"\x13ListPasskeysRequest\"E\n" +
+	"\x14ListPasskeysResponse\x12-\n" +
+	"\bpasskeys\x18\x01 \x03(\v2\x11.toqui.v1.PasskeyR\bpasskeys\"0\n" +
+	"\x14DeletePasskeyRequest\x12\x18\n" +
+	"\x02id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\x02id\"\x17\n" +
+	"\x15DeletePasskeyResponse\"u\n" +
 	"\x10OIDCProviderInfo\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\x12\x16\n" +
 	"\x06issuer\x18\x02 \x01(\tR\x06issuer\x12\x1b\n" +
@@ -1184,14 +2095,22 @@ const file_toqui_v1_auth_proto_rawDesc = "" +
 	"\x12ExportDataResponse\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage2\xd4\x05\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage2\xe2\v\n" +
 	"\vAuthService\x12J\n" +
 	"\vGoogleLogin\x12\x1c.toqui.v1.GoogleLoginRequest\x1a\x1d.toqui.v1.GoogleLoginResponse\x12D\n" +
 	"\tOIDCLogin\x12\x1a.toqui.v1.OIDCLoginRequest\x1a\x1b.toqui.v1.OIDCLoginResponse\x12P\n" +
 	"\rEmailRegister\x12\x1e.toqui.v1.EmailRegisterRequest\x1a\x1f.toqui.v1.EmailRegisterResponse\x12G\n" +
 	"\n" +
 	"EmailLogin\x12\x1b.toqui.v1.EmailLoginRequest\x1a\x1c.toqui.v1.EmailLoginResponse\x12Y\n" +
-	"\x10GetAuthProviders\x12!.toqui.v1.GetAuthProvidersRequest\x1a\".toqui.v1.GetAuthProvidersResponse\x12M\n" +
+	"\x10GetAuthProviders\x12!.toqui.v1.GetAuthProvidersRequest\x1a\".toqui.v1.GetAuthProvidersResponse\x12\\\n" +
+	"\x11BeginPasskeyLogin\x12\".toqui.v1.BeginPasskeyLoginRequest\x1a#.toqui.v1.BeginPasskeyLoginResponse\x12_\n" +
+	"\x12FinishPasskeyLogin\x12#.toqui.v1.FinishPasskeyLoginRequest\x1a$.toqui.v1.FinishPasskeyLoginResponse\x12_\n" +
+	"\x12BeginPasskeySignup\x12#.toqui.v1.BeginPasskeySignupRequest\x1a$.toqui.v1.BeginPasskeySignupResponse\x12b\n" +
+	"\x13FinishPasskeySignup\x12$.toqui.v1.FinishPasskeySignupRequest\x1a%.toqui.v1.FinishPasskeySignupResponse\x12q\n" +
+	"\x18BeginPasskeyRegistration\x12).toqui.v1.BeginPasskeyRegistrationRequest\x1a*.toqui.v1.BeginPasskeyRegistrationResponse\x12t\n" +
+	"\x19FinishPasskeyRegistration\x12*.toqui.v1.FinishPasskeyRegistrationRequest\x1a+.toqui.v1.FinishPasskeyRegistrationResponse\x12M\n" +
+	"\fListPasskeys\x12\x1d.toqui.v1.ListPasskeysRequest\x1a\x1e.toqui.v1.ListPasskeysResponse\x12P\n" +
+	"\rDeletePasskey\x12\x1e.toqui.v1.DeletePasskeyRequest\x1a\x1f.toqui.v1.DeletePasskeyResponse\x12M\n" +
 	"\fRefreshToken\x12\x1d.toqui.v1.RefreshTokenRequest\x1a\x1e.toqui.v1.RefreshTokenResponse\x12S\n" +
 	"\x0eGetCurrentUser\x12\x1f.toqui.v1.GetCurrentUserRequest\x1a .toqui.v1.GetCurrentUserResponse\x12P\n" +
 	"\rDeleteAccount\x12\x1e.toqui.v1.DeleteAccountRequest\x1a\x1f.toqui.v1.DeleteAccountResponse\x12G\n" +
@@ -1210,62 +2129,101 @@ func file_toqui_v1_auth_proto_rawDescGZIP() []byte {
 	return file_toqui_v1_auth_proto_rawDescData
 }
 
-var file_toqui_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_toqui_v1_auth_proto_msgTypes = make([]protoimpl.MessageInfo, 37)
 var file_toqui_v1_auth_proto_goTypes = []any{
-	(*GoogleLoginRequest)(nil),       // 0: toqui.v1.GoogleLoginRequest
-	(*GoogleLoginResponse)(nil),      // 1: toqui.v1.GoogleLoginResponse
-	(*OIDCLoginRequest)(nil),         // 2: toqui.v1.OIDCLoginRequest
-	(*OIDCLoginResponse)(nil),        // 3: toqui.v1.OIDCLoginResponse
-	(*EmailRegisterRequest)(nil),     // 4: toqui.v1.EmailRegisterRequest
-	(*EmailRegisterResponse)(nil),    // 5: toqui.v1.EmailRegisterResponse
-	(*EmailLoginRequest)(nil),        // 6: toqui.v1.EmailLoginRequest
-	(*EmailLoginResponse)(nil),       // 7: toqui.v1.EmailLoginResponse
-	(*GetAuthProvidersRequest)(nil),  // 8: toqui.v1.GetAuthProvidersRequest
-	(*GetAuthProvidersResponse)(nil), // 9: toqui.v1.GetAuthProvidersResponse
-	(*OIDCProviderInfo)(nil),         // 10: toqui.v1.OIDCProviderInfo
-	(*RefreshTokenRequest)(nil),      // 11: toqui.v1.RefreshTokenRequest
-	(*RefreshTokenResponse)(nil),     // 12: toqui.v1.RefreshTokenResponse
-	(*GetCurrentUserRequest)(nil),    // 13: toqui.v1.GetCurrentUserRequest
-	(*GetCurrentUserResponse)(nil),   // 14: toqui.v1.GetCurrentUserResponse
-	(*User)(nil),                     // 15: toqui.v1.User
-	(*DeleteAccountRequest)(nil),     // 16: toqui.v1.DeleteAccountRequest
-	(*DeleteAccountResponse)(nil),    // 17: toqui.v1.DeleteAccountResponse
-	(*ExportDataRequest)(nil),        // 18: toqui.v1.ExportDataRequest
-	(*ExportDataResponse)(nil),       // 19: toqui.v1.ExportDataResponse
-	(*timestamppb.Timestamp)(nil),    // 20: google.protobuf.Timestamp
+	(*GoogleLoginRequest)(nil),                // 0: toqui.v1.GoogleLoginRequest
+	(*GoogleLoginResponse)(nil),               // 1: toqui.v1.GoogleLoginResponse
+	(*OIDCLoginRequest)(nil),                  // 2: toqui.v1.OIDCLoginRequest
+	(*OIDCLoginResponse)(nil),                 // 3: toqui.v1.OIDCLoginResponse
+	(*EmailRegisterRequest)(nil),              // 4: toqui.v1.EmailRegisterRequest
+	(*EmailRegisterResponse)(nil),             // 5: toqui.v1.EmailRegisterResponse
+	(*EmailLoginRequest)(nil),                 // 6: toqui.v1.EmailLoginRequest
+	(*EmailLoginResponse)(nil),                // 7: toqui.v1.EmailLoginResponse
+	(*GetAuthProvidersRequest)(nil),           // 8: toqui.v1.GetAuthProvidersRequest
+	(*GetAuthProvidersResponse)(nil),          // 9: toqui.v1.GetAuthProvidersResponse
+	(*BeginPasskeyLoginRequest)(nil),          // 10: toqui.v1.BeginPasskeyLoginRequest
+	(*BeginPasskeyLoginResponse)(nil),         // 11: toqui.v1.BeginPasskeyLoginResponse
+	(*FinishPasskeyLoginRequest)(nil),         // 12: toqui.v1.FinishPasskeyLoginRequest
+	(*FinishPasskeyLoginResponse)(nil),        // 13: toqui.v1.FinishPasskeyLoginResponse
+	(*BeginPasskeySignupRequest)(nil),         // 14: toqui.v1.BeginPasskeySignupRequest
+	(*BeginPasskeySignupResponse)(nil),        // 15: toqui.v1.BeginPasskeySignupResponse
+	(*FinishPasskeySignupRequest)(nil),        // 16: toqui.v1.FinishPasskeySignupRequest
+	(*FinishPasskeySignupResponse)(nil),       // 17: toqui.v1.FinishPasskeySignupResponse
+	(*BeginPasskeyRegistrationRequest)(nil),   // 18: toqui.v1.BeginPasskeyRegistrationRequest
+	(*BeginPasskeyRegistrationResponse)(nil),  // 19: toqui.v1.BeginPasskeyRegistrationResponse
+	(*FinishPasskeyRegistrationRequest)(nil),  // 20: toqui.v1.FinishPasskeyRegistrationRequest
+	(*FinishPasskeyRegistrationResponse)(nil), // 21: toqui.v1.FinishPasskeyRegistrationResponse
+	(*Passkey)(nil),                           // 22: toqui.v1.Passkey
+	(*ListPasskeysRequest)(nil),               // 23: toqui.v1.ListPasskeysRequest
+	(*ListPasskeysResponse)(nil),              // 24: toqui.v1.ListPasskeysResponse
+	(*DeletePasskeyRequest)(nil),              // 25: toqui.v1.DeletePasskeyRequest
+	(*DeletePasskeyResponse)(nil),             // 26: toqui.v1.DeletePasskeyResponse
+	(*OIDCProviderInfo)(nil),                  // 27: toqui.v1.OIDCProviderInfo
+	(*RefreshTokenRequest)(nil),               // 28: toqui.v1.RefreshTokenRequest
+	(*RefreshTokenResponse)(nil),              // 29: toqui.v1.RefreshTokenResponse
+	(*GetCurrentUserRequest)(nil),             // 30: toqui.v1.GetCurrentUserRequest
+	(*GetCurrentUserResponse)(nil),            // 31: toqui.v1.GetCurrentUserResponse
+	(*User)(nil),                              // 32: toqui.v1.User
+	(*DeleteAccountRequest)(nil),              // 33: toqui.v1.DeleteAccountRequest
+	(*DeleteAccountResponse)(nil),             // 34: toqui.v1.DeleteAccountResponse
+	(*ExportDataRequest)(nil),                 // 35: toqui.v1.ExportDataRequest
+	(*ExportDataResponse)(nil),                // 36: toqui.v1.ExportDataResponse
+	(*timestamppb.Timestamp)(nil),             // 37: google.protobuf.Timestamp
 }
 var file_toqui_v1_auth_proto_depIdxs = []int32{
-	15, // 0: toqui.v1.GoogleLoginResponse.user:type_name -> toqui.v1.User
-	15, // 1: toqui.v1.OIDCLoginResponse.user:type_name -> toqui.v1.User
-	15, // 2: toqui.v1.EmailRegisterResponse.user:type_name -> toqui.v1.User
-	15, // 3: toqui.v1.EmailLoginResponse.user:type_name -> toqui.v1.User
-	10, // 4: toqui.v1.GetAuthProvidersResponse.oidc:type_name -> toqui.v1.OIDCProviderInfo
-	15, // 5: toqui.v1.RefreshTokenResponse.user:type_name -> toqui.v1.User
-	15, // 6: toqui.v1.GetCurrentUserResponse.user:type_name -> toqui.v1.User
-	20, // 7: toqui.v1.User.created_at:type_name -> google.protobuf.Timestamp
-	0,  // 8: toqui.v1.AuthService.GoogleLogin:input_type -> toqui.v1.GoogleLoginRequest
-	2,  // 9: toqui.v1.AuthService.OIDCLogin:input_type -> toqui.v1.OIDCLoginRequest
-	4,  // 10: toqui.v1.AuthService.EmailRegister:input_type -> toqui.v1.EmailRegisterRequest
-	6,  // 11: toqui.v1.AuthService.EmailLogin:input_type -> toqui.v1.EmailLoginRequest
-	8,  // 12: toqui.v1.AuthService.GetAuthProviders:input_type -> toqui.v1.GetAuthProvidersRequest
-	11, // 13: toqui.v1.AuthService.RefreshToken:input_type -> toqui.v1.RefreshTokenRequest
-	13, // 14: toqui.v1.AuthService.GetCurrentUser:input_type -> toqui.v1.GetCurrentUserRequest
-	16, // 15: toqui.v1.AuthService.DeleteAccount:input_type -> toqui.v1.DeleteAccountRequest
-	18, // 16: toqui.v1.AuthService.ExportData:input_type -> toqui.v1.ExportDataRequest
-	1,  // 17: toqui.v1.AuthService.GoogleLogin:output_type -> toqui.v1.GoogleLoginResponse
-	3,  // 18: toqui.v1.AuthService.OIDCLogin:output_type -> toqui.v1.OIDCLoginResponse
-	5,  // 19: toqui.v1.AuthService.EmailRegister:output_type -> toqui.v1.EmailRegisterResponse
-	7,  // 20: toqui.v1.AuthService.EmailLogin:output_type -> toqui.v1.EmailLoginResponse
-	9,  // 21: toqui.v1.AuthService.GetAuthProviders:output_type -> toqui.v1.GetAuthProvidersResponse
-	12, // 22: toqui.v1.AuthService.RefreshToken:output_type -> toqui.v1.RefreshTokenResponse
-	14, // 23: toqui.v1.AuthService.GetCurrentUser:output_type -> toqui.v1.GetCurrentUserResponse
-	17, // 24: toqui.v1.AuthService.DeleteAccount:output_type -> toqui.v1.DeleteAccountResponse
-	19, // 25: toqui.v1.AuthService.ExportData:output_type -> toqui.v1.ExportDataResponse
-	17, // [17:26] is the sub-list for method output_type
-	8,  // [8:17] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	32, // 0: toqui.v1.GoogleLoginResponse.user:type_name -> toqui.v1.User
+	32, // 1: toqui.v1.OIDCLoginResponse.user:type_name -> toqui.v1.User
+	32, // 2: toqui.v1.EmailRegisterResponse.user:type_name -> toqui.v1.User
+	32, // 3: toqui.v1.EmailLoginResponse.user:type_name -> toqui.v1.User
+	27, // 4: toqui.v1.GetAuthProvidersResponse.oidc:type_name -> toqui.v1.OIDCProviderInfo
+	32, // 5: toqui.v1.FinishPasskeyLoginResponse.user:type_name -> toqui.v1.User
+	32, // 6: toqui.v1.FinishPasskeySignupResponse.user:type_name -> toqui.v1.User
+	22, // 7: toqui.v1.FinishPasskeyRegistrationResponse.passkey:type_name -> toqui.v1.Passkey
+	37, // 8: toqui.v1.Passkey.created_at:type_name -> google.protobuf.Timestamp
+	37, // 9: toqui.v1.Passkey.last_used_at:type_name -> google.protobuf.Timestamp
+	22, // 10: toqui.v1.ListPasskeysResponse.passkeys:type_name -> toqui.v1.Passkey
+	32, // 11: toqui.v1.RefreshTokenResponse.user:type_name -> toqui.v1.User
+	32, // 12: toqui.v1.GetCurrentUserResponse.user:type_name -> toqui.v1.User
+	37, // 13: toqui.v1.User.created_at:type_name -> google.protobuf.Timestamp
+	0,  // 14: toqui.v1.AuthService.GoogleLogin:input_type -> toqui.v1.GoogleLoginRequest
+	2,  // 15: toqui.v1.AuthService.OIDCLogin:input_type -> toqui.v1.OIDCLoginRequest
+	4,  // 16: toqui.v1.AuthService.EmailRegister:input_type -> toqui.v1.EmailRegisterRequest
+	6,  // 17: toqui.v1.AuthService.EmailLogin:input_type -> toqui.v1.EmailLoginRequest
+	8,  // 18: toqui.v1.AuthService.GetAuthProviders:input_type -> toqui.v1.GetAuthProvidersRequest
+	10, // 19: toqui.v1.AuthService.BeginPasskeyLogin:input_type -> toqui.v1.BeginPasskeyLoginRequest
+	12, // 20: toqui.v1.AuthService.FinishPasskeyLogin:input_type -> toqui.v1.FinishPasskeyLoginRequest
+	14, // 21: toqui.v1.AuthService.BeginPasskeySignup:input_type -> toqui.v1.BeginPasskeySignupRequest
+	16, // 22: toqui.v1.AuthService.FinishPasskeySignup:input_type -> toqui.v1.FinishPasskeySignupRequest
+	18, // 23: toqui.v1.AuthService.BeginPasskeyRegistration:input_type -> toqui.v1.BeginPasskeyRegistrationRequest
+	20, // 24: toqui.v1.AuthService.FinishPasskeyRegistration:input_type -> toqui.v1.FinishPasskeyRegistrationRequest
+	23, // 25: toqui.v1.AuthService.ListPasskeys:input_type -> toqui.v1.ListPasskeysRequest
+	25, // 26: toqui.v1.AuthService.DeletePasskey:input_type -> toqui.v1.DeletePasskeyRequest
+	28, // 27: toqui.v1.AuthService.RefreshToken:input_type -> toqui.v1.RefreshTokenRequest
+	30, // 28: toqui.v1.AuthService.GetCurrentUser:input_type -> toqui.v1.GetCurrentUserRequest
+	33, // 29: toqui.v1.AuthService.DeleteAccount:input_type -> toqui.v1.DeleteAccountRequest
+	35, // 30: toqui.v1.AuthService.ExportData:input_type -> toqui.v1.ExportDataRequest
+	1,  // 31: toqui.v1.AuthService.GoogleLogin:output_type -> toqui.v1.GoogleLoginResponse
+	3,  // 32: toqui.v1.AuthService.OIDCLogin:output_type -> toqui.v1.OIDCLoginResponse
+	5,  // 33: toqui.v1.AuthService.EmailRegister:output_type -> toqui.v1.EmailRegisterResponse
+	7,  // 34: toqui.v1.AuthService.EmailLogin:output_type -> toqui.v1.EmailLoginResponse
+	9,  // 35: toqui.v1.AuthService.GetAuthProviders:output_type -> toqui.v1.GetAuthProvidersResponse
+	11, // 36: toqui.v1.AuthService.BeginPasskeyLogin:output_type -> toqui.v1.BeginPasskeyLoginResponse
+	13, // 37: toqui.v1.AuthService.FinishPasskeyLogin:output_type -> toqui.v1.FinishPasskeyLoginResponse
+	15, // 38: toqui.v1.AuthService.BeginPasskeySignup:output_type -> toqui.v1.BeginPasskeySignupResponse
+	17, // 39: toqui.v1.AuthService.FinishPasskeySignup:output_type -> toqui.v1.FinishPasskeySignupResponse
+	19, // 40: toqui.v1.AuthService.BeginPasskeyRegistration:output_type -> toqui.v1.BeginPasskeyRegistrationResponse
+	21, // 41: toqui.v1.AuthService.FinishPasskeyRegistration:output_type -> toqui.v1.FinishPasskeyRegistrationResponse
+	24, // 42: toqui.v1.AuthService.ListPasskeys:output_type -> toqui.v1.ListPasskeysResponse
+	26, // 43: toqui.v1.AuthService.DeletePasskey:output_type -> toqui.v1.DeletePasskeyResponse
+	29, // 44: toqui.v1.AuthService.RefreshToken:output_type -> toqui.v1.RefreshTokenResponse
+	31, // 45: toqui.v1.AuthService.GetCurrentUser:output_type -> toqui.v1.GetCurrentUserResponse
+	34, // 46: toqui.v1.AuthService.DeleteAccount:output_type -> toqui.v1.DeleteAccountResponse
+	36, // 47: toqui.v1.AuthService.ExportData:output_type -> toqui.v1.ExportDataResponse
+	31, // [31:48] is the sub-list for method output_type
+	14, // [14:31] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_toqui_v1_auth_proto_init() }
@@ -1279,7 +2237,7 @@ func file_toqui_v1_auth_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_toqui_v1_auth_proto_rawDesc), len(file_toqui_v1_auth_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   37,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

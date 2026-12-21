@@ -69,8 +69,8 @@ app/                          Expo Router pages (file-based routing)
       settings.tsx            Trip settings
   auth/
     callback.tsx              Google OAuth callback handler
-    email-login.tsx           Email + password sign-in screen
-    email-register.tsx        Email + password registration screen
+    email-login.tsx           Sign-in screen: passkey, or email + password
+    email-register.tsx        Registration screen: passkey-only account, or email + password
   shared/[token]/index.tsx    Public shared trip view
   onboarding.tsx              Onboarding flow
   privacy.tsx                 Privacy policy
@@ -112,6 +112,7 @@ lib/                          Shared utilities
   theme.tsx                   Light/dark/system theme with ThemeColors interface
   google-auth.ts              useGoogleAuth() hook — expo-auth-session PKCE wrapper
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery
+  passkeys.ts                 Browser half of the WebAuthn ceremonies (web only)
   authFetch.ts                Bearer-auth fetch wrapper for REST endpoints (checkout, referral)
   config.ts                   Runtime config (EXPO_PUBLIC_* env vars)
   hooks/
@@ -126,7 +127,7 @@ lib/                          Shared utilities
     useCollaborators.ts       Trip collaborator management
     useOnboarding.ts          Onboarding flow state
     useNetworkStatus.ts       Online/offline detection, reconnection handling
-    useAuthProviders.ts       Fetch server's enabled auth providers (email+password always; Google + OIDC/SSO env-gated)
+    useAuthProviders.ts       Fetch server's enabled auth providers (email+password always; passkeys, Google and OIDC/SSO as configured)
   data/
     tripTemplates.ts          Trip template data for onboarding
   export/
@@ -217,7 +218,7 @@ See [DEPLOYMENT.md](DEPLOYMENT.md) at the repo root. Three patterns are document
 
 ## Auth Flow (Bearer Token)
 
-Toqui ships as self-hostable OSS with **email + password as the primary login** and **Google OAuth plus generic OIDC/SSO as optional, env-gated extras**. Facebook and Apple sign-in have been removed; their backend RPCs no longer exist. Operators decide whether Google is enabled by setting `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, and whether OIDC/SSO (Authelia, Authentik, Keycloak, ...) is enabled by setting `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET`, on the backend.
+Toqui ships as self-hostable OSS with **email + password and passkeys as the built-in logins** and **Google OAuth plus generic OIDC/SSO as optional, env-gated extras**. Passkeys are web-only and appear when the server reports `passkeys === true` (the web app has an https domain) and the browser has WebAuthn; a passkey signs in with no email typed, and sign-up can create an account with no password. Facebook and Apple sign-in have been removed; their backend RPCs no longer exist. Operators decide whether Google is enabled by setting `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, and whether OIDC/SSO (Authelia, Authentik, Keycloak, ...) is enabled by setting `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET`, on the backend.
 
 The signed-out home screen (`app/(tabs)/index.tsx`) calls `useAuthProviders()` once on mount to learn which providers the server has enabled. The Google sign-in button is only rendered when `googleOauth === true`, and the OIDC/SSO button only when `oidc.enabled === true`; the email options are always shown. Google and OIDC are independent — an operator can run either, both, or neither.
 

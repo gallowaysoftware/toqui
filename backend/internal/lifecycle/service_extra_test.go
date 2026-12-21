@@ -2,7 +2,9 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -45,6 +47,7 @@ type stubQueries struct {
 	listBookingsByUserFn           func(ctx context.Context, arg dbgen.ListBookingsByUserParams) ([]dbgen.Booking, error)
 	listFeedbackByUserFn           func(ctx context.Context, userID uuid.UUID) ([]dbgen.Feedback, error)
 	getPreferencesFn               func(ctx context.Context, userID uuid.UUID) ([]dbgen.UserPreference, error)
+	listPasskeysByUserFn           func(ctx context.Context, userID uuid.UUID) ([]dbgen.WebauthnCredential, error)
 	createExportRequestFn          func(ctx context.Context, userID uuid.UUID) (dbgen.ExportRequest, error)
 	completeExportRequestFn        func(ctx context.Context, arg dbgen.CompleteExportRequestParams) error
 
@@ -207,6 +210,14 @@ func (s *stubQueries) GetPreferences(ctx context.Context, userID uuid.UUID) ([]d
 		return s.getPreferencesFn(ctx, userID)
 	}
 	s.tb.Fatalf("unexpected stubQueries.GetPreferences(%s) — set getPreferencesFn", userID)
+	return nil, nil
+}
+
+func (s *stubQueries) ListPasskeysByUser(ctx context.Context, userID uuid.UUID) ([]dbgen.WebauthnCredential, error) {
+	if s.listPasskeysByUserFn != nil {
+		return s.listPasskeysByUserFn(ctx, userID)
+	}
+	s.tb.Fatalf("unexpected stubQueries.ListPasskeysByUser(%s) — set listPasskeysByUserFn", userID)
 	return nil, nil
 }
 
@@ -777,6 +788,13 @@ func TestExportUserData_ReturnsExportShape(t *testing.T) {
 		listBookingsByUserFn:       func(_ context.Context, _ dbgen.ListBookingsByUserParams) ([]dbgen.Booking, error) { return nil, nil },
 		listFeedbackByUserFn:       func(_ context.Context, _ uuid.UUID) ([]dbgen.Feedback, error) { return nil, nil },
 		getPreferencesFn:           func(_ context.Context, _ uuid.UUID) ([]dbgen.UserPreference, error) { return nil, nil },
+		listPasskeysByUserFn: func(_ context.Context, _ uuid.UUID) ([]dbgen.WebauthnCredential, error) {
+			return []dbgen.WebauthnCredential{{
+				Name:       "Laptop",
+				CreatedAt:  time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+				Credential: []byte(`{"publicKey":"c2VjcmV0"}`),
+			}}, nil
+		},
 	}
 	c := &stubChatStore{tb: t,
 		exportChatDataFn: func(_ context.Context, _ string, _ []string) (map[string][]chatstore.ExportedSession, error) {
@@ -805,6 +823,12 @@ func TestExportUserData_ReturnsExportShape(t *testing.T) {
 	// JSON marshalling produces "{}" rather than "null".
 	if got.ChatData == nil {
 		t.Error("ChatData map should be non-nil even when empty")
+	}
+	if len(got.Passkeys) != 1 || got.Passkeys[0].Name != "Laptop" {
+		t.Errorf("Passkeys = %+v, want the one named Laptop", got.Passkeys)
+	}
+	if raw, _ := json.Marshal(got.Passkeys); strings.Contains(string(raw), "c2VjcmV0") {
+		t.Errorf("export leaks the stored credential record: %s", raw)
 	}
 }
 
@@ -848,6 +872,7 @@ func TestRequestExport_CreatesRequestAndKicksOffBackgroundExport(t *testing.T) {
 		listBookingsByUserFn: func(_ context.Context, _ dbgen.ListBookingsByUserParams) ([]dbgen.Booking, error) { return nil, nil },
 		listFeedbackByUserFn: func(_ context.Context, _ uuid.UUID) ([]dbgen.Feedback, error) { return nil, nil },
 		getPreferencesFn:     func(_ context.Context, _ uuid.UUID) ([]dbgen.UserPreference, error) { return nil, nil },
+		listPasskeysByUserFn: func(_ context.Context, _ uuid.UUID) ([]dbgen.WebauthnCredential, error) { return nil, nil },
 		completeExportRequestFn: func(_ context.Context, arg dbgen.CompleteExportRequestParams) error {
 			// Pin the wire shape: download_url is a REST endpoint
 			// when no exportStore is configured.

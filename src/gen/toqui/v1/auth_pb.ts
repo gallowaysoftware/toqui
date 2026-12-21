@@ -13,7 +13,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file toqui/v1/auth.proto.
  */
 export const file_toqui_v1_auth: GenFile = /*@__PURE__*/
-  fileDesc("ChN0b3F1aS92MS9hdXRoLnByb3RvEgh0b3F1aS52MSJ0ChJHb29nbGVMb2dpblJlcXVlc3QSFQoEY29kZRgBIAEoCUIHukgEcgIQARIdCgxyZWRpcmVjdF91cmkYAiABKAlCB7pIBHICEAESFQoNY29kZV92ZXJpZmllchgDIAEoCUoECAQQBVILYXR0cmlidXRpb24imAEKE0dvb2dsZUxvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXJKBAgEEAVKBAgFEAZSD2NvbnNlbnRfcGVuZGluZ1IZYWdlX3ZlcmlmaWNhdGlvbl9yZXF1aXJlZCJfChBPSURDTG9naW5SZXF1ZXN0EhUKBGNvZGUYASABKAlCB7pIBHICEAESHQoMcmVkaXJlY3RfdXJpGAIgASgJQge6SARyAhABEhUKDWNvZGVfdmVyaWZpZXIYAyABKAkiXgoRT0lEQ0xvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXIiZQoURW1haWxSZWdpc3RlclJlcXVlc3QSFgoFZW1haWwYASABKAlCB7pIBHICYAESHAoIcGFzc3dvcmQYAiABKAlCCrpIB3IFEAwYyAESFwoEbmFtZRgDIAEoCUIJukgGcgQQARhkImIKFUVtYWlsUmVnaXN0ZXJSZXNwb25zZRIUCgxhY2Nlc3NfdG9rZW4YASABKAkSFQoNcmVmcmVzaF90b2tlbhgCIAEoCRIcCgR1c2VyGAMgASgLMg4udG9xdWkudjEuVXNlciJJChFFbWFpbExvZ2luUmVxdWVzdBIWCgVlbWFpbBgBIAEoCUIHukgEcgJgARIcCghwYXNzd29yZBgCIAEoCUIKukgHcgUQARjIASJfChJFbWFpbExvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXIiGQoXR2V0QXV0aFByb3ZpZGVyc1JlcXVlc3QicgoYR2V0QXV0aFByb3ZpZGVyc1Jlc3BvbnNlEhYKDmVtYWlsX3Bhc3N3b3JkGAEgASgIEhQKDGdvb2dsZV9vYXV0aBgCIAEoCBIoCgRvaWRjGAMgASgLMhoudG9xdWkudjEuT0lEQ1Byb3ZpZGVySW5mbyJUChBPSURDUHJvdmlkZXJJbmZvEg8KB2VuYWJsZWQYASABKAgSDgoGaXNzdWVyGAIgASgJEhEKCWNsaWVudF9pZBgDIAEoCRIMCgRuYW1lGAQgASgJIjUKE1JlZnJlc2hUb2tlblJlcXVlc3QSHgoNcmVmcmVzaF90b2tlbhgBIAEoCUIHukgEcgIQASJhChRSZWZyZXNoVG9rZW5SZXNwb25zZRIUCgxhY2Nlc3NfdG9rZW4YASABKAkSFQoNcmVmcmVzaF90b2tlbhgCIAEoCRIcCgR1c2VyGAMgASgLMg4udG9xdWkudjEuVXNlciIXChVHZXRDdXJyZW50VXNlclJlcXVlc3QiNgoWR2V0Q3VycmVudFVzZXJSZXNwb25zZRIcCgR1c2VyGAEgASgLMg4udG9xdWkudjEuVXNlciKKAQoEVXNlchIKCgJpZBgBIAEoCRINCgVlbWFpbBgCIAEoCRIMCgRuYW1lGAMgASgJEhIKCmF2YXRhcl91cmwYBCABKAkSLgoKY3JlYXRlZF9hdBgFIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXBKBAgHEAhSD2FnZV92ZXJpZmllZF9hdCIwChREZWxldGVBY2NvdW50UmVxdWVzdBIYCgdjb25maXJtGAEgASgIQge6SARqAggBIjwKFURlbGV0ZUFjY291bnRSZXNwb25zZRISCgpyZXF1ZXN0X2lkGAEgASgJEg8KB21lc3NhZ2UYAiABKAkiEwoRRXhwb3J0RGF0YVJlcXVlc3QiOQoSRXhwb3J0RGF0YVJlc3BvbnNlEhIKCnJlcXVlc3RfaWQYASABKAkSDwoHbWVzc2FnZRgCIAEoCTLUBQoLQXV0aFNlcnZpY2USSgoLR29vZ2xlTG9naW4SHC50b3F1aS52MS5Hb29nbGVMb2dpblJlcXVlc3QaHS50b3F1aS52MS5Hb29nbGVMb2dpblJlc3BvbnNlEkQKCU9JRENMb2dpbhIaLnRvcXVpLnYxLk9JRENMb2dpblJlcXVlc3QaGy50b3F1aS52MS5PSURDTG9naW5SZXNwb25zZRJQCg1FbWFpbFJlZ2lzdGVyEh4udG9xdWkudjEuRW1haWxSZWdpc3RlclJlcXVlc3QaHy50b3F1aS52MS5FbWFpbFJlZ2lzdGVyUmVzcG9uc2USRwoKRW1haWxMb2dpbhIbLnRvcXVpLnYxLkVtYWlsTG9naW5SZXF1ZXN0GhwudG9xdWkudjEuRW1haWxMb2dpblJlc3BvbnNlElkKEEdldEF1dGhQcm92aWRlcnMSIS50b3F1aS52MS5HZXRBdXRoUHJvdmlkZXJzUmVxdWVzdBoiLnRvcXVpLnYxLkdldEF1dGhQcm92aWRlcnNSZXNwb25zZRJNCgxSZWZyZXNoVG9rZW4SHS50b3F1aS52MS5SZWZyZXNoVG9rZW5SZXF1ZXN0Gh4udG9xdWkudjEuUmVmcmVzaFRva2VuUmVzcG9uc2USUwoOR2V0Q3VycmVudFVzZXISHy50b3F1aS52MS5HZXRDdXJyZW50VXNlclJlcXVlc3QaIC50b3F1aS52MS5HZXRDdXJyZW50VXNlclJlc3BvbnNlElAKDURlbGV0ZUFjY291bnQSHi50b3F1aS52MS5EZWxldGVBY2NvdW50UmVxdWVzdBofLnRvcXVpLnYxLkRlbGV0ZUFjY291bnRSZXNwb25zZRJHCgpFeHBvcnREYXRhEhsudG9xdWkudjEuRXhwb3J0RGF0YVJlcXVlc3QaHC50b3F1aS52MS5FeHBvcnREYXRhUmVzcG9uc2VCQFo+Z2l0aHViLmNvbS9nYWxsb3dheXNvZnR3YXJlL3RvcXVpL2JhY2tlbmQvZ2VuL3RvcXVpL3YxO3RvcXVpdjFiBnByb3RvMw", [file_buf_validate_validate, file_google_protobuf_timestamp]);
+  fileDesc("ChN0b3F1aS92MS9hdXRoLnByb3RvEgh0b3F1aS52MSJ0ChJHb29nbGVMb2dpblJlcXVlc3QSFQoEY29kZRgBIAEoCUIHukgEcgIQARIdCgxyZWRpcmVjdF91cmkYAiABKAlCB7pIBHICEAESFQoNY29kZV92ZXJpZmllchgDIAEoCUoECAQQBVILYXR0cmlidXRpb24imAEKE0dvb2dsZUxvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXJKBAgEEAVKBAgFEAZSD2NvbnNlbnRfcGVuZGluZ1IZYWdlX3ZlcmlmaWNhdGlvbl9yZXF1aXJlZCJfChBPSURDTG9naW5SZXF1ZXN0EhUKBGNvZGUYASABKAlCB7pIBHICEAESHQoMcmVkaXJlY3RfdXJpGAIgASgJQge6SARyAhABEhUKDWNvZGVfdmVyaWZpZXIYAyABKAkiXgoRT0lEQ0xvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXIiZQoURW1haWxSZWdpc3RlclJlcXVlc3QSFgoFZW1haWwYASABKAlCB7pIBHICYAESHAoIcGFzc3dvcmQYAiABKAlCCrpIB3IFEAwYyAESFwoEbmFtZRgDIAEoCUIJukgGcgQQARhkImIKFUVtYWlsUmVnaXN0ZXJSZXNwb25zZRIUCgxhY2Nlc3NfdG9rZW4YASABKAkSFQoNcmVmcmVzaF90b2tlbhgCIAEoCRIcCgR1c2VyGAMgASgLMg4udG9xdWkudjEuVXNlciJJChFFbWFpbExvZ2luUmVxdWVzdBIWCgVlbWFpbBgBIAEoCUIHukgEcgJgARIcCghwYXNzd29yZBgCIAEoCUIKukgHcgUQARjIASJfChJFbWFpbExvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXIiGQoXR2V0QXV0aFByb3ZpZGVyc1JlcXVlc3QihAEKGEdldEF1dGhQcm92aWRlcnNSZXNwb25zZRIWCg5lbWFpbF9wYXNzd29yZBgBIAEoCBIUCgxnb29nbGVfb2F1dGgYAiABKAgSKAoEb2lkYxgDIAEoCzIaLnRvcXVpLnYxLk9JRENQcm92aWRlckluZm8SEAoIcGFzc2tleXMYBCABKAgiGgoYQmVnaW5QYXNza2V5TG9naW5SZXF1ZXN0IkYKGUJlZ2luUGFzc2tleUxvZ2luUmVzcG9uc2USEwoLY2VyZW1vbnlfaWQYASABKAkSFAoMb3B0aW9uc19qc29uGAIgASgJImAKGUZpbmlzaFBhc3NrZXlMb2dpblJlcXVlc3QSHQoLY2VyZW1vbnlfaWQYASABKAlCCLpIBXIDsAEBEiQKD2NyZWRlbnRpYWxfanNvbhgCIAEoCUILukgIcgYQARiAgAQiZwoaRmluaXNoUGFzc2tleUxvZ2luUmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhUKDXJlZnJlc2hfdG9rZW4YAiABKAkSHAoEdXNlchgDIAEoCzIOLnRvcXVpLnYxLlVzZXIiTAoZQmVnaW5QYXNza2V5U2lnbnVwUmVxdWVzdBIWCgVlbWFpbBgBIAEoCUIHukgEcgJgARIXCgRuYW1lGAIgASgJQgm6SAZyBBABGGQiRwoaQmVnaW5QYXNza2V5U2lnbnVwUmVzcG9uc2USEwoLY2VyZW1vbnlfaWQYASABKAkSFAoMb3B0aW9uc19qc29uGAIgASgJIoABChpGaW5pc2hQYXNza2V5U2lnbnVwUmVxdWVzdBIdCgtjZXJlbW9ueV9pZBgBIAEoCUIIukgFcgOwAQESJAoPY3JlZGVudGlhbF9qc29uGAIgASgJQgu6SAhyBhABGICABBIdCgxwYXNza2V5X25hbWUYAyABKAlCB7pIBHICGGQiaAobRmluaXNoUGFzc2tleVNpZ251cFJlc3BvbnNlEhQKDGFjY2Vzc190b2tlbhgBIAEoCRIVCg1yZWZyZXNoX3Rva2VuGAIgASgJEhwKBHVzZXIYAyABKAsyDi50b3F1aS52MS5Vc2VyIiEKH0JlZ2luUGFzc2tleVJlZ2lzdHJhdGlvblJlcXVlc3QiTQogQmVnaW5QYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2USEwoLY2VyZW1vbnlfaWQYASABKAkSFAoMb3B0aW9uc19qc29uGAIgASgJIoYBCiBGaW5pc2hQYXNza2V5UmVnaXN0cmF0aW9uUmVxdWVzdBIdCgtjZXJlbW9ueV9pZBgBIAEoCUIIukgFcgOwAQESJAoPY3JlZGVudGlhbF9qc29uGAIgASgJQgu6SAhyBhABGICABBIdCgxwYXNza2V5X25hbWUYAyABKAlCB7pIBHICGGQiRwohRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvblJlc3BvbnNlEiIKB3Bhc3NrZXkYASABKAsyES50b3F1aS52MS5QYXNza2V5IoUBCgdQYXNza2V5EgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSLgoKY3JlYXRlZF9hdBgDIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASMAoMbGFzdF91c2VkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCIVChNMaXN0UGFzc2tleXNSZXF1ZXN0IjsKFExpc3RQYXNza2V5c1Jlc3BvbnNlEiMKCHBhc3NrZXlzGAEgAygLMhEudG9xdWkudjEuUGFzc2tleSIsChREZWxldGVQYXNza2V5UmVxdWVzdBIUCgJpZBgBIAEoCUIIukgFcgOwAQEiFwoVRGVsZXRlUGFzc2tleVJlc3BvbnNlIlQKEE9JRENQcm92aWRlckluZm8SDwoHZW5hYmxlZBgBIAEoCBIOCgZpc3N1ZXIYAiABKAkSEQoJY2xpZW50X2lkGAMgASgJEgwKBG5hbWUYBCABKAkiNQoTUmVmcmVzaFRva2VuUmVxdWVzdBIeCg1yZWZyZXNoX3Rva2VuGAEgASgJQge6SARyAhABImEKFFJlZnJlc2hUb2tlblJlc3BvbnNlEhQKDGFjY2Vzc190b2tlbhgBIAEoCRIVCg1yZWZyZXNoX3Rva2VuGAIgASgJEhwKBHVzZXIYAyABKAsyDi50b3F1aS52MS5Vc2VyIhcKFUdldEN1cnJlbnRVc2VyUmVxdWVzdCI2ChZHZXRDdXJyZW50VXNlclJlc3BvbnNlEhwKBHVzZXIYASABKAsyDi50b3F1aS52MS5Vc2VyIooBCgRVc2VyEgoKAmlkGAEgASgJEg0KBWVtYWlsGAIgASgJEgwKBG5hbWUYAyABKAkSEgoKYXZhdGFyX3VybBgEIAEoCRIuCgpjcmVhdGVkX2F0GAUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEoECAcQCFIPYWdlX3ZlcmlmaWVkX2F0IjAKFERlbGV0ZUFjY291bnRSZXF1ZXN0EhgKB2NvbmZpcm0YASABKAhCB7pIBGoCCAEiPAoVRGVsZXRlQWNjb3VudFJlc3BvbnNlEhIKCnJlcXVlc3RfaWQYASABKAkSDwoHbWVzc2FnZRgCIAEoCSITChFFeHBvcnREYXRhUmVxdWVzdCI5ChJFeHBvcnREYXRhUmVzcG9uc2USEgoKcmVxdWVzdF9pZBgBIAEoCRIPCgdtZXNzYWdlGAIgASgJMuILCgtBdXRoU2VydmljZRJKCgtHb29nbGVMb2dpbhIcLnRvcXVpLnYxLkdvb2dsZUxvZ2luUmVxdWVzdBodLnRvcXVpLnYxLkdvb2dsZUxvZ2luUmVzcG9uc2USRAoJT0lEQ0xvZ2luEhoudG9xdWkudjEuT0lEQ0xvZ2luUmVxdWVzdBobLnRvcXVpLnYxLk9JRENMb2dpblJlc3BvbnNlElAKDUVtYWlsUmVnaXN0ZXISHi50b3F1aS52MS5FbWFpbFJlZ2lzdGVyUmVxdWVzdBofLnRvcXVpLnYxLkVtYWlsUmVnaXN0ZXJSZXNwb25zZRJHCgpFbWFpbExvZ2luEhsudG9xdWkudjEuRW1haWxMb2dpblJlcXVlc3QaHC50b3F1aS52MS5FbWFpbExvZ2luUmVzcG9uc2USWQoQR2V0QXV0aFByb3ZpZGVycxIhLnRvcXVpLnYxLkdldEF1dGhQcm92aWRlcnNSZXF1ZXN0GiIudG9xdWkudjEuR2V0QXV0aFByb3ZpZGVyc1Jlc3BvbnNlElwKEUJlZ2luUGFzc2tleUxvZ2luEiIudG9xdWkudjEuQmVnaW5QYXNza2V5TG9naW5SZXF1ZXN0GiMudG9xdWkudjEuQmVnaW5QYXNza2V5TG9naW5SZXNwb25zZRJfChJGaW5pc2hQYXNza2V5TG9naW4SIy50b3F1aS52MS5GaW5pc2hQYXNza2V5TG9naW5SZXF1ZXN0GiQudG9xdWkudjEuRmluaXNoUGFzc2tleUxvZ2luUmVzcG9uc2USXwoSQmVnaW5QYXNza2V5U2lnbnVwEiMudG9xdWkudjEuQmVnaW5QYXNza2V5U2lnbnVwUmVxdWVzdBokLnRvcXVpLnYxLkJlZ2luUGFzc2tleVNpZ251cFJlc3BvbnNlEmIKE0ZpbmlzaFBhc3NrZXlTaWdudXASJC50b3F1aS52MS5GaW5pc2hQYXNza2V5U2lnbnVwUmVxdWVzdBolLnRvcXVpLnYxLkZpbmlzaFBhc3NrZXlTaWdudXBSZXNwb25zZRJxChhCZWdpblBhc3NrZXlSZWdpc3RyYXRpb24SKS50b3F1aS52MS5CZWdpblBhc3NrZXlSZWdpc3RyYXRpb25SZXF1ZXN0GioudG9xdWkudjEuQmVnaW5QYXNza2V5UmVnaXN0cmF0aW9uUmVzcG9uc2USdAoZRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvbhIqLnRvcXVpLnYxLkZpbmlzaFBhc3NrZXlSZWdpc3RyYXRpb25SZXF1ZXN0GisudG9xdWkudjEuRmluaXNoUGFzc2tleVJlZ2lzdHJhdGlvblJlc3BvbnNlEk0KDExpc3RQYXNza2V5cxIdLnRvcXVpLnYxLkxpc3RQYXNza2V5c1JlcXVlc3QaHi50b3F1aS52MS5MaXN0UGFzc2tleXNSZXNwb25zZRJQCg1EZWxldGVQYXNza2V5Eh4udG9xdWkudjEuRGVsZXRlUGFzc2tleVJlcXVlc3QaHy50b3F1aS52MS5EZWxldGVQYXNza2V5UmVzcG9uc2USTQoMUmVmcmVzaFRva2VuEh0udG9xdWkudjEuUmVmcmVzaFRva2VuUmVxdWVzdBoeLnRvcXVpLnYxLlJlZnJlc2hUb2tlblJlc3BvbnNlElMKDkdldEN1cnJlbnRVc2VyEh8udG9xdWkudjEuR2V0Q3VycmVudFVzZXJSZXF1ZXN0GiAudG9xdWkudjEuR2V0Q3VycmVudFVzZXJSZXNwb25zZRJQCg1EZWxldGVBY2NvdW50Eh4udG9xdWkudjEuRGVsZXRlQWNjb3VudFJlcXVlc3QaHy50b3F1aS52MS5EZWxldGVBY2NvdW50UmVzcG9uc2USRwoKRXhwb3J0RGF0YRIbLnRvcXVpLnYxLkV4cG9ydERhdGFSZXF1ZXN0GhwudG9xdWkudjEuRXhwb3J0RGF0YVJlc3BvbnNlQkBaPmdpdGh1Yi5jb20vZ2FsbG93YXlzb2Z0d2FyZS90b3F1aS9iYWNrZW5kL2dlbi90b3F1aS92MTt0b3F1aXYxYgZwcm90bzM", [file_buf_validate_validate, file_google_protobuf_timestamp]);
 
 /**
  * @generated from message toqui.v1.GoogleLoginRequest
@@ -267,6 +267,13 @@ export type GetAuthProvidersResponse = Message<"toqui.v1.GetAuthProvidersRespons
    * @generated from field: toqui.v1.OIDCProviderInfo oidc = 3;
    */
   oidc?: OIDCProviderInfo | undefined;
+
+  /**
+   * false when the relying-party id cannot be derived from FRONTEND_URL
+   *
+   * @generated from field: bool passkeys = 4;
+   */
+  passkeys: boolean;
 };
 
 /**
@@ -275,6 +282,369 @@ export type GetAuthProvidersResponse = Message<"toqui.v1.GetAuthProvidersRespons
  */
 export const GetAuthProvidersResponseSchema: GenMessage<GetAuthProvidersResponse> = /*@__PURE__*/
   messageDesc(file_toqui_v1_auth, 9);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeyLoginRequest
+ */
+export type BeginPasskeyLoginRequest = Message<"toqui.v1.BeginPasskeyLoginRequest"> & {
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeyLoginRequest.
+ * Use `create(BeginPasskeyLoginRequestSchema)` to create a new message.
+ */
+export const BeginPasskeyLoginRequestSchema: GenMessage<BeginPasskeyLoginRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 10);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeyLoginResponse
+ */
+export type BeginPasskeyLoginResponse = Message<"toqui.v1.BeginPasskeyLoginResponse"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * PublicKeyCredentialRequestOptions as JSON; binary members are base64url.
+   *
+   * @generated from field: string options_json = 2;
+   */
+  optionsJson: string;
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeyLoginResponse.
+ * Use `create(BeginPasskeyLoginResponseSchema)` to create a new message.
+ */
+export const BeginPasskeyLoginResponseSchema: GenMessage<BeginPasskeyLoginResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 11);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeyLoginRequest
+ */
+export type FinishPasskeyLoginRequest = Message<"toqui.v1.FinishPasskeyLoginRequest"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * The PublicKeyCredential from navigator.credentials.get, as JSON.
+   *
+   * @generated from field: string credential_json = 2;
+   */
+  credentialJson: string;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeyLoginRequest.
+ * Use `create(FinishPasskeyLoginRequestSchema)` to create a new message.
+ */
+export const FinishPasskeyLoginRequestSchema: GenMessage<FinishPasskeyLoginRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 12);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeyLoginResponse
+ */
+export type FinishPasskeyLoginResponse = Message<"toqui.v1.FinishPasskeyLoginResponse"> & {
+  /**
+   * @generated from field: string access_token = 1;
+   */
+  accessToken: string;
+
+  /**
+   * @generated from field: string refresh_token = 2;
+   */
+  refreshToken: string;
+
+  /**
+   * @generated from field: toqui.v1.User user = 3;
+   */
+  user?: User | undefined;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeyLoginResponse.
+ * Use `create(FinishPasskeyLoginResponseSchema)` to create a new message.
+ */
+export const FinishPasskeyLoginResponseSchema: GenMessage<FinishPasskeyLoginResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 13);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeySignupRequest
+ */
+export type BeginPasskeySignupRequest = Message<"toqui.v1.BeginPasskeySignupRequest"> & {
+  /**
+   * @generated from field: string email = 1;
+   */
+  email: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeySignupRequest.
+ * Use `create(BeginPasskeySignupRequestSchema)` to create a new message.
+ */
+export const BeginPasskeySignupRequestSchema: GenMessage<BeginPasskeySignupRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 14);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeySignupResponse
+ */
+export type BeginPasskeySignupResponse = Message<"toqui.v1.BeginPasskeySignupResponse"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * PublicKeyCredentialCreationOptions as JSON; binary members are base64url.
+   *
+   * @generated from field: string options_json = 2;
+   */
+  optionsJson: string;
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeySignupResponse.
+ * Use `create(BeginPasskeySignupResponseSchema)` to create a new message.
+ */
+export const BeginPasskeySignupResponseSchema: GenMessage<BeginPasskeySignupResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 15);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeySignupRequest
+ */
+export type FinishPasskeySignupRequest = Message<"toqui.v1.FinishPasskeySignupRequest"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * The PublicKeyCredential from navigator.credentials.create, as JSON.
+   *
+   * @generated from field: string credential_json = 2;
+   */
+  credentialJson: string;
+
+  /**
+   * @generated from field: string passkey_name = 3;
+   */
+  passkeyName: string;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeySignupRequest.
+ * Use `create(FinishPasskeySignupRequestSchema)` to create a new message.
+ */
+export const FinishPasskeySignupRequestSchema: GenMessage<FinishPasskeySignupRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 16);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeySignupResponse
+ */
+export type FinishPasskeySignupResponse = Message<"toqui.v1.FinishPasskeySignupResponse"> & {
+  /**
+   * @generated from field: string access_token = 1;
+   */
+  accessToken: string;
+
+  /**
+   * @generated from field: string refresh_token = 2;
+   */
+  refreshToken: string;
+
+  /**
+   * @generated from field: toqui.v1.User user = 3;
+   */
+  user?: User | undefined;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeySignupResponse.
+ * Use `create(FinishPasskeySignupResponseSchema)` to create a new message.
+ */
+export const FinishPasskeySignupResponseSchema: GenMessage<FinishPasskeySignupResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 17);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeyRegistrationRequest
+ */
+export type BeginPasskeyRegistrationRequest = Message<"toqui.v1.BeginPasskeyRegistrationRequest"> & {
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeyRegistrationRequest.
+ * Use `create(BeginPasskeyRegistrationRequestSchema)` to create a new message.
+ */
+export const BeginPasskeyRegistrationRequestSchema: GenMessage<BeginPasskeyRegistrationRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 18);
+
+/**
+ * @generated from message toqui.v1.BeginPasskeyRegistrationResponse
+ */
+export type BeginPasskeyRegistrationResponse = Message<"toqui.v1.BeginPasskeyRegistrationResponse"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * @generated from field: string options_json = 2;
+   */
+  optionsJson: string;
+};
+
+/**
+ * Describes the message toqui.v1.BeginPasskeyRegistrationResponse.
+ * Use `create(BeginPasskeyRegistrationResponseSchema)` to create a new message.
+ */
+export const BeginPasskeyRegistrationResponseSchema: GenMessage<BeginPasskeyRegistrationResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 19);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeyRegistrationRequest
+ */
+export type FinishPasskeyRegistrationRequest = Message<"toqui.v1.FinishPasskeyRegistrationRequest"> & {
+  /**
+   * @generated from field: string ceremony_id = 1;
+   */
+  ceremonyId: string;
+
+  /**
+   * @generated from field: string credential_json = 2;
+   */
+  credentialJson: string;
+
+  /**
+   * @generated from field: string passkey_name = 3;
+   */
+  passkeyName: string;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeyRegistrationRequest.
+ * Use `create(FinishPasskeyRegistrationRequestSchema)` to create a new message.
+ */
+export const FinishPasskeyRegistrationRequestSchema: GenMessage<FinishPasskeyRegistrationRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 20);
+
+/**
+ * @generated from message toqui.v1.FinishPasskeyRegistrationResponse
+ */
+export type FinishPasskeyRegistrationResponse = Message<"toqui.v1.FinishPasskeyRegistrationResponse"> & {
+  /**
+   * @generated from field: toqui.v1.Passkey passkey = 1;
+   */
+  passkey?: Passkey | undefined;
+};
+
+/**
+ * Describes the message toqui.v1.FinishPasskeyRegistrationResponse.
+ * Use `create(FinishPasskeyRegistrationResponseSchema)` to create a new message.
+ */
+export const FinishPasskeyRegistrationResponseSchema: GenMessage<FinishPasskeyRegistrationResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 21);
+
+/**
+ * @generated from message toqui.v1.Passkey
+ */
+export type Passkey = Message<"toqui.v1.Passkey"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 3;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * unset until the passkey first signs in
+   *
+   * @generated from field: google.protobuf.Timestamp last_used_at = 4;
+   */
+  lastUsedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message toqui.v1.Passkey.
+ * Use `create(PasskeySchema)` to create a new message.
+ */
+export const PasskeySchema: GenMessage<Passkey> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 22);
+
+/**
+ * @generated from message toqui.v1.ListPasskeysRequest
+ */
+export type ListPasskeysRequest = Message<"toqui.v1.ListPasskeysRequest"> & {
+};
+
+/**
+ * Describes the message toqui.v1.ListPasskeysRequest.
+ * Use `create(ListPasskeysRequestSchema)` to create a new message.
+ */
+export const ListPasskeysRequestSchema: GenMessage<ListPasskeysRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 23);
+
+/**
+ * @generated from message toqui.v1.ListPasskeysResponse
+ */
+export type ListPasskeysResponse = Message<"toqui.v1.ListPasskeysResponse"> & {
+  /**
+   * @generated from field: repeated toqui.v1.Passkey passkeys = 1;
+   */
+  passkeys: Passkey[];
+};
+
+/**
+ * Describes the message toqui.v1.ListPasskeysResponse.
+ * Use `create(ListPasskeysResponseSchema)` to create a new message.
+ */
+export const ListPasskeysResponseSchema: GenMessage<ListPasskeysResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 24);
+
+/**
+ * @generated from message toqui.v1.DeletePasskeyRequest
+ */
+export type DeletePasskeyRequest = Message<"toqui.v1.DeletePasskeyRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message toqui.v1.DeletePasskeyRequest.
+ * Use `create(DeletePasskeyRequestSchema)` to create a new message.
+ */
+export const DeletePasskeyRequestSchema: GenMessage<DeletePasskeyRequest> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 25);
+
+/**
+ * @generated from message toqui.v1.DeletePasskeyResponse
+ */
+export type DeletePasskeyResponse = Message<"toqui.v1.DeletePasskeyResponse"> & {
+};
+
+/**
+ * Describes the message toqui.v1.DeletePasskeyResponse.
+ * Use `create(DeletePasskeyResponseSchema)` to create a new message.
+ */
+export const DeletePasskeyResponseSchema: GenMessage<DeletePasskeyResponse> = /*@__PURE__*/
+  messageDesc(file_toqui_v1_auth, 26);
 
 /**
  * OIDCProviderInfo tells the frontend how to run the OIDC authorization-code
@@ -310,7 +680,7 @@ export type OIDCProviderInfo = Message<"toqui.v1.OIDCProviderInfo"> & {
  * Use `create(OIDCProviderInfoSchema)` to create a new message.
  */
 export const OIDCProviderInfoSchema: GenMessage<OIDCProviderInfo> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 10);
+  messageDesc(file_toqui_v1_auth, 27);
 
 /**
  * @generated from message toqui.v1.RefreshTokenRequest
@@ -327,7 +697,7 @@ export type RefreshTokenRequest = Message<"toqui.v1.RefreshTokenRequest"> & {
  * Use `create(RefreshTokenRequestSchema)` to create a new message.
  */
 export const RefreshTokenRequestSchema: GenMessage<RefreshTokenRequest> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 11);
+  messageDesc(file_toqui_v1_auth, 28);
 
 /**
  * @generated from message toqui.v1.RefreshTokenResponse
@@ -354,7 +724,7 @@ export type RefreshTokenResponse = Message<"toqui.v1.RefreshTokenResponse"> & {
  * Use `create(RefreshTokenResponseSchema)` to create a new message.
  */
 export const RefreshTokenResponseSchema: GenMessage<RefreshTokenResponse> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 12);
+  messageDesc(file_toqui_v1_auth, 29);
 
 /**
  * @generated from message toqui.v1.GetCurrentUserRequest
@@ -367,7 +737,7 @@ export type GetCurrentUserRequest = Message<"toqui.v1.GetCurrentUserRequest"> & 
  * Use `create(GetCurrentUserRequestSchema)` to create a new message.
  */
 export const GetCurrentUserRequestSchema: GenMessage<GetCurrentUserRequest> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 13);
+  messageDesc(file_toqui_v1_auth, 30);
 
 /**
  * @generated from message toqui.v1.GetCurrentUserResponse
@@ -384,7 +754,7 @@ export type GetCurrentUserResponse = Message<"toqui.v1.GetCurrentUserResponse"> 
  * Use `create(GetCurrentUserResponseSchema)` to create a new message.
  */
 export const GetCurrentUserResponseSchema: GenMessage<GetCurrentUserResponse> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 14);
+  messageDesc(file_toqui_v1_auth, 31);
 
 /**
  * @generated from message toqui.v1.User
@@ -421,7 +791,7 @@ export type User = Message<"toqui.v1.User"> & {
  * Use `create(UserSchema)` to create a new message.
  */
 export const UserSchema: GenMessage<User> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 15);
+  messageDesc(file_toqui_v1_auth, 32);
 
 /**
  * Account deletion — GDPR Article 17 (Right to Erasure)
@@ -442,7 +812,7 @@ export type DeleteAccountRequest = Message<"toqui.v1.DeleteAccountRequest"> & {
  * Use `create(DeleteAccountRequestSchema)` to create a new message.
  */
 export const DeleteAccountRequestSchema: GenMessage<DeleteAccountRequest> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 16);
+  messageDesc(file_toqui_v1_auth, 33);
 
 /**
  * @generated from message toqui.v1.DeleteAccountResponse
@@ -466,7 +836,7 @@ export type DeleteAccountResponse = Message<"toqui.v1.DeleteAccountResponse"> & 
  * Use `create(DeleteAccountResponseSchema)` to create a new message.
  */
 export const DeleteAccountResponseSchema: GenMessage<DeleteAccountResponse> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 17);
+  messageDesc(file_toqui_v1_auth, 34);
 
 /**
  * Data export — GDPR Article 20 (Right to Data Portability)
@@ -481,7 +851,7 @@ export type ExportDataRequest = Message<"toqui.v1.ExportDataRequest"> & {
  * Use `create(ExportDataRequestSchema)` to create a new message.
  */
 export const ExportDataRequestSchema: GenMessage<ExportDataRequest> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 18);
+  messageDesc(file_toqui_v1_auth, 35);
 
 /**
  * @generated from message toqui.v1.ExportDataResponse
@@ -505,7 +875,7 @@ export type ExportDataResponse = Message<"toqui.v1.ExportDataResponse"> & {
  * Use `create(ExportDataResponseSchema)` to create a new message.
  */
 export const ExportDataResponseSchema: GenMessage<ExportDataResponse> = /*@__PURE__*/
-  messageDesc(file_toqui_v1_auth, 19);
+  messageDesc(file_toqui_v1_auth, 36);
 
 /**
  * @generated from service toqui.v1.AuthService
@@ -560,6 +930,77 @@ export const AuthService: GenService<{
     methodKind: "unary";
     input: typeof GetAuthProvidersRequestSchema;
     output: typeof GetAuthProvidersResponseSchema;
+  },
+  /**
+   * Passkeys (WebAuthn). Each ceremony is a Begin call, which returns the
+   * options for navigator.credentials and a single-use ceremony id, then a
+   * Finish call carrying the browser's answer. Login needs no email: the
+   * passkey names the account. Signup creates an account that has no password.
+   *
+   * @generated from rpc toqui.v1.AuthService.BeginPasskeyLogin
+   */
+  beginPasskeyLogin: {
+    methodKind: "unary";
+    input: typeof BeginPasskeyLoginRequestSchema;
+    output: typeof BeginPasskeyLoginResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.FinishPasskeyLogin
+   */
+  finishPasskeyLogin: {
+    methodKind: "unary";
+    input: typeof FinishPasskeyLoginRequestSchema;
+    output: typeof FinishPasskeyLoginResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.BeginPasskeySignup
+   */
+  beginPasskeySignup: {
+    methodKind: "unary";
+    input: typeof BeginPasskeySignupRequestSchema;
+    output: typeof BeginPasskeySignupResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.FinishPasskeySignup
+   */
+  finishPasskeySignup: {
+    methodKind: "unary";
+    input: typeof FinishPasskeySignupRequestSchema;
+    output: typeof FinishPasskeySignupResponseSchema;
+  },
+  /**
+   * Add a passkey to the signed-in account.
+   *
+   * @generated from rpc toqui.v1.AuthService.BeginPasskeyRegistration
+   */
+  beginPasskeyRegistration: {
+    methodKind: "unary";
+    input: typeof BeginPasskeyRegistrationRequestSchema;
+    output: typeof BeginPasskeyRegistrationResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.FinishPasskeyRegistration
+   */
+  finishPasskeyRegistration: {
+    methodKind: "unary";
+    input: typeof FinishPasskeyRegistrationRequestSchema;
+    output: typeof FinishPasskeyRegistrationResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.ListPasskeys
+   */
+  listPasskeys: {
+    methodKind: "unary";
+    input: typeof ListPasskeysRequestSchema;
+    output: typeof ListPasskeysResponseSchema;
+  },
+  /**
+   * @generated from rpc toqui.v1.AuthService.DeletePasskey
+   */
+  deletePasskey: {
+    methodKind: "unary";
+    input: typeof DeletePasskeyRequestSchema;
+    output: typeof DeletePasskeyResponseSchema;
   },
   /**
    * @generated from rpc toqui.v1.AuthService.RefreshToken

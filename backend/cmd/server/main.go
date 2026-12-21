@@ -361,9 +361,19 @@ func main() {
 		slog.Info("oidc sso disabled — OIDC_ISSUER/CLIENT_ID/CLIENT_SECRET not all set")
 	}
 
+	var passkeys *auth.Passkeys
+	if rpID, origins, err := auth.PasskeyRelyingParty(cfg.FrontendURL, cfg.CORSAllowedOrigins, cfg.WebAuthnRPID); err != nil {
+		slog.Warn("passkeys disabled", "reason", err.Error())
+	} else if passkeys, err = auth.NewPasskeys(rpID, origins); err != nil {
+		slog.Warn("passkeys disabled", "reason", err.Error())
+	} else {
+		slog.Info("passkeys enabled", "rp_id", rpID, "origins", origins)
+	}
+
 	authHandler := handlers.NewAuthHandler(authSvc, pool, lifecycleSvc, cfg.AllowedEmailDomains, authLimiter).
 		WithGoogleOAuthEnabled(googleOAuthEnabled).
-		WithOIDC(oidcProvider)
+		WithOIDC(oidcProvider).
+		WithPasskeys(passkeys)
 	tripHandler := handlers.NewTripHandler(tripSvc, lifecycleSvc, themeSvc, dbgen.New(pool))
 	chatHandler := handlers.NewChatHandler(chatSvc, tripSvc, themeSvc, locationCache, locationSvc, pool).
 		WithPlacesAPIKey(cfg.GooglePlacesAPIKey).

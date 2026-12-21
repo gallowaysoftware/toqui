@@ -12,6 +12,7 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import { AuthService } from "@gen/toqui/v1/auth_pb";
 
 import { getConfig } from "./config";
+import { PasskeyError, createPasskey, describeThisDevice, getPasskey } from "./passkeys";
 
 // Token storage: SecureStore on native (Keychain/Keystore), localStorage on web.
 // localStorage persists across browser sessions so users stay logged in between
@@ -59,6 +60,10 @@ interface AuthState {
   loginWithOIDC: (code: string, redirectUri: string, codeVerifier?: string) => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (email: string, password: string, name: string) => Promise<void>;
+  /** Signs in with whichever passkey the user picks; no email is asked for. */
+  loginWithPasskey: () => Promise<void>;
+  /** Creates an account whose only sign-in method is a new passkey. */
+  registerWithPasskey: (email: string, name: string) => Promise<void>;
   user: AuthUser | null;
   logout: () => Promise<void>;
   refreshTokens: () => Promise<string | null>;
@@ -177,6 +182,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse],
   );
 
+  const loginWithPasskey = useCallback(async () => {
+    const transport = createConnectTransport({ baseUrl: getConfig().apiUrl });
+    const client = createClient(AuthService, transport);
+    const begin = await client.beginPasskeyLogin({});
+    const credentialJson = await getPasskey(begin.optionsJson);
+    const res = await client.finishPasskeyLogin({ ceremonyId: begin.ceremonyId, credentialJson });
+    await applyAuthResponse(res);
+  }, [applyAuthResponse]);
+
+  const registerWithPasskey = useCallback(
+    async (email: string, name: string) => {
+      const transport = createConnectTransport({ baseUrl: getConfig().apiUrl });
+      const client = createClient(AuthService, transport);
+      const begin = await client.beginPasskeySignup({ email, name });
+      const credentialJson = await createPasskey(begin.optionsJson);
+      // Begin fails on the name or email, Finish on the passkey: callers word those differently.
+      const res = await client
+        .finishPasskeySignup({
+          ceremonyId: begin.ceremonyId,
+          credentialJson,
+          passkeyName: describeThisDevice(),
+        })
+        .catch((err: unknown) => {
+          throw new PasskeyError("rejected", err);
+        });
+      await applyAuthResponse(res);
+    },
+    [applyAuthResponse],
+  );
+
   const refreshTokens = useCallback(async (): Promise<string | null> => {
     const rt = await tokenStorage.get("toqui_refresh_token");
     if (!rt) return null;
@@ -234,6 +269,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loginWithOIDC,
       loginWithEmail,
       registerWithEmail,
+      loginWithPasskey,
+      registerWithPasskey,
       logout,
       refreshTokens,
       setTokensManually,
@@ -247,6 +284,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       loginWithOIDC,
       loginWithEmail,
       registerWithEmail,
+      loginWithPasskey,
+      registerWithPasskey,
       logout,
       refreshTokens,
       setTokensManually,

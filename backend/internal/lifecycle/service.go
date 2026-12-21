@@ -43,6 +43,7 @@ type lifecycleQueries interface {
 	ListBookingsByUser(ctx context.Context, arg dbgen.ListBookingsByUserParams) ([]dbgen.Booking, error)
 	ListFeedbackByUser(ctx context.Context, userID uuid.UUID) ([]dbgen.Feedback, error)
 	GetPreferences(ctx context.Context, userID uuid.UUID) ([]dbgen.UserPreference, error)
+	ListPasskeysByUser(ctx context.Context, userID uuid.UUID) ([]dbgen.WebauthnCredential, error)
 	CreateExportRequest(ctx context.Context, userID uuid.UUID) (dbgen.ExportRequest, error)
 	CompleteExportRequest(ctx context.Context, arg dbgen.CompleteExportRequestParams) error
 }
@@ -345,16 +346,25 @@ func (s *Service) RetryFailedDeletions(ctx context.Context) (retried int, failed
 // UserExport is the JSON structure returned by ExportUserData.
 // It contains all user data in a portable format per GDPR Article 20.
 type UserExport struct {
-	ExportedAt  string         `json:"exported_at"`
-	User        any            `json:"user"`
-	Trips       []TripExport   `json:"trips"`
-	Bookings    []any          `json:"bookings"`
-	Usage       []any          `json:"usage"`
-	Referrals   []any          `json:"referrals"`
-	Feedback    []any          `json:"feedback"`
-	Payments    []any          `json:"payments"`
-	Preferences []any          `json:"preferences"`
-	ChatData    map[string]any `json:"chat_data"`
+	ExportedAt  string          `json:"exported_at"`
+	User        any             `json:"user"`
+	Trips       []TripExport    `json:"trips"`
+	Bookings    []any           `json:"bookings"`
+	Usage       []any           `json:"usage"`
+	Referrals   []any           `json:"referrals"`
+	Feedback    []any           `json:"feedback"`
+	Payments    []any           `json:"payments"`
+	Preferences []any           `json:"preferences"`
+	Passkeys    []PasskeyExport `json:"passkeys"`
+	ChatData    map[string]any  `json:"chat_data"`
+}
+
+// PasskeyExport describes a passkey without its key material, which is of
+// no use outside the authenticator that holds the private half.
+type PasskeyExport struct {
+	Name       string     `json:"name"`
+	CreatedAt  time.Time  `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 }
 
 // TripExport includes a trip and its itinerary items.
@@ -457,6 +467,18 @@ func (s *Service) ExportUserData(ctx context.Context, userID uuid.UUID) (*UserEx
 	}
 	for _, p := range preferences {
 		export.Preferences = append(export.Preferences, p)
+	}
+
+	passkeys, err := s.queries.ListPasskeysByUser(ctx, userID)
+	if err != nil {
+		slog.Warn("export: failed to list passkeys", "error", err)
+	}
+	for _, pk := range passkeys {
+		entry := PasskeyExport{Name: pk.Name, CreatedAt: pk.CreatedAt}
+		if pk.LastUsedAt.Valid {
+			entry.LastUsedAt = &pk.LastUsedAt.Time
+		}
+		export.Passkeys = append(export.Passkeys, entry)
 	}
 
 	return export, nil

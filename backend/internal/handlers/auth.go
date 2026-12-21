@@ -43,6 +43,10 @@ type AuthHandler struct {
 	// returns Unimplemented and GetAuthProviders reports oidc.enabled=false.
 	oidcProvider *auth.OIDCProvider
 
+	// passkeys backs the passkey RPCs. nil when the relying-party id cannot
+	// be derived from the web app's address.
+	passkeys *auth.Passkeys
+
 	// testEmailQueries is a test-only override for the dbgen query
 	// surface used by EmailRegister / EmailLogin. Production code never
 	// sets this — it stays nil and emailQueries() falls through to the

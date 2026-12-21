@@ -33,7 +33,8 @@ literals are not accepted).
 
 Google OAuth is **optional**. Without `GOOGLE_CLIENT_ID` +
 `GOOGLE_CLIENT_SECRET`, the frontend hides the Google button and users
-sign in with email + password only.
+sign in with email + password, or with a passkey when the app is served
+from an https domain or localhost.
 
 ---
 

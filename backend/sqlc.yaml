@@ -21,7 +21,7 @@ sql:
               pointer: true
           - db_type: "jsonb"
             go_type:
-              type: "json.RawMessage"
+              type: "RawMessage"
               import: "encoding/json"
           - db_type: "geography"
             go_type:

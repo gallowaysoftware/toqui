@@ -16,6 +16,11 @@ var publicMethods = map[string]bool{
 	"/toqui.v1.AuthService/EmailLogin":       true,
 	"/toqui.v1.AuthService/GetAuthProviders": true,
 	"/toqui.v1.AuthService/RefreshToken":     true,
+
+	"/toqui.v1.AuthService/BeginPasskeyLogin":   true,
+	"/toqui.v1.AuthService/FinishPasskeyLogin":  true,
+	"/toqui.v1.AuthService/BeginPasskeySignup":  true,
+	"/toqui.v1.AuthService/FinishPasskeySignup": true,
 }
 
 // authInterceptor implements connect.Interceptor for both unary and streaming RPCs.

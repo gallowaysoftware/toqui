@@ -186,6 +186,7 @@ func (h *AuthHandler) GetAuthProviders(_ context.Context, _ *connect.Request[toq
 		EmailPassword: true,
 		GoogleOauth:   h.googleOAuthEnabled,
 		Oidc:          oidc,
+		Passkeys:      h.passkeys != nil,
 	}), nil
 }
 

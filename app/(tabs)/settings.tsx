@@ -7,6 +7,7 @@ import { useMutation } from "@tanstack/react-query";
 import { createClient } from "@connectrpc/connect";
 import { LogOut, Download, Trash2, User, FileText, Shield, Sun, Moon, Monitor, MessageSquare, Server } from "lucide-react-native";
 import FeedbackModal from "@/components/feedback/FeedbackModal";
+import PasskeysSection from "@/components/settings/PasskeysSection";
 import { useAuth } from "@/lib/auth";
 import { useTransport } from "@/lib/transport";
 import { getConfig } from "@/lib/config";
@@ -147,6 +148,8 @@ export default function SettingsScreen() {
           <Text style={styles.actionText}>{t("common.signOut")}</Text>
         </Pressable>
       </View>
+
+      <PasskeysSection />
 
       {/* Server (native bring-your-own-server) */}
       {Platform.OS !== "web" && (
