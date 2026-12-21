@@ -50,6 +50,9 @@ type Config struct {
 	// Together AI, etc. Empty defaults to https://api.openai.com/v1.
 	OpenAIAPIKey  string
 	OpenAIBaseURL string
+	// OpenAIExtraBody is raw JSON merged into every OpenAI request (see
+	// ai.ParseOpenAIExtraBody), e.g. to turn off a local model's thinking.
+	OpenAIExtraBody string
 
 	// Cost control
 	DailyAITokenBudget int // Max total tokens per day (0 = unlimited) — legacy in-memory guard
@@ -81,6 +84,9 @@ type Config struct {
 	// set, else a graceful stub).
 	SearchProvider string
 	SearXNGURL     string
+	// SearXNGToken, when set, is sent as a Bearer token — for instances
+	// behind an authenticating proxy.
+	SearXNGToken string
 
 	// Generic OIDC / SSO login (Authelia, Authentik, Keycloak, ...). Enabled
 	// when Issuer + ClientID + ClientSecret are all set. Google stays a
@@ -159,6 +165,7 @@ func Load() (*Config, error) {
 		VertexAILocation:         getEnv("VERTEX_AI_LOCATION", "us-central1"),
 		OpenAIAPIKey:             os.Getenv("OPENAI_API_KEY"),
 		OpenAIBaseURL:            os.Getenv("OPENAI_BASE_URL"),
+		OpenAIExtraBody:          os.Getenv("OPENAI_EXTRA_BODY"),
 		DailyAITokenBudget:       getEnvInt("DAILY_AI_TOKEN_BUDGET", 0),
 		AIDailyBudgetCents:       getEnvInt("AI_DAILY_BUDGET_CENTS", 0),
 		FirestoreProjectID:       getEnv("FIRESTORE_PROJECT_ID", "toqui-dev"),
@@ -168,6 +175,7 @@ func Load() (*Config, error) {
 		GooglePlacesAPIKey:       os.Getenv("GOOGLE_PLACES_API_KEY"),
 		SearchProvider:           strings.ToLower(strings.TrimSpace(os.Getenv("SEARCH_PROVIDER"))),
 		SearXNGURL:               strings.TrimSpace(os.Getenv("SEARXNG_URL")),
+		SearXNGToken:             strings.TrimSpace(os.Getenv("SEARXNG_TOKEN")),
 		OIDCIssuer:               strings.TrimSpace(os.Getenv("OIDC_ISSUER")),
 		OIDCClientID:             strings.TrimSpace(os.Getenv("OIDC_CLIENT_ID")),
 		OIDCClientSecret:         strings.TrimSpace(os.Getenv("OIDC_CLIENT_SECRET")),

@@ -68,6 +68,7 @@ services:
       ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
       OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
       OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_EXTRA_BODY: "${OPENAI_EXTRA_BODY:-}"
       VERTEX_AI_PROJECT_ID: "${VERTEX_AI_PROJECT_ID:-}"
       VERTEX_AI_LOCATION: "${VERTEX_AI_LOCATION:-us-central1}"
       # Per-tier model overrides (mainly for OpenAI-compatible local endpoints).
@@ -101,6 +102,7 @@ services:
       # Google Custom Search keys. Blank = graceful "no web access".
       SEARCH_PROVIDER: "${SEARCH_PROVIDER:-}"
       SEARXNG_URL: "${SEARXNG_URL:-}"
+      SEARXNG_TOKEN: "${SEARXNG_TOKEN:-}"
       GOOGLE_CUSTOM_SEARCH_API_KEY: "${GOOGLE_CUSTOM_SEARCH_API_KEY:-}"
       GOOGLE_CUSTOM_SEARCH_CX: "${GOOGLE_CUSTOM_SEARCH_CX:-}"
       GOOGLE_PLACES_API_KEY: "${GOOGLE_PLACES_API_KEY:-}"

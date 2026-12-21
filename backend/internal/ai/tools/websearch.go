@@ -49,10 +49,12 @@ func NewWebSearch(apiKey, cx string) *WebSearch {
 // NewWebSearchSearXNG builds the SearXNG backed tool. baseURL points at a
 // SearXNG instance with the JSON output format enabled (`search.formats:
 // [json]` in its settings.yml). Self-hosters typically run one alongside
-// Toqui or point at an existing instance.
-func NewWebSearchSearXNG(baseURL string) *WebSearch {
+// Toqui or point at an existing instance. A non-empty token is sent as
+// "Authorization: Bearer <token>".
+func NewWebSearchSearXNG(baseURL, token string) *WebSearch {
 	return &WebSearch{backend: &searxngSearch{
 		baseURL: strings.TrimRight(baseURL, "/"),
+		token:   token,
 		client:  &http.Client{Timeout: 15 * time.Second},
 	}}
 }
@@ -161,6 +163,7 @@ func (g *googleSearch) search(ctx context.Context, query string) ([]searchResult
 // JSON format enabled; the snippet lives in the result's "content" field.
 type searxngSearch struct {
 	baseURL string
+	token   string
 	client  *http.Client
 }
 
@@ -169,7 +172,11 @@ func (s *searxngSearch) search(ctx context.Context, query string) ([]searchResul
 
 	// SearXNG rejects the default Go user agent from some instances; send a
 	// plain one.
-	body, err := httpGetLimited(ctx, s.client, u, map[string]string{"User-Agent": "Toqui/1.0"})
+	headers := map[string]string{"User-Agent": "Toqui/1.0"}
+	if s.token != "" {
+		headers["Authorization"] = "Bearer " + s.token
+	}
+	body, err := httpGetLimited(ctx, s.client, u, headers)
 	if err != nil {
 		return nil, err
 	}

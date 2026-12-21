@@ -156,10 +156,16 @@ func main() {
 		}
 
 		if cfg.OpenAIAPIKey != "" {
-			openAIProvider = ai.NewOpenAIProvider(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL)
+			extraBody, err := ai.ParseOpenAIExtraBody(cfg.OpenAIExtraBody)
+			if err != nil {
+				slog.Error("invalid OpenAI config", "error", err)
+				os.Exit(1)
+			}
+			openAIProvider = ai.NewOpenAIProvider(cfg.OpenAIAPIKey, cfg.OpenAIBaseURL).WithExtraBody(extraBody)
 			slog.Info("AI provider initialized",
 				"provider", "openai",
 				"base_url_override", cfg.OpenAIBaseURL != "",
+				"extra_body_keys", len(extraBody),
 			)
 		}
 
@@ -220,8 +226,8 @@ func main() {
 	switch {
 	case cfg.SearchProvider == "searxng" || (cfg.SearchProvider == "" && cfg.SearXNGURL != ""):
 		if cfg.SearXNGURL != "" {
-			toolRegistry.Register(tools.NewWebSearchSearXNG(cfg.SearXNGURL))
-			slog.Info("web_search tool registered (SearXNG backend)", "url", cfg.SearXNGURL)
+			toolRegistry.Register(tools.NewWebSearchSearXNG(cfg.SearXNGURL, cfg.SearXNGToken))
+			slog.Info("web_search tool registered (SearXNG backend)", "url", cfg.SearXNGURL, "token", cfg.SearXNGToken != "")
 		} else {
 			toolRegistry.Register(tools.NewWebSearchStub())
 			slog.Warn("web_search: SEARCH_PROVIDER=searxng but SEARXNG_URL not set — registered as stub")

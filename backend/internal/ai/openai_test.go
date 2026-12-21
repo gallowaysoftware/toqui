@@ -569,3 +569,51 @@ func TestChatStream_SendsAuthHeader(t *testing.T) {
 		t.Errorf("path = %q, want suffix /chat/completions", captured.URL.Path)
 	}
 }
+
+func TestParseOpenAIExtraBody(t *testing.T) {
+	if got, err := ParseOpenAIExtraBody("  "); err != nil || got != nil {
+		t.Errorf("empty: got %v, %v; want nil, nil", got, err)
+	}
+	got, err := ParseOpenAIExtraBody(`{"chat_template_kwargs":{"enable_thinking":false}}`)
+	if err != nil {
+		t.Fatalf("valid: %v", err)
+	}
+	if _, ok := got["chat_template_kwargs"]; !ok {
+		t.Errorf("valid: missing key in %v", got)
+	}
+	for _, bad := range []string{`not json`, `[1,2]`, `{"model":"x"}`, `{"stream":false}`, `{"tools":[]}`, `{"n":2}`} {
+		if _, err := ParseOpenAIExtraBody(bad); err == nil {
+			t.Errorf("%s: expected an error", bad)
+		}
+	}
+}
+
+func TestOpenAIBuildRequest_ExtraBodyMerged(t *testing.T) {
+	extra, err := ParseOpenAIExtraBody(`{"chat_template_kwargs":{"enable_thinking":false},"max_tokens":99}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := NewOpenAIProvider("k", "").WithExtraBody(extra).buildRequest(&ChatRequest{
+		Messages:  []Message{{Role: "user", Content: "Hi"}},
+		MaxTokens: 4,
+	})
+	kwargs, ok := body["chat_template_kwargs"].(map[string]any)
+	if !ok || kwargs["enable_thinking"] != false {
+		t.Errorf("chat_template_kwargs = %v", body["chat_template_kwargs"])
+	}
+	if body["max_tokens"] != float64(99) {
+		t.Errorf("max_tokens = %v, want the extra body's 99", body["max_tokens"])
+	}
+	if body["stream"] != true {
+		t.Errorf("stream = %v, want true", body["stream"])
+	}
+}
+
+func TestOpenAIBuildRequest_ExtraBodyNeverReplacesReservedKeys(t *testing.T) {
+	body := NewOpenAIProvider("k", "").WithExtraBody(map[string]any{"stream": false, "model": "x"}).buildRequest(&ChatRequest{
+		Messages: []Message{{Role: "user", Content: "Hi"}},
+	})
+	if body["stream"] != true || body["model"] == "x" {
+		t.Errorf("reserved keys replaced: stream=%v model=%v", body["stream"], body["model"])
+	}
+}

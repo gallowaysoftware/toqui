@@ -108,9 +108,12 @@ So `TOQUI_MODEL` sets all three tiers to one def, default `qwen3.6-27b-tools`.
   tools; switch `TOQUI_MODEL` to a vision def only if photo itineraries matter
   more than reliable tool calls.
 - **Web search:** toqui degrades gracefully with no search backend. To wire
-  it, run toqui's own SearXNG (its compose ships a `search` profile) or point
-  `SEARXNG_URL` at a shared instance with JSON output enabled — not in this
-  minimal stack; add it later if wanted.
+  it, set `SEARXNG_URL` to a shared instance with JSON output enabled (or run
+  toqui's own SearXNG; its root compose ships a `search` profile), plus
+  `SEARXNG_TOKEN` if that instance wants a Bearer token.
+- **Reasoning models:** if the tier model thinks by default (GLM, Qwen3),
+  set `OPENAI_EXTRA_BODY={"chat_template_kwargs":{"enable_thinking":false}}`,
+  or toqui's small-budget calls return empty content.
 
 ## Security note (why TARGET_ENV stays `local`)
 
