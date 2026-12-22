@@ -13,8 +13,8 @@ import (
 )
 
 const cloneItineraryItems = `-- name: CloneItineraryItems :exec
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency)
-SELECT $1::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name)
+SELECT $1::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name
 FROM itinerary_items
 WHERE trip_id = $2::uuid
 `
@@ -32,7 +32,7 @@ func (q *Queries) CloneItineraryItems(ctx context.Context, arg CloneItineraryIte
 const createItineraryItem = `-- name: CreateItineraryItem :one
 INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, estimated_cost_cents, cost_currency)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type CreateItineraryItemParams struct {
@@ -83,6 +83,8 @@ func (q *Queries) CreateItineraryItem(ctx context.Context, arg CreateItineraryIt
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
@@ -102,7 +104,7 @@ WHERE t.id = $1
         AND tc.role = 'editor'
     )
   )
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type CreateItineraryItemForOwnerOrEditorParams struct {
@@ -166,6 +168,8 @@ func (q *Queries) CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg C
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
@@ -173,7 +177,7 @@ func (q *Queries) CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg C
 const createItineraryItemFromBooking = `-- name: CreateItineraryItemFromBooking :one
 INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type CreateItineraryItemFromBookingParams struct {
@@ -220,6 +224,8 @@ func (q *Queries) CreateItineraryItemFromBooking(ctx context.Context, arg Create
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
@@ -239,7 +245,7 @@ WHERE t.id = $1
         AND tc.role = 'editor'
     )
   )
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type CreateItineraryItemFromBookingForOwnerOrEditorParams struct {
@@ -298,6 +304,8 @@ func (q *Queries) CreateItineraryItemFromBookingForOwnerOrEditor(ctx context.Con
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
@@ -395,7 +403,7 @@ func (q *Queries) DeleteItineraryItemsByTripForOwnerOrEditor(ctx context.Context
 }
 
 const getItineraryItemByBooking = `-- name: GetItineraryItemByBooking :one
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone FROM itinerary_items
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
 WHERE booking_id = $1 AND trip_id = $2
 LIMIT 1
 `
@@ -425,12 +433,14 @@ func (q *Queries) GetItineraryItemByBooking(ctx context.Context, arg GetItinerar
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
 
 const getItineraryItemByID = `-- name: GetItineraryItemByID :one
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone FROM itinerary_items
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
 WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $2)
 `
@@ -460,12 +470,14 @@ func (q *Queries) GetItineraryItemByID(ctx context.Context, arg GetItineraryItem
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
 
 const listItineraryItemsByTrip = `-- name: ListItineraryItemsByTrip :many
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone FROM itinerary_items
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
 WHERE trip_id = $1
 ORDER BY day_number, order_in_day, start_time, id
 `
@@ -496,6 +508,8 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 			&i.CostCurrency,
 			&i.BookingID,
 			&i.Timezone,
+			&i.LocationName,
+			&i.LocationCheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -512,7 +526,7 @@ UPDATE itinerary_items
 SET day_number = $1, order_in_day = $2
 WHERE itinerary_items.id = $3
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $4)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type MoveItineraryItemParams struct {
@@ -547,6 +561,8 @@ func (q *Queries) MoveItineraryItem(ctx context.Context, arg MoveItineraryItemPa
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
@@ -567,7 +583,7 @@ WHERE ii.id = $3
       )
     )
   )
-RETURNING ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone
+RETURNING ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at
 `
 
 type MoveItineraryItemForOwnerOrEditorParams struct {
@@ -609,12 +625,14 @@ func (q *Queries) MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg Mov
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }
 
 const searchItineraryItems = `-- name: SearchItineraryItems :many
-SELECT ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone FROM itinerary_items ii
+SELECT ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at FROM itinerary_items ii
 JOIN trips t ON t.id = ii.trip_id
 WHERE t.user_id = $1
   AND (ii.title ILIKE '%' || $2 || '%' OR ii.description ILIKE '%' || $2 || '%')
@@ -654,6 +672,8 @@ func (q *Queries) SearchItineraryItems(ctx context.Context, arg SearchItineraryI
 			&i.CostCurrency,
 			&i.BookingID,
 			&i.Timezone,
+			&i.LocationName,
+			&i.LocationCheckedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -671,7 +691,7 @@ SET day_number = $2, order_in_day = $3, type = $4, title = $5, description = $6,
     location = $7, start_time = $8, end_time = $9, metadata = $10
 WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $11)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
 `
 
 type UpdateItineraryItemParams struct {
@@ -720,6 +740,8 @@ func (q *Queries) UpdateItineraryItem(ctx context.Context, arg UpdateItineraryIt
 		&i.CostCurrency,
 		&i.BookingID,
 		&i.Timezone,
+		&i.LocationName,
+		&i.LocationCheckedAt,
 	)
 	return i, err
 }

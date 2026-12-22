@@ -39,6 +39,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/location"
 	"github.com/gallowaysoftware/toqui/backend/internal/middleware"
 	"github.com/gallowaysoftware/toqui/backend/internal/persona"
+	"github.com/gallowaysoftware/toqui/backend/internal/places"
 	"github.com/gallowaysoftware/toqui/backend/internal/ratelimit"
 	"github.com/gallowaysoftware/toqui/backend/internal/requestid"
 	"github.com/gallowaysoftware/toqui/backend/internal/telemetry"
@@ -374,9 +375,25 @@ func main() {
 		WithGoogleOAuthEnabled(googleOAuthEnabled).
 		WithOIDC(oidcProvider).
 		WithPasskeys(passkeys)
-	tripHandler := handlers.NewTripHandler(tripSvc, lifecycleSvc, themeSvc, dbgen.New(pool))
+	geocoder, err := places.NewGeocoder(places.Config{
+		Service:            cfg.Geocoder,
+		GoogleAPIKey:       cfg.GooglePlacesAPIKey,
+		NominatimURL:       cfg.NominatimURL,
+		NominatimUserAgent: cfg.NominatimUserAgent,
+	})
+	if err != nil {
+		slog.Error("place lookup misconfigured", "error", err)
+		os.Exit(1)
+	}
+	locator := places.NewLocator(places.NewPGStore(pool), geocoder)
+	if geocoder != nil {
+		slog.Info("place lookup enabled", "service", geocoder.Name())
+	}
+
+	tripHandler := handlers.NewTripHandler(tripSvc, lifecycleSvc, themeSvc, dbgen.New(pool)).
+		WithLocator(locator)
 	chatHandler := handlers.NewChatHandler(chatSvc, tripSvc, themeSvc, locationCache, locationSvc, pool).
-		WithPlacesAPIKey(cfg.GooglePlacesAPIKey).
+		WithLocator(locator).
 		WithAIProvider(aiProvider)
 	bookingHandler := handlers.NewBookingHandler(bookingSvc, queries)
 	locationHandler := handlers.NewLocationHandler(locationSvc, locationCache)
@@ -629,6 +646,7 @@ func main() {
 	defer jobsCancel()
 	lifecycleJobs := lifecycle.NewJobs(lifecycleSvc, pool)
 	go lifecycleJobs.Start(jobsCtx)
+	go locator.Run(jobsCtx)
 
 	// IMAP booking-import poller — opt-in, enabled only when IMAP creds are
 	// configured. Watches a mailbox users forward booking confirmations to

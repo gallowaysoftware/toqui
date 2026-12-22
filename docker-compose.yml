@@ -113,6 +113,9 @@ services:
       GOOGLE_CUSTOM_SEARCH_API_KEY: "${GOOGLE_CUSTOM_SEARCH_API_KEY:-}"
       GOOGLE_CUSTOM_SEARCH_CX: "${GOOGLE_CUSTOM_SEARCH_CX:-}"
       GOOGLE_PLACES_API_KEY: "${GOOGLE_PLACES_API_KEY:-}"
+      GEOCODER: "${GEOCODER:-}"
+      NOMINATIM_USER_AGENT: "${NOMINATIM_USER_AGENT:-}"
+      NOMINATIM_URL: "${NOMINATIM_URL:-}"
       # Optional single sign-on via any OpenID Connect provider (Authelia,
       # Authentik, Keycloak, ...). Enabled when issuer + client id + secret
       # are all set; adds a "Sign in with <name>" button. Independent of

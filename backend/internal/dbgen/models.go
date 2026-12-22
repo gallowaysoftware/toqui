@@ -121,6 +121,15 @@ type ItineraryItem struct {
 	CostCurrency       pgtype.Text        `json:"cost_currency"`
 	BookingID          pgtype.UUID        `json:"booking_id"`
 	Timezone           pgtype.Text        `json:"timezone"`
+	LocationName       pgtype.Text        `json:"location_name"`
+	LocationCheckedAt  pgtype.Timestamptz `json:"location_checked_at"`
+}
+
+type PlaceLookup struct {
+	Provider   string      `json:"provider"`
+	Query      string      `json:"query"`
+	Location   interface{} `json:"location"`
+	LookedUpAt time.Time   `json:"looked_up_at"`
 }
 
 type ProInterest struct {

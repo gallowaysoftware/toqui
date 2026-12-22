@@ -280,6 +280,47 @@ set `SEARXNG_TOKEN`; it is sent as `Authorization: Bearer <token>`.
 auto-select). Optionally set `GOOGLE_PLACES_API_KEY` for the `place_lookup`
 tool (ratings/hours/coordinates); it degrades gracefully when unset.
 
+### Places on the map
+
+A trip's map shows the itinerary items that have a position, and an item gets
+one when the server looks its place up. `GEOCODER` chooses the service. Note
+the first row: a server that already has a Google key for the assistant's
+place search looks places up with Google unless you say otherwise.
+
+| `GEOCODER` | What it does |
+|---|---|
+| unset | Google if `GOOGLE_PLACES_API_KEY` is set, otherwise off |
+| `off` | No lookups, whatever keys are set |
+| `google` | Google Geocoding API, with `GOOGLE_PLACES_API_KEY` |
+| `nominatim` | OpenStreetMap's Nominatim, at `NOMINATIM_URL` (default: the public `https://nominatim.openstreetmap.org`) |
+
+`nominatim` also needs `NOMINATIM_USER_AGENT`: a name for your deployment that
+the service's operators can recognise, such as `Toqui at trips.example.com`.
+The public service [requires one](https://operations.osmfoundation.org/policies/nominatim/),
+allows one request a second (the server keeps to that), and is meant for light
+use; point `NOMINATIM_URL` at your own instance for anything heavier.
+
+What is looked up: the place the assistant names for an item it adds, a hotel
+booking's address or its name with the rest of that address after the street
+(sent only when that names at least a town and a region or country), a flight's
+departure airport, and the address, location, pickup point, station or port of
+other bookings, as the booking wrote them. An item with only a title is not
+looked up. Items that already exist are looked up the first time their trip is
+opened after you turn lookups on.
+
+Each place is asked for once. The answer, found or not, is kept in the
+`place_lookups` table for 90 days and deleted within a day after; the table has place names
+and addresses in it but nothing that says whose they were. An item is tried
+once too: changing the service later, or a booking gaining an address, does
+not try it again. To retry a trip's items, set their `location_checked_at`
+back to `NULL`; to have the same service asked afresh about a place it did not
+find, delete that place's row from `place_lookups` as well.
+
+After a lookup fails (the service is down, refuses the server, or
+`NOMINATIM_URL` is wrong) the server asks nothing for ten minutes. The pacing
+and that pause are kept by each server process, so two replicas ask the public
+service twice as often as its limit allows: run one, or your own instance.
+
 ---
 
 ## Backups
@@ -301,7 +342,10 @@ no Google Analytics. Errors go to stdout/stderr; logs are yours.
 The AI provider you choose is the only third party your server sends
 user content to (per their own terms), unless you enable Resend: then Resend also
 handles outbound emails and, with the inbound webhook, the forwarded
-booking emails.
+booking emails. If place lookups are on (`GEOCODER`, or a Google key with
+`GEOCODER` unset; see "Places on the map"), that service receives the names
+and addresses of the places in your users' trips, from your server's address
+and with no account attached.
 
 Some services are called from the user's own device, not from your
 server, and see its IP address: map tiles (OpenStreetMap on the web,

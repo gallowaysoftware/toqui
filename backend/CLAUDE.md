@@ -78,6 +78,7 @@ There is no Firestore. Chat persistence moved to Postgres (`internal/chatstore`,
 | `internal/trip/`        | Trip CRUD, status transitions, destination management                                     |
 | `internal/booking/`     | Booking ingestion + AI parsing (paste, email text, manual) + dedup/merge                  |
 | `internal/location/`    | Ephemeral location cache (30 min TTL), nearby places (Google Places)                      |
+| `internal/places/`      | Map positions for itinerary items: `Geocoder` (Google, Nominatim), background `Locator`; answers cached 90 days in `place_lookups` |
 | `internal/theme/`       | Trip theme tagging (AI-driven classification)                                             |
 | `internal/config/`      | Three-layer config: env file → os.Getenv → GCP Secret Manager (`gcsm://` values only)     |
 | `internal/db/`          | PostgreSQL connection pool + transaction helpers                                          |
@@ -256,7 +257,9 @@ Config loads in three layers via `internal/config/`:
 | `SEARXNG_URL` | (none) | SearXNG instance URL for `web_search` (needs its JSON format enabled) |
 | `SEARXNG_TOKEN` | (none) | Sent as `Authorization: Bearer` to `SEARXNG_URL`, for an instance behind an authenticating proxy |
 | `GOOGLE_CUSTOM_SEARCH_API_KEY` / `GOOGLE_CUSTOM_SEARCH_CX` | (none) | Google Custom Search backend for `web_search`; without a backend the tool is a stub returning `no_web_access` |
-| `GOOGLE_PLACES_API_KEY` | (none) | Backs `nearby_places`, `place_lookup`, and itinerary-item geocoding; `place_lookup` is a graceful stub without it |
+| `GOOGLE_PLACES_API_KEY` | (none) | Backs `nearby_places`, `place_lookup`, and (unless `GEOCODER` says otherwise) map positions; `place_lookup` is a graceful stub without it |
+| `GEOCODER` | (auto) | Service that finds map positions for itinerary items: `google` \| `nominatim` \| `off` \| blank (Google if its key is set, else off) |
+| `NOMINATIM_URL` / `NOMINATIM_USER_AGENT` | public OSM service / (none) | For `GEOCODER=nominatim`; the user agent is required and names the deployment to the service |
 | `FRONTEND_URL` | `http://localhost:3000` | Primary CORS origin + OAuth redirect target + guide CTA URL |
 | `CORS_ALLOWED_ORIGINS` | (falls back to FRONTEND_URL) | Comma-separated CORS allowlist |
 | `WEBAUTHN_RP_ID` | host of `FRONTEND_URL` | Passkey relying-party id. Set to a parent domain to share passkeys across subdomains. Changing it orphans every registered passkey |
@@ -311,7 +314,7 @@ The AI in chat has access to tools injected by the handler layer (`internal/hand
 | ------------------------ | --------- | ----------------------------------------------------------------------------------------------------------- | ----------------- |
 | `create_trip`            | selection | Creates a new trip when the user describes travel plans                                                     | `TripCreated`     |
 | `select_trip`            | selection | Matches vague references to existing trips                                                                  | `TripSelected`    |
-| `create_itinerary_items` | all modes | Adds structured day-by-day items (geocoded via Google Geocoding when `GOOGLE_PLACES_API_KEY` is set). In selection mode, uses a deferred trip-ID resolver so an expert can persist items in the same turn as `create_trip`. Rejects the whole call (`missing_day_number`, nothing saved) when any item lacks a `day_number` of 1 or more, and numbers items that come without `order_in_day`. | `ItineraryUpdate` |
+| `create_itinerary_items` | all modes | Adds structured day-by-day items; each item's `location_name` is stored and handed to `places.Locator` for a map position. In selection mode, uses a deferred trip-ID resolver so an expert can persist items in the same turn as `create_trip`. Rejects the whole call (`missing_day_number`, nothing saved) when any item lacks a `day_number` of 1 or more, and numbers items that come without `order_in_day`. | `ItineraryUpdate` |
 | `delete_itinerary_items` | planning, companion | Removes items by ID or fuzzy title match                                                            | —                 |
 | `reorder_itinerary_items`| planning, companion | Moves items to different days/positions                                                             | `ItineraryUpdate` |
 | `update_trip`            | planning, companion | Updates trip title/description/destination countries. **Owner-only**                                | `TripUpdated`     |
