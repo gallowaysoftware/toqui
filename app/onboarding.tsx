@@ -20,13 +20,6 @@ const SAMPLE_PERSONAS = [
   "rome-history",
 ] as const;
 
-function formatDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, "0");
-  const d = String(date.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
 export default function OnboardingScreen() {
   const { t } = useTranslation();
   const router = useRouter();
@@ -52,16 +45,8 @@ export default function OnboardingScreen() {
     await completeOnboarding();
 
     try {
-      const startDate = new Date();
-      startDate.setDate(startDate.getDate() + 14);
-      const endDate = new Date(startDate);
-      endDate.setDate(endDate.getDate() + 6);
-
-      const trip = await createTrip.mutateAsync({
-        title: destination.trim(),
-        startDate: formatDate(startDate),
-        endDate: formatDate(endDate),
-      });
+      // No dates: they have not been asked for, and made-up ones would read as chosen.
+      const trip = await createTrip.mutateAsync({ title: destination.trim() });
 
       if (trip) {
         // An empty chat is a poor first screen; the chat asks this once it has loaded.

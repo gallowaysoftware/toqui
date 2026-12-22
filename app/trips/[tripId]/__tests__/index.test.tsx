@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import {
   BookingSchema,
   BookingType,
@@ -185,7 +186,8 @@ vi.mock("@/lib/offline", () => ({
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ accessToken: "token" }) }));
 vi.mock("@/lib/authFetch", () => ({ authFetch: vi.fn() }));
 vi.mock("@/lib/export/pdf-export", () => ({ exportItineraryPDF: vi.fn() }));
-vi.mock("@/lib/export/calendar-export", () => ({
+vi.mock("@/lib/export/calendar-export", async (original) => ({
+  ...(await original<typeof import("@/lib/export/calendar-export")>()),
   exportItineraryICal: vi.fn(),
 }));
 vi.mock("@/components/map/ItineraryMap", () => ({
@@ -243,6 +245,8 @@ describe("trip page", () => {
     expect(screen.getByText("Air Canada to Mexico City")).toBeTruthy();
     expect(screen.getByText("8 open days")).toBeTruthy();
     expect(screen.queryByTestId("empty-trip-cta")).toBeNull();
+    expect(screen.getByText("Export PDF")).toBeTruthy();
+    expect(screen.getByText("Export Calendar")).toBeTruthy();
   });
 
   it("opens the chat asking about the open days", () => {
@@ -580,6 +584,34 @@ describe("trip page", () => {
       screen.queryByRole("heading", { level: 2, name: "Day by day" }),
     ).toBeNull();
     expect(screen.getByText(/^No dates yet/)).toBeTruthy();
+    expect(screen.getByText("Export PDF")).toBeTruthy();
+    expect(screen.queryByText("Export Calendar")).toBeNull();
+  });
+
+  it("offers the calendar for an undated trip when everything on the plan has its own times", () => {
+    state.trip = create(TripSchema, {
+      id: "t1",
+      title: "Someday",
+      status: TripStatus.PLANNING,
+    });
+    state.itinerary = create(ItinerarySchema, {
+      days: [
+        create(ItineraryDaySchema, {
+          dayNumber: 0,
+          items: [
+            create(ItineraryItemSchema, {
+              id: "f1",
+              type: "flight",
+              title: "Flight out",
+              startTime: timestampFromDate(new Date("2027-05-10T10:00:00Z")),
+              endTime: timestampFromDate(new Date("2027-05-10T12:00:00Z")),
+            }),
+          ],
+        }),
+      ],
+    });
+    show();
+    expect(screen.getByText("Export Calendar")).toBeTruthy();
   });
 
   it("shows the way back as a crumb on a wide screen and a button on a phone", () => {

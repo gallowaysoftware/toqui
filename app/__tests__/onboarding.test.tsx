@@ -257,9 +257,7 @@ describe("OnboardingScreen", () => {
     });
 
     expect(sessionStorage.getItem("toqui_onboarding_complete")).toBe("true");
-    expect(mockMutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Tokyo" }),
-    );
+    expect(mockMutateAsync).toHaveBeenCalledWith({ title: "Tokyo" });
     expect(mockReplace).toHaveBeenCalledWith({
       pathname: "/trips/trip-123/chat",
       // Not the destination: this travels in the chat's URL.

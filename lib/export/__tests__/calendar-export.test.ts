@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from "vitest";
-import { buildICSContent, exportItineraryICal } from "../calendar-export";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { buildICSContent, exportItineraryICal, hasCalendarDays } from "../calendar-export";
 
 const mockSave = vi.fn();
 vi.mock("@/lib/export/saveTextFile", () => ({
@@ -128,6 +128,71 @@ describe("buildICSContent - empty itinerary", () => {
 // ---------------------------------------------------------------------------
 // Date handling
 // ---------------------------------------------------------------------------
+describe("hasCalendarDays", () => {
+  const timed = {
+    title: "Flight",
+    startTime: makeTimestamp("2025-07-01T10:00:00Z"),
+    endTime: makeTimestamp("2025-07-01T12:00:00Z"),
+  };
+  const untimed = { title: "Free day" };
+  const startOnly = { title: "Dinner", startTime: makeTimestamp("2025-07-01T19:00:00Z") };
+  const plan = (...items: Array<Record<string, unknown>>) => makeItinerary([{ dayNumber: 1, items }]);
+
+  it("is true for a trip with a start date, whatever the plan holds", () => {
+    expect(hasCalendarDays(makeTrip(), plan(untimed))).toBe(true);
+  });
+
+  it("is true without a start date when every item has its own start and end", () => {
+    expect(hasCalendarDays(makeTrip({ startDate: "", endDate: "" }), plan(timed, timed))).toBe(true);
+  });
+
+  it.each([
+    ["has no time", untimed],
+    ["has only a start time", startOnly],
+  ])("is false without a start date when one item %s", (_, item) => {
+    expect(hasCalendarDays(makeTrip({ startDate: "" }), plan(timed, item))).toBe(false);
+  });
+
+  it("is false when only a later day holds something untimed, or an item has only an end time", () => {
+    const undated = makeTrip({ startDate: "" });
+    const twoDays = makeItinerary([
+      { dayNumber: 1, items: [timed] },
+      { dayNumber: 2, items: [untimed] },
+    ]);
+    expect(hasCalendarDays(undated, twoDays)).toBe(false);
+    const endOnly = { title: "Checkout", endTime: makeTimestamp("2025-07-01T11:00:00Z") };
+    expect(hasCalendarDays(undated, plan(endOnly))).toBe(false);
+  });
+
+  it("does not take an end date for a start date", () => {
+    expect(hasCalendarDays(makeTrip({ startDate: "", endDate: "2025-07-03" }), plan(untimed))).toBe(false);
+  });
+});
+
+describe("buildICSContent - a timed item's day", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  // The stamp is in UTC, so its day must be UTC's too, whatever day it is where the device is.
+  it.each([
+    ["America/Halifax", "2027-05-10T02:00:00Z", "20270510T020000Z"],
+    ["Pacific/Kiritimati", "2027-05-10T22:00:00Z", "20270510T220000Z"],
+  ])("is the UTC day for a device in %s", (zone, instant, stamp) => {
+    vi.stubEnv("TZ", zone);
+    const ics = buildICSContent(
+      makeTrip({ startDate: "" }),
+      makeItinerary([
+        {
+          dayNumber: 1,
+          items: [{ title: "Late", startTime: makeTimestamp(instant), endTime: makeTimestamp(instant) }],
+        },
+      ])
+    );
+    expect(ics).toContain(`DTSTART:${stamp}`);
+  });
+});
+
 describe("buildICSContent - date handling", () => {
   it("generates all-day events (VALUE=DATE) when items have no startTime/endTime", () => {
     const ics = buildICSContent(

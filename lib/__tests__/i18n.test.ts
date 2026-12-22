@@ -141,6 +141,13 @@ const KEYS_USED_IN_APP: string[] = [
   "common.signOut",
 
   // app/trips/new.tsx
+  "tripCreate.heading",
+  "tripCreate.lede",
+  "tripCreate.datesHint",
+  "tripCreate.dateUnfinished",
+  "tripCreate.submitting",
+  "tripCreate.dateRangeError",
+  "tripCreate.createError",
   "tripCreate.whereLabel",
   "tripCreate.wherePlaceholder",
   "tripCreate.descriptionLabel",
