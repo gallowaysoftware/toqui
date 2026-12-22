@@ -762,8 +762,13 @@ describe("useChat", () => {
         accessToken: id && "test-token",
         user: id ? { id } : null,
       });
+    // One transport throughout, as in the app, so that only the person changes.
+    beforeEach(() => {
+      (useTransport as Mock).mockReturnValue({});
+    });
     afterEach(() => {
       (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: "test-token" });
+      (useTransport as Mock).mockImplementation(() => ({}));
     });
 
     it("empties the companion's conversation, which stays mounted through a sign-out", async () => {
@@ -808,6 +813,84 @@ describe("useChat", () => {
       await waitFor(() =>
         expect(result.current.messages.map((m) => m.content)).toEqual(["B's question"]),
       );
+    });
+
+    it("asks for no history while nobody is signed in", async () => {
+      signedInAs("a");
+      const { rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(1));
+
+      signedInAs(null);
+      rerender();
+      await act(async () => {});
+      expect(mockGetChatHistory).toHaveBeenCalledTimes(1);
+
+      signedInAs("b");
+      rerender();
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(2));
+    });
+
+    it("keeps the tab's chat session when the stored sign-in is read at start", async () => {
+      sessionStorage.setItem("toqui_session_trip-1", "s-before-reload");
+      (useAuth as Mock).mockReturnValue({ isLoading: true, accessToken: null, user: null });
+      mockSendMessage.mockReturnValue(streamEvents([]));
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await act(async () => {});
+
+      signedInAs("a");
+      rerender();
+      await act(async () => {
+        await result.current.sendMessage("And the day after?");
+      });
+
+      expect(mockSendMessage.mock.calls[0][0].sessionId).toBe("s-before-reload");
+    });
+
+    it("lets the next person page back while the last person's page is still on its way", async () => {
+      signedInAs("a");
+      const pages: Record<string, (res: unknown) => void> = {};
+      const latest = { a: "A's latest", b: "B's latest" };
+      let whose: keyof typeof latest = "a";
+      mockGetChatHistory.mockImplementation((req: { pagination: { pageToken: string } }) =>
+        req.pagination.pageToken
+          ? new Promise((resolve) => (pages[req.pagination.pageToken] = resolve))
+          : Promise.resolve(
+              historyResponse([{ id: `h-${whose}`, role: "user", content: latest[whose] }], `older-${whose}`),
+            ),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(result.current.hasMoreHistory).toBe(true));
+      let loadingA!: Promise<void>;
+      await act(async () => {
+        loadingA = result.current.loadMoreHistory();
+      });
+      expect(result.current.isLoadingMore).toBe(true);
+
+      whose = "b";
+      signedInAs("b");
+      rerender();
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]),
+      );
+      expect(result.current.isLoadingMore).toBe(false);
+      let loadingB!: Promise<void>;
+      await act(async () => {
+        loadingB = result.current.loadMoreHistory();
+      });
+      expect(Object.keys(pages)).toEqual(["older-a", "older-b"]);
+
+      await act(async () => {
+        pages["older-a"](historyResponse([{ id: "h0", role: "user", content: "A's older" }]));
+        await loadingA;
+      });
+      expect(result.current.isLoadingMore).toBe(true);
+
+      await act(async () => {
+        pages["older-b"](historyResponse([{ id: "h1", role: "user", content: "B's older" }]));
+        await loadingB;
+      });
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B's older", "B's latest"]);
+      expect(result.current.isLoadingMore).toBe(false);
     });
 
     it("drops a reply that was still arriving, and says nothing of it", async () => {

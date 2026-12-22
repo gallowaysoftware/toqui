@@ -1,10 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import { Platform } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import { createClient, Code, ConnectError } from "@connectrpc/connect";
 import { useTransport } from "@/lib/transport";
 import { useAuth } from "@/lib/auth";
+import { getPersistedSessionId, persistSessionId } from "@/lib/chatSession";
 import { ChatService, ChatMode } from "@gen/toqui/v1/chat_pb";
 import type { ChatMessage as ProtoChatMessage } from "@gen/toqui/v1/chat_pb";
 import type { Persona } from "@gen/toqui/v1/persona_pb";
@@ -107,22 +106,6 @@ function protoToFrontendMessage(msg: ProtoChatMessage): ChatMessage | null {
   };
 }
 
-// Persist session IDs across remounts so navigating away and back resumes the same session.
-async function getPersistedSessionId(tripId?: string): Promise<string> {
-  const key = `toqui_session_${tripId ?? "companion"}`;
-  if (Platform.OS === "web") return sessionStorage.getItem(key) ?? "";
-  return (await AsyncStorage.getItem(key)) ?? "";
-}
-
-async function persistSessionId(tripId: string | undefined, id: string): Promise<void> {
-  const key = `toqui_session_${tripId ?? "companion"}`;
-  if (Platform.OS === "web") {
-    sessionStorage.setItem(key, id);
-    return;
-  }
-  await AsyncStorage.setItem(key, id);
-}
-
 interface UseChatOptions {
   onResourceExhausted?: () => void;
 }
@@ -133,8 +116,9 @@ export function useChat(
   options?: UseChatOptions,
 ) {
   const transport = useTransport();
-  const { isLoading: isAuthLoading, user } = useAuth();
+  const { isLoading: isAuthLoading, user, accessToken } = useAuth();
   const userId = user?.id;
+  const signedIn = !!accessToken;
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamingText, setStreamingText] = useState("");
@@ -175,7 +159,14 @@ export function useChat(
 
   // Reset state when tripId changes, and when the person signed in does: a
   // tab screen stays mounted through a sign-out, with the conversation in it.
+  const resetForRef = useRef({ tripId, userId });
   useEffect(() => {
+    const before = resetForRef.current;
+    resetForRef.current = { tripId, userId };
+    // A person appearing where there was none (the stored session being read
+    // at start, a sign-in after a sign-out) leaves nothing of anyone's to
+    // drop, and a reset here would lose the session id read for this tab.
+    if (before.tripId === tripId && before.userId === undefined) return;
     conversationRef.current += 1;
     abortControllerRef.current?.abort();
     setMessages([]);
@@ -196,6 +187,8 @@ export function useChat(
     nextPageTokenRef.current = "";
     streamingMessageIdRef.current = null;
     isSendingRef.current = false;
+    isLoadingMoreRef.current = false;
+    setIsLoadingMore(false);
     // Clear any pending timers from previous trip.
     for (const t of geocodeTimersRef.current) clearTimeout(t);
     geocodeTimersRef.current = [];
@@ -203,8 +196,8 @@ export function useChat(
     toolActivityTimerRef.current = null;
   }, [tripId, userId]);
 
-  // Clear pending work on UNMOUNT too. The tripId effect above only fires on a
-  // tripId change, so without this a lingering geocode / tool-activity
+  // Clear pending work on UNMOUNT too. The reset effect above only fires on a
+  // change of trip or person, so without this a lingering geocode / tool-activity
   // setTimeout — or an in-flight stream still calling state setters — survives
   // unmount and races teardown. In tests that throws `window is not defined`
   // once jsdom is gone, failing the whole run even though every test passed.
@@ -234,7 +227,8 @@ export function useChat(
   // the RPC before tokens are hydrated from storage, causing an Unauthenticated
   // error (#178).
   useEffect(() => {
-    if (!tripId || isAuthLoading) return;
+    // Signed out there is no token to ask with, and nobody to show the answer to.
+    if (!tripId || isAuthLoading || !signedIn) return;
     // Skip if we already fired a load for this exact (tripId, historyKey) combination.
     if (historyKeyLoadedRef.current === historyKey && historyLoadedRef.current === tripId) return;
     historyKeyLoadedRef.current = historyKey;
@@ -297,7 +291,7 @@ export function useChat(
     };
     void loadHistory();
     return () => { cancelled = true; };
-  }, [tripId, userId, transport, historyKey, isAuthLoading]);
+  }, [tripId, userId, signedIn, transport, historyKey, isAuthLoading]);
 
   const loadMoreHistory = useCallback(async () => {
     if (!tripId || !nextPageTokenRef.current || isLoadingMoreRef.current) return;
@@ -330,8 +324,10 @@ export function useChat(
     } catch (error) {
       console.error("Failed to load more chat history:", error);
     } finally {
-      isLoadingMoreRef.current = false;
-      setIsLoadingMore(false);
+      if (conversationRef.current === conversation) {
+        isLoadingMoreRef.current = false;
+        setIsLoadingMore(false);
+      }
     }
   }, [tripId, transport]);
 
@@ -587,6 +583,8 @@ export function useChat(
           streamingMessageIdRef.current = null;
         }
       } catch (error) {
+        // The message in progress, and the error to show, are the next conversation's by now.
+        if (conversationRef.current !== conversation) return;
         // Remove the partial streaming message so only the error message is shown.
         if (streamingMessageIdRef.current) {
           const id = streamingMessageIdRef.current;
@@ -595,7 +593,6 @@ export function useChat(
         }
 
         console.error("Chat error:", error);
-        if (conversationRef.current !== conversation) return;
         const isAbort =
           (error instanceof DOMException && error.name === "AbortError") ||
           (error instanceof Error && error.name === "AbortError");

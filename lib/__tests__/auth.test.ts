@@ -66,6 +66,7 @@ vi.mock("expo-secure-store", () => ({
 import { Code, ConnectError } from "@connectrpc/connect";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "../auth";
+import { offlineStorage } from "../offline/offlineStorage";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -83,6 +84,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 const BUNDLE = "toqui_offline_bundle_trip-1";
 const SYNC_META = "toqui_offline_sync_meta_trip-1";
+const CHAT = "toqui_session_trip-1";
 
 // One person's session with their travel data on the device, as mid-trip.
 function signedInWithTravelData(id = "u-1") {
@@ -92,6 +94,7 @@ function signedInWithTravelData(id = "u-1") {
   localStorage.setItem(BUNDLE, JSON.stringify({ savedBy: id, bookings: [{ confirmation_code: "ABC123" }] }));
   localStorage.setItem(SYNC_META, JSON.stringify({ lastSyncedAt: "x" }));
   localStorage.setItem("toqui_theme", "dark");
+  sessionStorage.setItem(CHAT, "s-1");
   queryClient.setQueryData(["trips"], [{ id: "trip-1" }]);
   queryClient.setQueryData(["bookings", "trip-1"], [{ confirmationCode: "ABC123" }]);
 }
@@ -99,9 +102,10 @@ function signedInWithTravelData(id = "u-1") {
 const travelDataLeft = () => ({
   saved: [BUNDLE, SYNC_META].filter((key) => localStorage.getItem(key) !== null),
   cached: queryClient.getQueryCache().getAll().length,
+  chats: Object.keys(sessionStorage).filter((key) => key.startsWith("toqui_session_")),
 });
-const NOTHING = { saved: [], cached: 0 };
-const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2 };
+const NOTHING = { saved: [], cached: 0, chats: [] };
+const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2, chats: [CHAT] };
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -110,6 +114,7 @@ const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2 };
 describe("AuthProvider", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     vi.clearAllMocks();
     queryClient = new QueryClient();
   });
@@ -588,6 +593,66 @@ describe("AuthProvider", () => {
     expect(localStorage.getItem("toqui_user")).toBeNull();
   });
 
+  it("a sign-out right behind the start of a renewal is not undone by it", async () => {
+    signedInWithTravelData();
+    // Sign-out revokes nothing on the server, which goes on accepting the token.
+    mockRefreshToken.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-1", email: "a@b", name: "A" },
+    });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      const renewal = result.current.refreshTokens();
+      await result.current.logout();
+      expect(await renewal).toBeNull();
+    });
+
+    expect(mockRefreshToken).toHaveBeenCalledWith({ refreshToken: "rt" });
+    expect(result.current.accessToken).toBeNull();
+    expect(localStorage.getItem("toqui_access_token")).toBeNull();
+    expect(localStorage.getItem("toqui_refresh_token")).toBeNull();
+  });
+
+  it("a renewal answered while a sign-in as someone else is clearing the device hands back no token", async () => {
+    signedInWithTravelData("u-1");
+    let answer!: (res: unknown) => void;
+    mockRefreshToken.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    mockEmailLogin.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    let cleared!: () => void;
+    const clearing = vi
+      .spyOn(offlineStorage, "clear")
+      .mockReturnValueOnce(new Promise((resolve) => (cleared = resolve)));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let renewal!: Promise<string | null>;
+    await act(async () => {
+      renewal = result.current.refreshTokens();
+    });
+    await waitFor(() => expect(mockRefreshToken).toHaveBeenCalled());
+    await act(async () => {
+      const signIn = result.current.loginWithEmail("c@d", "pw");
+      await waitFor(() => expect(clearing).toHaveBeenCalled());
+      answer({ accessToken: "at-1b", refreshToken: "rt-1b", user: { id: "u-1", email: "a@b", name: "A" } });
+      // A request retried with this token would put the last person's trips back in the cache.
+      expect(await renewal).toBeNull();
+      cleared();
+      await signIn;
+    });
+
+    expect(result.current.accessToken).toBe("at-2");
+    expect(result.current.user?.id).toBe("u-2");
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("rt-2");
+    clearing.mockRestore();
+  });
+
   it("a refusal answered after someone else signed in does not end their session", async () => {
     signedInWithTravelData("u-1");
     let refuse!: (err: unknown) => void;
@@ -708,6 +773,43 @@ describe("AuthProvider", () => {
       expect(result.current.user?.name).toBe("A Renamed");
       expect(result.current.accessToken).toBe("at-2");
       expect(travelDataLeft()).toEqual(EVERYTHING);
+    });
+
+    it("clears once for the next person, not again on later news of them", async () => {
+      const { result } = await start();
+      await fromAnotherTab("toqui_user", JSON.stringify({ id: "u-2", email: "c@d", name: "C" }));
+      expect(travelDataLeft()).toEqual(NOTHING);
+      signedInWithTravelData("u-2");
+
+      await fromAnotherTab("toqui_user", JSON.stringify({ id: "u-2", email: "c@d", name: "C Renamed" }));
+
+      expect(result.current.user?.name).toBe("C Renamed");
+      expect(travelDataLeft()).toEqual(EVERYTHING);
+    });
+
+    it("a renewal answered after a sign-out there does not sign this tab back in", async () => {
+      let answer!: (res: unknown) => void;
+      mockRefreshToken.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+      const { result } = await start();
+      let renewal!: Promise<string | null>;
+      await act(async () => {
+        renewal = result.current.refreshTokens();
+      });
+      await waitFor(() => expect(mockRefreshToken).toHaveBeenCalled());
+
+      // The other tab's sign-out, as this tab's storage shows it afterwards.
+      localStorage.removeItem("toqui_access_token");
+      localStorage.removeItem("toqui_refresh_token");
+      localStorage.removeItem("toqui_user");
+      await fromAnotherTab("toqui_user", null);
+      await act(async () => {
+        answer({ accessToken: "at-2", refreshToken: "rt-2", user: { id: "u-1", email: "a@b", name: "A" } });
+        expect(await renewal).toBeNull();
+      });
+
+      expect(result.current.accessToken).toBeNull();
+      expect(result.current.user).toBeNull();
+      expect(localStorage.getItem("toqui_refresh_token")).toBeNull();
     });
 
     it("treats the whole storage being cleared as a sign-out", async () => {

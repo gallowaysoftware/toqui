@@ -13,6 +13,7 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { AuthService } from "@gen/toqui/v1/auth_pb";
 
+import { forgetChatSessions } from "./chatSession";
 import { getConfig } from "./config";
 import { offlineStorage } from "./offline/offlineStorage";
 import { PasskeyError, createPasskey, describeThisDevice, getPasskey } from "./passkeys";
@@ -104,11 +105,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const renewalRef = useRef<Promise<string | null> | null>(null);
 
   // What the device holds of one person's travel: everything read this
-  // session and every saved offline copy. Runs whenever that person stops
-  // being the one signed in.
+  // session, every saved offline copy, and which chat sessions were theirs.
+  // Runs whenever that person stops being the one signed in.
   const forgetTravelData = useCallback(async () => {
     queryClient.clear();
-    await offlineStorage.clear();
+    await Promise.all([offlineStorage.clear(), forgetChatSessions()]);
   }, [queryClient]);
 
   const endSession = useCallback(async () => {
@@ -159,9 +160,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // (googleLogin, emailLogin, emailRegister) all share this shape.
   const applyAuthResponse = useCallback(
     async (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) => {
+      // Before anything is awaited: a renewal answered while the device is being cleared must find its session over.
+      sessionRef.current += 1;
       // Signing in over a session that was never signed out of.
       if (res.user?.id !== userIdRef.current) await forgetTravelData();
-      sessionRef.current += 1;
       userIdRef.current = res.user?.id ?? null;
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
@@ -253,9 +255,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const renew = useCallback(async (): Promise<string | null> => {
+    // Before the token is read: a sign-out can land while it is, and on a phone that read is slow.
+    const session = sessionRef.current;
     const rt = await tokenStorage.get("toqui_refresh_token");
     if (!rt) return null;
-    const session = sessionRef.current;
     try {
       const transport = createConnectTransport({ baseUrl: getConfig().apiUrl });
       const client = createClient(AuthService, transport);
