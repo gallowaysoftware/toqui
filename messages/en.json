@@ -128,6 +128,16 @@
         "invalidDetails": "Check your name and email, then try again.",
         "createFailed": "The passkey couldn't be created. Please try again."
       }
+    },
+    "shell": {
+      "eyebrow": "Trip planner",
+      "pitch": "Every booking, every day, on one page.",
+      "home": "Toqui home"
+    },
+    "callback": {
+      "signingIn": "Signing you in…",
+      "failed": "Sign-in failed. Please try again.",
+      "home": "Back to home"
     }
   },
   "companion": {
@@ -610,7 +620,7 @@
     "welcome": {
       "headline": "Welcome to Toqui",
       "valueProp": "Chat with AI travel experts to plan your perfect trip in minutes.",
-      "meetExperts": "Meet Your Experts",
+      "meetExperts": "Meet your experts",
       "meetExpertsSubtitle": "Toqui connects you with 800+ AI travel experts, each specialized in a destination and style.",
       "personas": {
         "tokyo-food": "Tokyo Food Expert",
@@ -618,14 +628,16 @@
         "bali-adventure": "Bali Adventure Specialist",
         "rome-history": "Rome History Guide"
       },
-      "destinationPlaceholder": "Where's your next trip?",
-      "startPlanning": "Start Planning",
-      "browseIdeas": "View My Trips",
+      "destinationPlaceholder": "Lisbon, Kyoto, the Rockies…",
+      "startPlanning": "Start planning",
+      "browseIdeas": "View my trips",
       "termsNoticePrefix": "By continuing, you agree to our ",
       "termsLink": "Terms of Service",
       "termsNoticeSeparator": " and ",
       "privacyLink": "Privacy Policy",
-      "termsNoticeSuffix": "."
+      "termsNoticeSuffix": ".",
+      "destinationLabel": "Where to?",
+      "firstPrompt": "Help me plan this trip."
     }
   },
   "subscription": {
@@ -764,6 +776,7 @@
     "connect": "Connect",
     "settingsTitle": "Server",
     "changeServer": "Change server",
-    "switchWarning": "Switching servers signs you out of the current one."
+    "switchWarning": "Switching servers signs you out of the current one.",
+    "urlLabel": "Server address"
   }
 }

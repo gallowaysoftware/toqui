@@ -16,3 +16,12 @@ export function useShowRail(): boolean {
     !HIDDEN_PREFIXES.some((prefix) => pathname.startsWith(prefix))
   );
 }
+
+/** Screens framed by AuthShell bring a full-height panel, so the content cap must not box them in. */
+export function isEdgeToEdge(pathname: string): boolean {
+  return (
+    pathname.startsWith("/auth/email-") ||
+    pathname === "/onboarding" ||
+    pathname === "/server-setup"
+  );
+}

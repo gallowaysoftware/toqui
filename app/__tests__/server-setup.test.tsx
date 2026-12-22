@@ -42,6 +42,13 @@ vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), back: mockBack }),
   useLocalSearchParams: () => ({}),
   Redirect: () => null,
+  Link: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Path: () => null,
 }));
 
 vi.mock("react-i18next", () => ({
@@ -106,6 +113,23 @@ describe("ServerSetupScreen", () => {
     );
     expect(fetchMock).not.toHaveBeenCalled();
     expect(mockSetServerUrl).not.toHaveBeenCalled();
+  });
+
+  it("Enter in the address field connects, once, while the check is out", async () => {
+    fetchMock.mockReturnValueOnce(new Promise(() => {}));
+    await renderScreen();
+    const input = screen.getByTestId("server-setup-input");
+    fireEvent.change(input, { target: { value: "toqui.example.com" } });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        fireEvent.keyDown(input, { key: "Enter" });
+      });
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://toqui.example.com/healthz",
+      expect.anything(),
+    );
   });
 
   it("verifies /healthz before saving and navigates home on success", async () => {

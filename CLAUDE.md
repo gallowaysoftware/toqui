@@ -84,6 +84,7 @@ components/                   Shared UI components
   ShareButton.tsx             Native/web share sheet integration
   auth/
     AIDisclaimerGate.tsx      One-time AI disclaimer acknowledgement modal
+    AuthShell.tsx             Frame of the sign-in, create-account, first-run and server-setup screens (dark name panel beside the form on wide screens), plus its error box, divider and switch line
     OIDCSignInButton.tsx      "Sign in with {provider}" SSO button (mounted only when OIDC enabled)
   bookings/
     bookingKind.ts            The name and icon for a kind of booking
@@ -122,8 +123,10 @@ components/                   Shared UI components
     TripCard.tsx              Trips home: one of the other trips
     tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
+    BrandMark.tsx             The mark and the name, as the rail and the signed-out screens show them
     Button.tsx                The app's button: primary (accent), inverse (ink) or outline
     Chip.tsx                  A one-tap suggestion: quieter than a button, several to a row
+    Field.tsx                 A labelled text input; the label is the input's accessible name
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
     Pill.tsx                  Status label
@@ -300,7 +303,8 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 - **Styling**: `StyleSheet.create`, with colours from `useTheme()` and the rest from `lib/design.ts`. New code adds no colour literals other than `transparent` and the fixed fill of the logo mark; the ones already in screens go as each screen is reworked.
 - **Text**: import `Text` and `TextInput` from `@/components/ui/Text`, never from `react-native`. Each font weight is a separate file (Inter for body, Space Grotesk for headings via `fonts.display`, IBM Plex Mono for times and codes via `fonts.mono`), and the wrapper turns a `fontWeight` or an italic `fontStyle` into the matching family. The platform `Text` falls back to the system font. One italic is loaded, so text asking for bold and italic gets one of them, never both.
 - **Buttons**: use `Button` from `@/components/ui/Button`; its text colour follows its fill, so it reads in both themes.
-- **Layout**: `useShowRail()` decides the navigation: from `WIDE_BREAKPOINT` up, a signed-in user outside the sign-in, onboarding, server-setup and shared pages gets `SideRail`, and the bottom tabs hide whenever it shows. From the same width `app/_layout.tsx` caps the content at `CONTENT_MAX_WIDTH`. Use `useIsWide()` for anything else that changes at that width.
+- **Form fields**: use `Field` from `@/components/ui/Field` for a labelled input. A field whose Enter key submits must refuse it while the request is out, as its button does (`onSubmitEditing={busy ? undefined : submit}`): a disabled button does not stop the key.
+- **Layout**: `useShowRail()` decides the navigation: from `WIDE_BREAKPOINT` up, a signed-in user outside the sign-in, onboarding, server-setup and shared pages gets `SideRail`, and the bottom tabs hide whenever it shows. From the same width `app/_layout.tsx` caps the content at `CONTENT_MAX_WIDTH`, except on the screens framed by `AuthShell` (sign-in, create account, onboarding, server setup), which reach the window's edges. Use `useIsWide()` for anything else that changes at that width.
 
 ## Provider Stack
 

@@ -1,14 +1,15 @@
 import { useState, useCallback } from "react";
+import { ActivityIndicator, StyleSheet } from "react-native";
 import {
-  View,
-  Pressable,
-  StyleSheet,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  ActivityIndicator,
-} from "react-native";
-import { Text, TextInput } from "@/components/ui/Text";
+  AuthDivider,
+  AuthError,
+  AuthShell,
+  AuthSwitch,
+} from "@/components/auth/AuthShell";
+import { Button } from "@/components/ui/Button";
+import { Field } from "@/components/ui/Field";
+import { Text } from "@/components/ui/Text";
+import { fonts } from "@/lib/design";
 import { useRouter, Link } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Code, ConnectError } from "@connectrpc/connect";
@@ -77,7 +78,10 @@ export default function EmailRegisterScreen() {
       if (err instanceof PasskeyError && err.reason === "cancelled") return;
       // "rejected" wraps the server's answer to the finished passkey; only a
       // lost race for the email is worth telling apart there.
-      const server = err instanceof PasskeyError && err.reason === "rejected" ? err.cause : err;
+      const server =
+        err instanceof PasskeyError && err.reason === "rejected"
+          ? err.cause
+          : err;
       const code = server instanceof ConnectError ? server.code : undefined;
       if (code === Code.AlreadyExists) {
         setError(t("auth.register.errors.alreadyExists"));
@@ -95,178 +99,115 @@ export default function EmailRegisterScreen() {
     }
   }, [name, email, registerWithPasskey, router, t]);
 
-  const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.surfaceSecondary },
-    scroll: { flexGrow: 1, justifyContent: "center", padding: 24 },
-    title: { fontSize: 28, fontWeight: "700", color: colors.textPrimary, marginBottom: 6 },
-    subtitle: { fontSize: 15, color: colors.textSecondary, marginBottom: 24 },
-    label: { fontSize: 14, fontWeight: "600", color: colors.textPrimary, marginBottom: 6 },
-    input: {
-      borderWidth: 1,
-      borderColor: colors.inputBorder,
-      backgroundColor: colors.inputBg,
-      color: colors.textPrimary,
-      borderRadius: 8,
-      paddingHorizontal: 12,
-      paddingVertical: 12,
-      fontSize: 16,
-      marginBottom: 16,
-    },
-    error: {
-      color: colors.error,
-      fontSize: 14,
-      marginBottom: 12,
-    },
-    primaryButton: {
-      backgroundColor: colors.accent,
-      borderRadius: 8,
-      paddingVertical: 14,
-      paddingHorizontal: 24,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-    },
-    disabledButton: { opacity: 0.5 },
-    buttonText: { color: "#fff", fontSize: 16, fontWeight: "600" },
-    secondaryButton: {
-      borderWidth: 1,
-      borderColor: colors.accent,
-      borderRadius: 8,
-      paddingVertical: 14,
-      paddingHorizontal: 24,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-    },
-    secondaryButtonText: { color: colors.accent, fontSize: 16, fontWeight: "600" },
-    divider: { flexDirection: "row", alignItems: "center", gap: 12, marginVertical: 20 },
-    dividerLine: { flex: 1, height: 1, backgroundColor: colors.border },
-    dividerText: { color: colors.textTertiary, fontSize: 13 },
-    switchRow: {
-      flexDirection: "row",
-      justifyContent: "center",
-      alignItems: "center",
-      marginTop: 20,
-      gap: 6,
-    },
-    switchText: { color: colors.textSecondary, fontSize: 14 },
-    switchLink: { color: colors.accent, fontSize: 14, fontWeight: "600" },
-  });
-
-  // With two ways to finish the form the message sits above both of them.
-  const errorNode = error ? (
-    <Text style={styles.error} testID="email-register-error" accessibilityLiveRegion="assertive">
-      {error}
-    </Text>
-  ) : null;
+  const spinner = (color: string) => (
+    <ActivityIndicator color={color} size="small" />
+  );
+  const errorNode = <AuthError message={error} testID="email-register-error" />;
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
+    <AuthShell
+      homeLink
+      title={t("auth.register.title")}
+      subtitle={
+        showPasskey
+          ? t("auth.passkey.registerSubtitle")
+          : t("auth.register.subtitle")
+      }
+      titleTestID="email-register-title"
     >
-      <ScrollView
-        contentContainerStyle={styles.scroll}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title} testID="email-register-title">
-          {t("auth.register.title")}
-        </Text>
-        <Text style={styles.subtitle}>
-          {showPasskey ? t("auth.passkey.registerSubtitle") : t("auth.register.subtitle")}
-        </Text>
-        {showPasskey ? errorNode : null}
+      {showPasskey ? errorNode : null}
 
-        <Text style={styles.label}>{t("auth.register.nameLabel")}</Text>
-        <TextInput
-          testID="email-register-name"
-          style={styles.input}
-          value={name}
-          onChangeText={setName}
-          placeholder={t("auth.register.namePlaceholder")}
-          placeholderTextColor={colors.textTertiary}
-          autoCapitalize="words"
-          autoComplete="name"
-          textContentType="name"
-          editable={!submitting}
-        />
+      <Field
+        testID="email-register-name"
+        label={t("auth.register.nameLabel")}
+        value={name}
+        onChangeText={setName}
+        placeholder={t("auth.register.namePlaceholder")}
+        autoCapitalize="words"
+        autoComplete="name"
+        textContentType="name"
+        editable={!submitting}
+      />
+      <Field
+        testID="email-register-email"
+        label={t("auth.register.emailLabel")}
+        value={email}
+        onChangeText={setEmail}
+        placeholder={t("auth.register.emailPlaceholder")}
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="email"
+        keyboardType="email-address"
+        textContentType="emailAddress"
+        editable={!submitting}
+      />
 
-        <Text style={styles.label}>{t("auth.register.emailLabel")}</Text>
-        <TextInput
-          testID="email-register-email"
-          style={styles.input}
-          value={email}
-          onChangeText={setEmail}
-          placeholder={t("auth.register.emailPlaceholder")}
-          placeholderTextColor={colors.textTertiary}
-          autoCapitalize="none"
-          autoCorrect={false}
-          autoComplete="email"
-          keyboardType="email-address"
-          textContentType="emailAddress"
-          editable={!submitting}
-        />
+      {showPasskey ? (
+        <>
+          <Button
+            testID="passkey-register"
+            label={
+              pending === "passkey"
+                ? t("auth.passkey.waiting")
+                : t("auth.passkey.create")
+            }
+            icon={
+              pending === "passkey"
+                ? spinner
+                : (color) => <KeyRound color={color} size={18} />
+            }
+            onPress={handlePasskey}
+            disabled={submitting}
+          />
+          <AuthDivider label={t("auth.passkey.orUsePassword")} />
+        </>
+      ) : null}
 
-        {showPasskey ? (
-          <>
-            <Pressable
-              testID="passkey-register"
-              style={[styles.primaryButton, submitting && styles.disabledButton]}
-              onPress={handlePasskey}
-              disabled={submitting}
-              accessibilityRole="button"
-            >
-              {pending === "passkey" ? <ActivityIndicator color="#fff" size="small" /> : <KeyRound color="#fff" size={18} />}
-              <Text style={styles.buttonText}>
-                {pending === "passkey" ? t("auth.passkey.waiting") : t("auth.passkey.create")}
-              </Text>
-            </Pressable>
-            <View style={styles.divider}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>{t("auth.passkey.orUsePassword")}</Text>
-              <View style={styles.dividerLine} />
-            </View>
-          </>
-        ) : null}
+      <Field
+        testID="email-register-password"
+        label={t("auth.register.passwordLabel")}
+        value={password}
+        onChangeText={setPassword}
+        placeholder={t("auth.register.passwordPlaceholder")}
+        secureTextEntry
+        autoComplete="new-password"
+        textContentType="newPassword"
+        editable={!submitting}
+        returnKeyType="go"
+        // The button is disabled while a request is out; Enter has to be too.
+        onSubmitEditing={submitting ? undefined : handleSubmit}
+      />
 
-        <Text style={styles.label}>{t("auth.register.passwordLabel")}</Text>
-        <TextInput
-          testID="email-register-password"
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          placeholder={t("auth.register.passwordPlaceholder")}
-          placeholderTextColor={colors.textTertiary}
-          secureTextEntry
-          autoComplete="new-password"
-          textContentType="newPassword"
-          editable={!submitting}
-        />
+      {showPasskey ? null : errorNode}
 
-        {showPasskey ? null : errorNode}
+      <Button
+        testID="email-register-submit"
+        variant={showPasskey ? "outline" : "primary"}
+        label={
+          pending === "password"
+            ? t("auth.register.submitting")
+            : t("auth.register.submit")
+        }
+        icon={pending === "password" ? spinner : undefined}
+        onPress={handleSubmit}
+        disabled={submitting}
+      />
 
-        <Pressable
-          testID="email-register-submit"
-          style={[showPasskey ? styles.secondaryButton : styles.primaryButton, submitting && styles.disabledButton]}
-          onPress={handleSubmit}
-          disabled={submitting}
-          accessibilityRole="button"
+      <AuthSwitch prompt={t("auth.register.haveAccount")}>
+        <Link
+          href="/auth/email-login"
+          replace
+          testID="email-register-login-link"
         >
-          {pending === "password" ? <ActivityIndicator color={showPasskey ? colors.accent : "#fff"} size="small" /> : null}
-          <Text style={showPasskey ? styles.secondaryButtonText : styles.buttonText}>
-            {pending === "password" ? t("auth.register.submitting") : t("auth.register.submit")}
+          <Text style={[styles.link, { color: colors.accent }]}>
+            {t("auth.register.loginLink")}
           </Text>
-        </Pressable>
-
-        <View style={styles.switchRow}>
-          <Text style={styles.switchText}>{t("auth.register.haveAccount")}</Text>
-          <Link href="/auth/email-login" replace testID="email-register-login-link">
-            <Text style={styles.switchLink}>{t("auth.register.loginLink")}</Text>
-          </Link>
-        </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </Link>
+      </AuthSwitch>
+    </AuthShell>
   );
 }
+
+const styles = StyleSheet.create({
+  link: { fontFamily: fonts.bodySemibold, fontSize: 14 },
+});

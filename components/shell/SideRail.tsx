@@ -7,7 +7,7 @@ import {
 } from "react-native";
 import { Link, usePathname, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import Svg, { Circle, Path } from "react-native-svg";
+import { BrandMark } from "@/components/ui/BrandMark";
 import { Text } from "@/components/ui/Text";
 import { useAuth } from "@/lib/auth";
 import { fonts, radius, RAIL_WIDTH, space } from "@/lib/design";
@@ -16,9 +16,6 @@ import { useTheme } from "@/lib/theme";
 import { localToday, orderTrips } from "@/lib/tripDates";
 
 const MAX_TRIPS = 8;
-
-// The mark keeps its own colour in both themes; only the arrow follows the rail behind it.
-const MARK_FILL = "#ff7a5c";
 
 /** "2027-03-20…" → "Mar 20" or "20 Mar", by language. Trip dates are calendar dates, so they are read without a zone shift. */
 export function shortTripDate(iso: string, locale?: string): string {
@@ -69,18 +66,7 @@ export function SideRail() {
       style={[styles.rail, { backgroundColor: colors.rail }]}
     >
       <View style={styles.brand}>
-        <Svg width={22} height={22} viewBox="0 0 24 24" aria-hidden>
-          <Circle cx={12} cy={12} r={11} fill={MARK_FILL} />
-          <Path
-            d="M7 17 17 7M17 7h-6M17 7v6"
-            fill="none"
-            stroke={colors.rail}
-            strokeWidth={2.4}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </Svg>
-        <Text style={[styles.wordmark, { color: colors.railText }]}>toqui</Text>
+        <BrandMark color={colors.railText} backdrop={colors.rail} />
       </View>
 
       <View style={styles.group}>
@@ -167,13 +153,7 @@ const styles = StyleSheet.create({
     paddingVertical: 28,
     gap: 28,
   },
-  brand: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 10,
-  },
-  wordmark: { fontFamily: fonts.display, fontSize: 24, letterSpacing: -0.5 },
+  brand: { paddingHorizontal: 10 },
   group: { gap: space.xs },
   item: {
     minHeight: 44,

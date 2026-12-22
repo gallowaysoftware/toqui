@@ -26,6 +26,12 @@ vi.mock("lucide-react-native", () => ({
   KeyRound: () => createElement("span", { "data-testid": "key-icon" }),
 }));
 
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Path: () => null,
+}));
+
 vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), back: vi.fn() }),
   Link: ({ children, href, testID }: { children: React.ReactNode; href: string; testID?: string }) =>
@@ -82,6 +88,36 @@ describe("EmailLoginScreen", () => {
     expect(screen.getByTestId("email-login-email")).toBeInTheDocument();
     expect(screen.getByTestId("email-login-password")).toBeInTheDocument();
     expect(screen.getByTestId("email-login-submit")).toBeInTheDocument();
+  });
+
+  it("signs in when Enter is pressed in the password field", async () => {
+    mockLoginWithEmail.mockResolvedValueOnce(undefined);
+    await act(async () => { renderScreen(); });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-login-email"), { target: { value: "user@x.com" } });
+      fireEvent.change(screen.getByTestId("email-login-password"), { target: { value: "supersecret123" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId("email-login-password"), { key: "Enter" });
+    });
+    await waitFor(() => {
+      expect(mockLoginWithEmail).toHaveBeenCalledWith("user@x.com", "supersecret123");
+    });
+  });
+
+  it("signs in once however often Enter is pressed while the request is out", async () => {
+    mockLoginWithEmail.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { renderScreen(); });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-login-email"), { target: { value: "user@x.com" } });
+      fireEvent.change(screen.getByTestId("email-login-password"), { target: { value: "supersecret123" } });
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        fireEvent.keyDown(screen.getByTestId("email-login-password"), { key: "Enter" });
+      });
+    }
+    expect(mockLoginWithEmail).toHaveBeenCalledTimes(1);
   });
 
   it("logs in successfully and redirects to /(tabs)", async () => {

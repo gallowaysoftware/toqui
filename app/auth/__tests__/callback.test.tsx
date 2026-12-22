@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, act } from "@testing-library/react";
+import { render, act, screen, fireEvent } from "@testing-library/react";
 import { createElement } from "react";
+import "@/lib/i18n";
 
 vi.mock("react-native", async () => {
   const actual = await vi.importActual<typeof import("react-native")>("react-native");
@@ -80,5 +81,35 @@ describe("auth/callback OIDC routing", () => {
     expect(mockLogin).not.toHaveBeenCalled();
     expect(mockLoginWithOIDC).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(OIDC_PENDING_KEY)).toBeNull();
+  });
+});
+
+describe("auth/callback states", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  it("says it is signing in while the code is exchanged", async () => {
+    mockLogin.mockReturnValueOnce(new Promise(() => {}));
+    await renderCallback("/auth/callback?code=google-code");
+    expect(screen.getByText("Signing you in…")).toBeInTheDocument();
+  });
+
+  it("says so when sign-in fails, and offers the way home", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockLogin.mockImplementation(() => Promise.reject(new Error("denied")));
+    try {
+      await renderCallback("/auth/callback?code=google-code");
+      expect(
+        await screen.findByText("Sign-in failed. Please try again."),
+      ).toBeInTheDocument();
+      expect(mockReplace).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Back to home" }));
+      expect(mockReplace).toHaveBeenCalledWith("/");
+    } finally {
+      mockLogin.mockImplementation(() => Promise.resolve());
+      quiet.mockRestore();
+    }
   });
 });
