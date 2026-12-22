@@ -106,6 +106,10 @@ components/                   Shared UI components
     ItineraryMap.tsx          The plan's located items on a map; picks the renderer by platform and loads it lazily
     ItineraryMapNative.native.tsx  iOS and Android renderer (MapLibre)
     ItineraryMapNative.web.tsx     Web renderer (Leaflet over OpenStreetMap tiles)
+  settings/
+    PasskeysSection.tsx       Settings card: the account's passkeys, add and remove (nothing when the server has passkeys off)
+    SettingsSection.tsx       One card of the settings screen (heading, description, controls), and its link row
+    ThemePicker.tsx           Light, dark or system, as a radio group
   share/
     ShareNudgeBanner.tsx      Contextual nudge to share trip
   shell/
@@ -124,7 +128,7 @@ components/                   Shared UI components
     tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
     BrandMark.tsx             The mark and the name, as the rail and the signed-out screens show them
-    Button.tsx                The app's button: primary (accent), inverse (ink) or outline
+    Button.tsx                The app's button: primary (accent), inverse (ink), outline, or danger (what cannot be undone)
     Chip.tsx                  A one-tap suggestion: quieter than a button, several to a row
     Field.tsx                 A labelled text input; the label is the input's accessible name
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
@@ -169,7 +173,9 @@ lib/                          Shared utilities
     tripTemplates.ts          Trip template data for onboarding
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
-    calendar-export.ts        ICS calendar export (expo-file-system native, blob download web)
+    calendar-export.ts        ICS calendar export
+    account-export.ts         Downloads the account's data export (GET /api/export/, refreshing the sign-in once on a 401)
+    saveTextFile.ts           Hands a text file to the user: blob download on web, cache file + share sheet in the apps
 src/gen/                      Generated protobuf TypeScript bindings (committed)
   toqui/v1/                   Service + message types
   buf/validate/               Validation types
@@ -353,14 +359,15 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 
 ## Export Utilities
 
-`lib/export/` provides two export formats, with platform-specific implementations:
+`lib/export/` provides the trip's two export formats and the account's data export, with platform-specific implementations:
 
 | Export | Native | Web |
 |--------|--------|-----|
 | PDF (`pdf-export.ts`) | `expo-print` → system PDF dialog, `expo-sharing` | `window.print()` with print stylesheet |
-| Calendar ICS (`calendar-export.ts`) | `expo-file-system` + `expo-sharing` | Blob download |
+| Calendar ICS (`calendar-export.ts`) | `saveTextFile`: `expo-file-system` (`File`, `Paths`) + `expo-sharing` | `saveTextFile`: Blob download |
+| Account data (`account-export.ts`) | same | same |
 
-Both generate from the trip itinerary and are accessible from the trip settings screen.
+The first two generate from the trip itinerary and are reached from the trip page; the third is on the settings tab. Write files with `saveTextFile`: `writeAsStringAsync` imported from `expo-file-system` itself throws in this SDK (it survives only under `expo-file-system/legacy`).
 
 ## iOS Build
 

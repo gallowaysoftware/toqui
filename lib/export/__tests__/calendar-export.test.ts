@@ -1,5 +1,10 @@
-import { describe, it, expect } from "vitest";
-import { buildICSContent } from "../calendar-export";
+import { describe, it, expect, vi } from "vitest";
+import { buildICSContent, exportItineraryICal } from "../calendar-export";
+
+const mockSave = vi.fn();
+vi.mock("@/lib/export/saveTextFile", () => ({
+  saveTextFile: (...args: unknown[]) => mockSave(...args),
+}));
 
 // Minimal type stubs matching the protobuf shapes used by the export code.
 // We cast to `any` to avoid pulling in the full protobuf runtime.
@@ -498,5 +503,19 @@ describe("buildICSContent - unicode and special chars", () => {
       ])
     );
     expect(ics).toContain("🏖️");
+  });
+});
+
+describe("exportItineraryICal", () => {
+  it("saves the calendar under the trip's name, as an .ics file", async () => {
+    const trip = makeTrip({ title: "Mexico 2027!" });
+    const itinerary = makeItinerary([]);
+    await exportItineraryICal(trip, itinerary);
+    expect(mockSave).toHaveBeenCalledWith(
+      "Mexico_2027__itinerary.ics",
+      "text/calendar",
+      buildICSContent(trip, itinerary),
+      "com.apple.ical.ics",
+    );
   });
 });

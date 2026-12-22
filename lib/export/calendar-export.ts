@@ -1,4 +1,4 @@
-import { Platform } from "react-native";
+import { saveTextFile } from "@/lib/export/saveTextFile";
 import type { Trip, Itinerary, ItineraryItem, ItineraryDay } from "@gen/toqui/v1/trip_pb";
 
 function formatICSDate(date: Date): string {
@@ -107,25 +107,5 @@ export async function exportItineraryICal(trip: Trip, itinerary: Itinerary): Pro
   const icsContent = buildICSContent(trip, itinerary);
   const filename = `${trip.title.replace(/[^a-zA-Z0-9]/g, "_")}_itinerary.ics`;
 
-  if (Platform.OS === "web") {
-    const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    link.style.display = "none";
-    document.body.appendChild(link);
-    link.click();
-    setTimeout(() => { document.body.removeChild(link); URL.revokeObjectURL(url); }, 100);
-    return;
-  }
-
-  // Native: write to temp file and share via expo-file-system + expo-sharing
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const FileSystem = require("expo-file-system");
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const Sharing = require("expo-sharing");
-  const fileUri = (FileSystem.cacheDirectory ?? "") + filename;
-  await FileSystem.writeAsStringAsync(fileUri, icsContent);
-  await Sharing.shareAsync(fileUri, { mimeType: "text/calendar", UTI: "com.apple.ical.ics" });
+  await saveTextFile(filename, "text/calendar", icsContent, "com.apple.ical.ics");
 }

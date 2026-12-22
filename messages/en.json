@@ -8,7 +8,7 @@
     "signInWithSSO": "Sign in with {{provider}}",
     "createAccount": "Create account",
     "or": "or",
-    "signOut": "Sign Out",
+    "signOut": "Sign out",
     "loading": "Loading...",
     "error": "Something went wrong. Please try again.",
     "cancel": "Cancel",
@@ -344,14 +344,14 @@
   "settings": {
     "title": "Settings",
     "account": "Account",
-    "deleteAccount": "Delete Account",
-    "deleteConfirm": "Delete My Account",
+    "deleteAccount": "Delete account",
+    "deleteConfirm": "Delete my account",
     "deleteWarning": "This will permanently delete your account and all associated data. This action cannot be undone.",
     "typeDelete": "Type DELETE to confirm",
     "deleting": "Deleting...",
-    "exportData": "Export My Data",
-    "exporting": "Exporting...",
-    "exported": "Export Requested",
+    "exportData": "Export my data",
+    "exporting": "Preparing your export…",
+    "exported": "Your export is ready: {{filename}}.",
     "billing": {
       "title": "Plan & Billing",
       "currentPlan": "Current Plan",
@@ -384,7 +384,30 @@
         "removeFailed": "The passkey couldn't be removed. Please try again.",
         "loadFailed": "Your passkeys couldn't be loaded."
       }
-    }
+    },
+    "deleteFailed": "Your account couldn't be deleted. Please try again.",
+    "exportFailed": "The export couldn't be prepared. Please try again.",
+    "data": {
+      "title": "Your data",
+      "description": "A copy of everything Toqui holds about you: your trips, bookings, itineraries and conversations, as one file."
+    },
+    "appearance": {
+      "title": "Appearance",
+      "light": "Light",
+      "dark": "Dark",
+      "system": "System"
+    },
+    "legal": {
+      "title": "Legal",
+      "privacy": "Privacy policy",
+      "terms": "Terms of service"
+    },
+    "feedback": {
+      "title": "Feedback",
+      "description": "Tell us what is broken or what you would like to see.",
+      "send": "Send feedback"
+    },
+    "signedOut": "Sign in to see your settings."
   },
   "trial": {
     "active": "Pro Trial Active",

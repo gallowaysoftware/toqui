@@ -5,12 +5,12 @@ import { Text } from "@/components/ui/Text";
 import { fonts, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 
-type Variant = "primary" | "inverse" | "outline";
+type Variant = "primary" | "inverse" | "outline" | "danger";
 
 type Props = {
   label: string;
   onPress: () => void;
-  /** primary: the one loud action on a screen. inverse: a strong second. outline: everything else. */
+  /** primary: the one loud action on a screen. inverse: a strong second. outline: everything else. danger: what cannot be undone. */
   variant?: Variant;
   icon?: (color: string) => ReactNode;
   disabled?: boolean;
@@ -45,6 +45,11 @@ export function Button({
       fill: "transparent",
       text: colors.textPrimary,
       border: colors.borderStrong,
+    },
+    danger: {
+      fill: "transparent",
+      text: colors.error,
+      border: colors.error,
     },
   }[variant];
 

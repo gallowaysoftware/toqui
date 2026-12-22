@@ -93,6 +93,33 @@ describe("PasskeysSection", () => {
     expect(screen.getByTestId("passkey-pk-2")).toHaveTextContent("2026");
   });
 
+  it("shows a spinner until the list arrives", async () => {
+    client.listPasskeys.mockReturnValue(new Promise(() => {}));
+    await renderSection();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByText(en.settings.passkeys.empty)).not.toBeInTheDocument();
+  });
+
+  it("says so when the list cannot be loaded", async () => {
+    client.listPasskeys.mockRejectedValue(new Error("down"));
+    await renderSection();
+    await waitFor(() => expect(screen.getByText(en.settings.passkeys.errors.loadFailed)).toBeInTheDocument());
+    expect(screen.queryByText(en.settings.passkeys.empty)).not.toBeInTheDocument();
+  });
+
+  it("holds add and remove while a passkey is being added", async () => {
+    client.listPasskeys.mockResolvedValue({ passkeys: [laptop] });
+    client.beginPasskeyRegistration.mockReturnValue(new Promise(() => {}));
+    await renderSection();
+    await waitFor(() => expect(screen.getByTestId("passkey-pk-1")).toBeInTheDocument());
+
+    await act(async () => { fireEvent.click(screen.getByTestId("passkey-add")); });
+
+    await waitFor(() => expect(screen.getByTestId("passkey-add")).toBeDisabled());
+    expect(screen.getByTestId("passkey-add")).toHaveTextContent(en.settings.passkeys.adding);
+    expect(screen.getByTestId("passkey-remove-pk-1")).toBeDisabled();
+  });
+
   it("adds a passkey named after this device and reloads the list", async () => {
     client.beginPasskeyRegistration.mockResolvedValue({ ceremonyId: "c-1", optionsJson: "{\"rp\":{}}" });
     mockCreatePasskey.mockResolvedValue("{\"id\":\"new\"}");

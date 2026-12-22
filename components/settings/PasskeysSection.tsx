@@ -1,6 +1,10 @@
 import { useMemo, useState } from "react";
-import { View, StyleSheet, Pressable, ActivityIndicator } from "react-native";
+import { View, StyleSheet, ActivityIndicator } from "react-native";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
 import { Text } from "@/components/ui/Text";
+import { SettingsSection } from "@/components/settings/SettingsSection";
+import { fonts, space } from "@/lib/design";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Code, ConnectError, createClient } from "@connectrpc/connect";
@@ -97,106 +101,92 @@ export default function PasskeysSection() {
   const supported = passkeysSupported();
   const busy = add.isPending || remove.isPending;
 
-  const styles = StyleSheet.create({
-    section: {
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    header: { flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 6 },
-    title: { fontSize: 16, fontWeight: "600", color: colors.textSecondary },
-    description: { fontSize: 14, color: colors.textSecondary, lineHeight: 20, marginBottom: 12 },
-    row: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      paddingVertical: 10,
-      borderTopWidth: 1,
-      borderTopColor: colors.surfaceTertiary,
-    },
-    rowText: { flex: 1 },
-    name: { fontSize: 15, fontWeight: "600", color: colors.textPrimary },
-    meta: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
-    removeButton: { padding: 8 },
-    note: { fontSize: 14, color: colors.textSecondary, marginBottom: 12 },
-    error: { fontSize: 14, color: colors.error, marginBottom: 12 },
-    addButton: {
-      borderWidth: 1,
-      borderColor: colors.accent,
-      borderRadius: 8,
-      padding: 12,
-      marginTop: 4,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-    },
-    addText: { color: colors.accent, fontWeight: "600" },
-    disabled: { opacity: 0.5 },
-  });
-
   return (
-    <View style={styles.section} testID="passkeys-section">
-      <View style={styles.header}>
-        <KeyRound color={colors.textSecondary} size={20} />
-        <Text style={styles.title}>{t("settings.passkeys.title")}</Text>
-      </View>
-      <Text style={styles.description}>{t("settings.passkeys.description")}</Text>
-
+    <SettingsSection
+      title={t("settings.passkeys.title")}
+      description={t("settings.passkeys.description")}
+      testID="passkeys-section"
+    >
       {passkeys.isPending ? <ActivityIndicator color={colors.accent} size="small" /> : null}
-      {passkeys.isError ? <Text style={styles.error}>{t("settings.passkeys.errors.loadFailed")}</Text> : null}
-      {passkeys.data?.length === 0 ? <Text style={styles.note}>{t("settings.passkeys.empty")}</Text> : null}
-
-      {passkeys.data?.map((passkey) => (
-        <View key={passkey.id} style={styles.row} testID={`passkey-${passkey.id}`}>
-          <View style={styles.rowText}>
-            <Text style={styles.name}>{passkey.name}</Text>
-            <Text style={styles.meta}>
-              {t("settings.passkeys.created", { date: formatDate(passkey.createdAt) })}
-              {" · "}
-              {passkey.lastUsedAt
-                ? t("settings.passkeys.lastUsed", { date: formatDate(passkey.lastUsedAt) })
-                : t("settings.passkeys.neverUsed")}
-            </Text>
-          </View>
-          <Pressable
-            style={[styles.removeButton, busy && styles.disabled]}
-            onPress={() => handleRemove(passkey)}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel={t("settings.passkeys.removeLabel", { name: passkey.name })}
-            testID={`passkey-remove-${passkey.id}`}
-          >
-            <Trash2 color={colors.error} size={18} />
-          </Pressable>
+      {passkeys.isError ? (
+        <Text style={[styles.note, { color: colors.error }]}>{t("settings.passkeys.errors.loadFailed")}</Text>
+      ) : null}
+      {passkeys.data?.length === 0 ? (
+        <Text style={[styles.note, { color: colors.textSecondary }]}>{t("settings.passkeys.empty")}</Text>
+      ) : null}
+      {passkeys.data?.length ? (
+        <View>
+          {passkeys.data.map((passkey) => (
+            <View
+              key={passkey.id}
+              style={[styles.row, { borderTopColor: colors.border }]}
+              testID={`passkey-${passkey.id}`}
+            >
+              <KeyRound color={colors.textSecondary} size={18} />
+              <View style={styles.rowText}>
+                <Text style={[styles.name, { color: colors.textPrimary }]}>{passkey.name}</Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                  {t("settings.passkeys.created", { date: formatDate(passkey.createdAt) })}
+                  {" · "}
+                  {passkey.lastUsedAt
+                    ? t("settings.passkeys.lastUsed", { date: formatDate(passkey.lastUsedAt) })
+                    : t("settings.passkeys.neverUsed")}
+                </Text>
+              </View>
+              <IconButton
+                label={t("settings.passkeys.removeLabel", { name: passkey.name })}
+                icon={() => <Trash2 color={colors.error} size={18} />}
+                onPress={() => handleRemove(passkey)}
+                disabled={busy}
+                testID={`passkey-remove-${passkey.id}`}
+              />
+            </View>
+          ))}
         </View>
-      ))}
+      ) : null}
 
       {error ? (
-        <Text style={styles.error} testID="passkeys-error" accessibilityLiveRegion="assertive">
+        <Text
+          style={[styles.note, { color: colors.error }]}
+          testID="passkeys-error"
+          accessibilityLiveRegion="assertive"
+        >
           {error}
         </Text>
       ) : null}
 
       {supported ? (
-        <Pressable
-          style={[styles.addButton, busy && styles.disabled]}
+        <Button
+          variant="outline"
+          label={add.isPending ? t("settings.passkeys.adding") : t("settings.passkeys.add")}
+          icon={
+            add.isPending
+              ? (color) => <ActivityIndicator color={color} size="small" />
+              : (color) => <KeyRound color={color} size={18} />
+          }
           onPress={() => add.mutate()}
           disabled={busy}
-          accessibilityRole="button"
+          style={styles.start}
           testID="passkey-add"
-        >
-          {add.isPending ? <ActivityIndicator color={colors.accent} size="small" /> : null}
-          <Text style={styles.addText}>
-            {add.isPending ? t("settings.passkeys.adding") : t("settings.passkeys.add")}
-          </Text>
-        </Pressable>
+        />
       ) : (
-        <Text style={styles.note}>{t("settings.passkeys.unsupported")}</Text>
+        <Text style={[styles.note, { color: colors.textSecondary }]}>{t("settings.passkeys.unsupported")}</Text>
       )}
-    </View>
+    </SettingsSection>
   );
 }
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
+    paddingVertical: space.sm,
+    borderTopWidth: 1,
+  },
+  rowText: { flex: 1 },
+  name: { fontFamily: fonts.bodySemibold, fontSize: 15 },
+  meta: { fontFamily: fonts.mono, fontSize: 12, marginTop: 2 },
+  note: { fontSize: 14, lineHeight: 20 },
+  start: { alignSelf: "flex-start" },
+});
