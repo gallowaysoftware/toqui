@@ -152,42 +152,43 @@
     "locationDenied": "Enable location for nearby recommendations"
   },
   "trips": {
-    "title": "My Trips",
-    "newTrip": "New Trip",
-    "empty": "No trips yet. Start planning your next adventure!",
-    "createFirst": "Create Your First Trip",
-    "proBadge": "Pro",
     "sharedBadge": "Shared",
-    "trialBadge": "Trial",
     "loadError": "Couldn't load your trips",
     "loadErrorSubtitle": "Check your connection and try again.",
-    "emptyTitle": "Where do you want to go?",
-    "emptySubtitle": "Pick a destination or create your own trip",
     "status": {
       "planning": "Planning",
       "active": "Active",
       "completed": "Completed"
     },
-    "quickStart": {
-      "title": "Quick start",
-      "weekend": {
-        "title": "Weekend Getaway",
-        "description": "A quick 3-day escape to recharge"
-      },
-      "week": {
-        "title": "Week-long Adventure",
-        "description": "Seven days to explore at your own pace"
-      },
-      "multiCity": {
-        "title": "Multi-city Explorer",
-        "description": "Two weeks across multiple destinations"
-      },
-      "customTrip": "Or create a custom trip"
-    },
     "templates": {
       "title": "Get Inspired",
       "subtitle": "Start with a template and customize it with AI"
     }
+  },
+  "tripsHome": {
+    "nextUp_one": "Next up, tomorrow",
+    "nextUp_other": "Next up, in {{count}} days",
+    "underWay": "Under way, day {{day}} of {{total}}",
+    "dateRange": "{{start}} to {{end}}",
+    "noDates": "No dates yet",
+    "openTrip": "Open trip",
+    "openTripNamed": "Open trip: {{title}}",
+    "planOpenDays": "Plan the open days",
+    "bookingsConfirmed_one": "booking confirmed",
+    "bookingsConfirmed_other": "bookings confirmed",
+    "openOfTotal": "{{open}} of {{total}}",
+    "daysOpen": "days still open",
+    "travellers_one": "traveller",
+    "travellers_other": "travellers",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "bookings_one": "{{count}} booking",
+    "bookings_other": "{{count}} bookings",
+    "nothingBooked": "Nothing booked yet",
+    "whereNext": "Where to next?",
+    "wherePlaceholder": "A city, a country, an idea",
+    "startPlanning": "Start planning",
+    "routeLabel": "Route: {{stops}}"
   },
   "tripCreate": {
     "title": "New Trip",
@@ -617,8 +618,8 @@
     "title": "Popular Trips",
     "searchPlaceholder": "Search by destination...",
     "noResults": "No templates found. Try a different search.",
-    "duration": "{{count}} day",
-    "duration_plural": "{{count}} days",
+    "duration_one": "{{count}} day",
+    "duration_other": "{{count}} days",
     "fromTemplate": "Customized from template",
     "categories": {
       "weekend": "Weekend",

@@ -104,8 +104,17 @@ components/                   Shared UI components
   shell/
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
+    NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
+    RouteArt.tsx              The route drawn as hops between stops (wide screens)
+    RouteStrip.tsx            A trip's airports in order: YYG → MEX → CUN
+    StartTripCard.tsx         "Where to next?": one line that opens the new-trip form filled in
     TemplateBrowser.tsx       Browse and select trip templates
+    TripCard.tsx              Trips home: one of the other trips
+    tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
+    Button.tsx                The app's button: primary (accent), inverse (ink) or outline
+    Eyebrow.tsx               Small mono capitals above a title
+    Pill.tsx                  Status label
     Text.tsx                  Text and TextInput that resolve a font weight to the right font file
   weather/
     WeatherCard.tsx           Current weather for trip destination (Open-Meteo)
@@ -116,6 +125,9 @@ lib/                          Shared utilities
   theme.tsx                   Light/dark/system theme with ThemeColors interface
   design.ts                   Font families, spacing, radii, the wide-screen breakpoint and content width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
+  tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
+  tripRoute.ts                routeStops() — the airports a trip's flights stop at, connections left out
+  tripStats.ts                tripStats() — confirmed bookings, open days and head count for a trip
   google-auth.ts              useGoogleAuth() hook — expo-auth-session PKCE wrapper
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery
   passkeys.ts                 Browser half of the WebAuthn ceremonies (web only)
@@ -271,8 +283,9 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 - **State management**: React Context for auth/transport, TanStack Query for server state
 - **Proto types**: Import from `@gen/toqui/v1/*_pb` (committed, regenerate with `pnpm generate`)
 - **Components**: Functional components with TypeScript, React Native primitives
-- **Styling**: `StyleSheet.create`, with colours from `useTheme()` and the rest from `lib/design.ts`. New code adds no colour literals other than the fixed fill of the logo mark; the ones already in screens go as each screen is reworked.
+- **Styling**: `StyleSheet.create`, with colours from `useTheme()` and the rest from `lib/design.ts`. New code adds no colour literals other than `transparent` and the fixed fill of the logo mark; the ones already in screens go as each screen is reworked.
 - **Text**: import `Text` and `TextInput` from `@/components/ui/Text`, never from `react-native`. Each font weight is a separate file (Inter for body, Space Grotesk for headings via `fonts.display`, IBM Plex Mono for times and codes via `fonts.mono`), and the wrapper turns a `fontWeight` or an italic `fontStyle` into the matching family. The platform `Text` falls back to the system font. One italic is loaded, so text asking for bold and italic gets one of them, never both.
+- **Buttons**: use `Button` from `@/components/ui/Button`; its text colour follows its fill, so it reads in both themes.
 - **Layout**: `useShowRail()` decides the navigation: from `WIDE_BREAKPOINT` up, a signed-in user outside the sign-in, onboarding, server-setup and shared pages gets `SideRail`, and the bottom tabs hide whenever it shows. From the same width `app/_layout.tsx` caps the content at `CONTENT_MAX_WIDTH`. Use `useIsWide()` for anything else that changes at that width.
 
 ## Provider Stack

@@ -19,7 +19,7 @@ vi.mock("react-native", async () => {
   };
 });
 
-import { useOnboarding } from "../useOnboarding";
+import { needsOnboarding, useOnboarding } from "../useOnboarding";
 
 const STORAGE_KEY = "toqui_onboarding_complete";
 
@@ -118,5 +118,27 @@ describe("useOnboarding (web)", () => {
       await waitFor(() => expect(result.current.isLoading).toBe(false));
       expect(result.current.isOnboardingComplete).toBe(true);
     }
+  });
+});
+
+describe("needsOnboarding", () => {
+  const firstVisit = { signedIn: true, onboardingComplete: false, tripsLoaded: true, tripCount: 0 };
+
+  it("welcomes a signed-in user with no trips who has not seen it", () => {
+    expect(needsOnboarding(firstVisit)).toBe(true);
+  });
+
+  it("leaves a user who already has trips on their trips, whatever the flag says", () => {
+    expect(needsOnboarding({ ...firstVisit, tripCount: 2 })).toBe(false);
+  });
+
+  it("waits until the trips and the flag are known", () => {
+    expect(needsOnboarding({ ...firstVisit, tripsLoaded: false })).toBe(false);
+    expect(needsOnboarding({ ...firstVisit, onboardingComplete: null })).toBe(false);
+  });
+
+  it("does not welcome a signed-out visitor or one who has seen it", () => {
+    expect(needsOnboarding({ ...firstVisit, signedIn: false })).toBe(false);
+    expect(needsOnboarding({ ...firstVisit, onboardingComplete: true })).toBe(false);
   });
 });

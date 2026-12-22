@@ -30,6 +30,20 @@ const onboardingStorage = {
   },
 };
 
+/**
+ * Whether to send someone to the welcome. It is for a signed-in user with no
+ * trips. The flag that records it was seen lasts one browser session on the
+ * web, so alone it would send a returning user there on every visit.
+ */
+export function needsOnboarding(state: {
+  signedIn: boolean;
+  onboardingComplete: boolean | null;
+  tripsLoaded: boolean;
+  tripCount: number;
+}): boolean {
+  return state.signedIn && state.onboardingComplete === false && state.tripsLoaded && state.tripCount === 0;
+}
+
 export function useOnboarding() {
   const [isComplete, setIsComplete] = useState<boolean | null>(null);
 

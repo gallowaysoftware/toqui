@@ -36,8 +36,25 @@ export function useCollaborators(tripId: string) {
       if (!res.ok) {
         throw new Error(`Failed to fetch collaborators: ${res.status}`);
       }
-      const json = (await res.json()) as { collaborators: Collaborator[] };
-      return json.collaborators;
+      // The server writes snake_case and leaves out what is unset.
+      const json = (await res.json()) as {
+        collaborators: {
+          id: string;
+          email: string;
+          role: Collaborator["role"];
+          invited_at: string;
+          accepted_at?: string;
+          user_id?: string;
+        }[];
+      };
+      return json.collaborators.map((c) => ({
+        id: c.id,
+        email: c.email,
+        role: c.role,
+        invitedAt: c.invited_at,
+        acceptedAt: c.accepted_at ?? null,
+        userId: c.user_id ?? null,
+      }));
     },
     enabled: !!accessToken && !!tripId,
   });

@@ -59,12 +59,19 @@ describe("useCollaborators", () => {
     mockAuth.accessToken = "test-token";
   });
 
-  it("fetches collaborators when authenticated", async () => {
+  it("fetches collaborators when authenticated, reading the server's field names", async () => {
     const collaborators = [
-      { id: "c1", email: "alice@example.com", role: "owner", invitedAt: "2025-01-01", acceptedAt: "2025-01-01", userId: "u1" },
-      { id: "c2", email: "bob@example.com", role: "editor", invitedAt: "2025-01-02", acceptedAt: null, userId: null },
+      { id: "c1", email: "alice@example.com", role: "editor", invitedAt: "2025-01-01", acceptedAt: "2025-01-03", userId: "u1" },
+      { id: "c2", email: "bob@example.com", role: "viewer", invitedAt: "2025-01-02", acceptedAt: null, userId: null },
     ];
-    mockAuthFetch.mockResolvedValue(mockJsonResponse({ collaborators }));
+    mockAuthFetch.mockResolvedValue(
+      mockJsonResponse({
+        collaborators: [
+          { id: "c1", email: "alice@example.com", role: "editor", invited_at: "2025-01-01", accepted_at: "2025-01-03", user_id: "u1" },
+          { id: "c2", email: "bob@example.com", role: "viewer", invited_at: "2025-01-02" },
+        ],
+      }),
+    );
     const { wrapper } = createWrapper();
 
     const { result } = renderHook(() => useCollaborators("trip-1"), { wrapper });

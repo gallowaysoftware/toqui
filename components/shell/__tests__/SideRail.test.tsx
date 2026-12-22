@@ -47,7 +47,6 @@ vi.mock("@/lib/hooks/useTrips", () => ({
 import {
   SideRail,
   isRailItemActive,
-  orderTripsForRail,
   shortTripDate,
 } from "@/components/shell/SideRail";
 
@@ -72,58 +71,6 @@ describe("shortTripDate", () => {
 
   it("is empty for a trip with no date", () => {
     expect(shortTripDate("")).toBe("");
-  });
-});
-
-describe("orderTripsForRail", () => {
-  const trip = (id: string, startDate: string, endDate = "") => ({
-    id,
-    startDate,
-    endDate,
-  });
-  const ids = (list: { id: string }[]) => list.map((t) => t.id);
-
-  it("puts trips still ahead first, soonest first, then undated, then past ones latest first", () => {
-    const ordered = orderTripsForRail(
-      [
-        trip("past-old", "2024-05-01", "2024-05-08"),
-        trip("someday", ""),
-        trip("later", "2027-05-10", "2027-05-12"),
-        trip("past-recent", "2026-08-01", "2026-08-10"),
-        trip("next", "2027-03-20", "2027-03-28"),
-      ],
-      "2026-12-21",
-    );
-    expect(ids(ordered)).toEqual([
-      "next",
-      "later",
-      "someday",
-      "past-recent",
-      "past-old",
-    ]);
-  });
-
-  it("counts a trip as ahead until its last day is over", () => {
-    const list = [
-      trip("under-way", "2026-12-15", "2026-12-21"),
-      trip("next", "2027-03-20", "2027-03-28"),
-    ];
-    expect(ids(orderTripsForRail(list, "2026-12-21"))).toEqual([
-      "under-way",
-      "next",
-    ]);
-    expect(ids(orderTripsForRail(list, "2026-12-22"))).toEqual([
-      "next",
-      "under-way",
-    ]);
-  });
-
-  it("goes by the start date when a trip has no end date", () => {
-    const list = [trip("gone", "2026-01-05"), trip("coming", "2027-01-05")];
-    expect(ids(orderTripsForRail(list, "2026-12-21"))).toEqual([
-      "coming",
-      "gone",
-    ]);
   });
 });
 

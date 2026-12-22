@@ -36,6 +36,8 @@ export default function TabLayout() {
         name="index"
         options={{
           title: t("nav.trips"),
+          // The trips home draws its own title, beside its New trip button.
+          headerShown: false,
           tabBarIcon: ({ color, size }) => <Map color={color} size={size} />,
         }}
       />
