@@ -1,5 +1,6 @@
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -22,22 +23,29 @@ import {
   MessageCircle,
   Navigation,
   Play,
+  Plus,
   RefreshCw,
   Send,
   Settings,
   Share2,
-  Ticket,
   Users,
 } from "lucide-react-native";
 import { ItineraryMap } from "@/components/map/ItineraryMap";
 import { ShareNudgeBanner } from "@/components/share/ShareNudgeBanner";
-import { DayTimeline, ItineraryItemRow } from "@/components/trips/DayTimeline";
+import { AskCard } from "@/components/trips/AskCard";
+import { BookingList } from "@/components/trips/BookingList";
+import {
+  DayTimeline,
+  ItineraryItemRow,
+  daysLabel,
+} from "@/components/trips/DayTimeline";
 import { RouteCard } from "@/components/trips/RouteCard";
 import { tripDatesLabel } from "@/components/trips/tripDatesLabel";
 import { Button } from "@/components/ui/Button";
 import { Eyebrow } from "@/components/ui/Eyebrow";
 import { IconButton } from "@/components/ui/IconButton";
 import { Pill } from "@/components/ui/Pill";
+import { SectionTabs } from "@/components/ui/SectionTabs";
 import { Text } from "@/components/ui/Text";
 import { WeatherCard } from "@/components/weather/WeatherCard";
 import { useAuth } from "@/lib/auth";
@@ -69,12 +77,20 @@ const SUGGESTION_CHIPS = [
   { key: "whereToStay", labelKey: "tripDetail.emptyState.whereToStay" },
 ] as const;
 
+type Section = "itinerary" | "bookings" | "map";
+
+// Below this the side rail, a readable plan and the side cards do not fit abreast.
+const TWO_COLUMN_BREAKPOINT = 1200;
+const ASIDE_BOOKINGS = 4;
+
 export default function TripDetailScreen() {
   const { t, i18n } = useTranslation();
   const { tripId } = useLocalSearchParams<{ tripId: string }>();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const isWide = useIsWide();
+  const twoColumn = useIsWide(TWO_COLUMN_BREAKPOINT);
+  const [section, setSection] = useState<Section>("itinerary");
   const { colors } = useTheme();
   const { accessToken } = useAuth();
   const queryClient = useQueryClient();
@@ -180,14 +196,12 @@ export default function TripDetailScreen() {
         : (`/trips/${tripId}/chat` as never),
     );
   // Day numbers, not dates: the prompt travels in the chat screen's URL.
-  const askForIdeas = (days: TripDay[]) => {
+  const ideasPrompt = (days: TripDay[]) => {
     const first = days[0].dayNumber;
     const last = days[days.length - 1].dayNumber;
-    openChat(
-      first === last
-        ? t("tripPage.ideasPromptDay", { day: first })
-        : t("tripPage.ideasPromptDays", { first, last }),
-    );
+    return first === last
+      ? t("tripPage.ideasPromptDay", { day: first })
+      : t("tripPage.ideasPromptDays", { first, last });
   };
 
   const handleShare = async () => {
@@ -255,6 +269,52 @@ export default function TripDetailScreen() {
   ]
     .filter(Boolean)
     .join(" · ");
+
+  const blocks = dayBlocks(days);
+  // Until the plan is read every day looks open, which would be a guess.
+  const openBlocks =
+    itinerary === undefined
+      ? []
+      : blocks.flatMap((block) => (block.kind === "open" ? [block.days] : []));
+  const openDayCount = openBlocks.reduce((sum, run) => sum + run.length, 0);
+  const askPrompts = [
+    ...openBlocks.slice(0, 2).map((run) => ({
+      label: t("tripPage.ask.ideasFor", {
+        dates: daysLabel(run, t, i18n.language),
+      }),
+      prompt: ideasPrompt(run),
+    })),
+    { label: t("tripPage.ask.missing"), prompt: t("tripPage.ask.missing") },
+  ];
+  const sections = [
+    { key: "itinerary" as const, label: t("tripPage.tabs.itinerary") },
+    {
+      key: "bookings" as const,
+      label: t("tripPage.tabs.bookings"),
+      count: bookingsQuery.hasData ? bookingsQuery.bookings.length : undefined,
+    },
+    { key: "map" as const, label: t("tripPage.tabs.map") },
+  ];
+
+  // What stands in for the plan while it is unread; null once it has been read.
+  const planPending = isItineraryLoading ? (
+    <ActivityIndicator color={colors.accent} style={styles.pending} />
+  ) : itinerary === undefined ? (
+    <View style={[styles.notice, { borderColor: colors.border }]}>
+      <Text style={[styles.meta, { color: colors.textSecondary }]}>
+        {t("tripPage.planUnavailable")}
+      </Text>
+      <Button
+        label={t("common.retry")}
+        variant="outline"
+        onPress={() =>
+          void queryClient.invalidateQueries({
+            queryKey: ["itinerary", tripId],
+          })
+        }
+      />
+    </View>
+  ) : null;
 
   const stops = routeTimeline(bookingsQuery.bookings);
   const goBack = () =>
@@ -335,17 +395,16 @@ export default function TripDetailScreen() {
           testID="trip-chat"
         />
         <Button
-          label={
-            bookingsQuery.hasData
-              ? t("tripPage.bookingsCount", {
-                  count: bookingsQuery.bookings.length,
-                })
-              : t("tripDetail.bookings")
-          }
+          label={t("tripPage.addBooking")}
           variant="outline"
-          icon={(color) => <Ticket color={color} size={18} />}
-          onPress={() => router.push(`/trips/${tripId}/bookings` as never)}
-          testID="trip-bookings"
+          icon={(color) => <Plus color={color} size={18} />}
+          onPress={() =>
+            router.push({
+              pathname: `/trips/${tripId}/bookings` as never,
+              params: { add: "1" },
+            })
+          }
+          testID="trip-add-booking"
         />
         <IconButton
           label={t("collaborators.membersButton")}
@@ -393,145 +452,270 @@ export default function TripDetailScreen() {
         </View>
       )}
 
-      {!onlyUnscheduled && (
-        <View style={styles.section}>
-          <Eyebrow role="heading" aria-level={2}>
-            {t("tripPage.dayByDay")}
-          </Eyebrow>
-          {isItineraryLoading ? (
-            <ActivityIndicator color={colors.accent} style={styles.pending} />
-          ) : itinerary === undefined ? (
-            <View style={[styles.notice, { borderColor: colors.border }]}>
-              <Text style={[styles.meta, { color: colors.textSecondary }]}>
-                {t("tripPage.planUnavailable")}
-              </Text>
-              <Button
-                label={t("common.retry")}
-                variant="outline"
-                onPress={() =>
-                  void queryClient.invalidateQueries({
-                    queryKey: ["itinerary", tripId],
-                  })
-                }
-              />
-            </View>
-          ) : hasPlan ? (
-            <DayTimeline blocks={dayBlocks(days)} onAskIdeas={askForIdeas} />
-          ) : (
-            <View
-              style={[styles.empty, { borderColor: colors.borderStrong }]}
-              testID="empty-trip-cta"
-            >
-              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-                {t("tripDetail.emptyState.headline")}
-              </Text>
-              <Text style={[styles.meta, { color: colors.textSecondary }]}>
-                {t("tripDetail.emptyState.subtitle")}
-              </Text>
-              <Button
-                label={t("tripDetail.emptyState.startPlanning")}
-                icon={(color) => <Send color={color} size={16} />}
-                onPress={() => openChat()}
-                testID="empty-trip-start-planning"
-              />
-              <View style={styles.chips}>
-                {SUGGESTION_CHIPS.map((chip) => (
-                  <Pressable
-                    key={chip.key}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: colors.surface,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    onPress={() => openChat(t(chip.labelKey))}
-                    accessibilityRole="button"
-                    testID={`suggestion-chip-${chip.key}`}
-                  >
+      <SectionTabs
+        label={t("tripPage.sections")}
+        tabs={sections}
+        active={section}
+        onChange={setSection}
+      />
+      <View style={twoColumn ? styles.columns : styles.stack}>
+        <View
+          role="tabpanel"
+          // Web only: on Android a labelled container can be read in place of what is in it.
+          aria-label={
+            Platform.OS === "web"
+              ? sections.find((tab) => tab.key === section)?.label
+              : undefined
+          }
+          style={[styles.stack, twoColumn && styles.main]}
+        >
+          {section === "itinerary" && (
+            <>
+              {!onlyUnscheduled && (
+                <View style={styles.section}>
+                  <Eyebrow role="heading" aria-level={2}>
+                    {t("tripPage.dayByDay")}
+                  </Eyebrow>
+                  {planPending ??
+                    (hasPlan ? (
+                      <DayTimeline
+                        blocks={blocks}
+                        onAskIdeas={(run) => openChat(ideasPrompt(run))}
+                      />
+                    ) : (
+                      <View
+                        style={[
+                          styles.empty,
+                          { borderColor: colors.borderStrong },
+                        ]}
+                        testID="empty-trip-cta"
+                      >
+                        <Text
+                          style={[
+                            styles.emptyTitle,
+                            { color: colors.textPrimary },
+                          ]}
+                        >
+                          {t("tripDetail.emptyState.headline")}
+                        </Text>
+                        <Text
+                          style={[styles.meta, { color: colors.textSecondary }]}
+                        >
+                          {t("tripDetail.emptyState.subtitle")}
+                        </Text>
+                        <Button
+                          label={t("tripDetail.emptyState.startPlanning")}
+                          icon={(color) => <Send color={color} size={16} />}
+                          onPress={() => openChat()}
+                          testID="empty-trip-start-planning"
+                        />
+                        <View style={styles.chips}>
+                          {SUGGESTION_CHIPS.map((chip) => (
+                            <Pressable
+                              key={chip.key}
+                              style={[
+                                styles.chip,
+                                {
+                                  backgroundColor: colors.surface,
+                                  borderColor: colors.border,
+                                },
+                              ]}
+                              onPress={() => openChat(t(chip.labelKey))}
+                              accessibilityRole="button"
+                              testID={`suggestion-chip-${chip.key}`}
+                            >
+                              <Text
+                                style={[
+                                  styles.chipText,
+                                  { color: colors.textPrimary },
+                                ]}
+                              >
+                                {t(chip.labelKey)}
+                              </Text>
+                            </Pressable>
+                          ))}
+                        </View>
+                      </View>
+                    ))}
+                </View>
+              )}
+
+              {unscheduled.length > 0 && (
+                <View style={styles.section}>
+                  <Eyebrow role="heading" aria-level={2}>
+                    {t("tripPage.unscheduled")}
+                  </Eyebrow>
+                  {unscheduled.map((item) => (
+                    <ItineraryItemRow
+                      key={item.id}
+                      item={item}
+                      showClock={unscheduled.some((other) => other.startTime)}
+                    />
+                  ))}
+                </View>
+              )}
+            </>
+          )}
+          {section === "bookings" && (
+            <View style={styles.section}>
+              {bookingsQuery.hasData ? (
+                bookingsQuery.bookings.length > 0 ? (
+                  <BookingList bookings={bookingsQuery.bookings} />
+                ) : (
+                  <View style={[styles.notice, { borderColor: colors.border }]}>
                     <Text
-                      style={[styles.chipText, { color: colors.textPrimary }]}
+                      style={[styles.meta, { color: colors.textSecondary }]}
                     >
-                      {t(chip.labelKey)}
+                      {t("tripsHome.nothingBooked")}
                     </Text>
-                  </Pressable>
-                ))}
-              </View>
+                  </View>
+                )
+              ) : bookingsQuery.isLoading ? (
+                <ActivityIndicator
+                  color={colors.accent}
+                  style={styles.pending}
+                />
+              ) : (
+                <View style={[styles.notice, { borderColor: colors.border }]}>
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                    {t("tripPage.bookingsUnavailable")}
+                  </Text>
+                  <Button
+                    label={t("common.retry")}
+                    variant="outline"
+                    onPress={() =>
+                      void queryClient.invalidateQueries({
+                        queryKey: ["bookings", tripId],
+                      })
+                    }
+                  />
+                </View>
+              )}
+              <Button
+                label={t("tripPage.manageBookings")}
+                variant="outline"
+                style={styles.selfStart}
+                onPress={() =>
+                  router.push(`/trips/${tripId}/bookings` as never)
+                }
+                testID="manage-bookings"
+              />
             </View>
           )}
+          {section === "map" &&
+            (planPending ??
+              (itinerary && hasPlan ? (
+                <ItineraryMap itinerary={itinerary} />
+              ) : (
+                <View style={[styles.notice, { borderColor: colors.border }]}>
+                  <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                    {t("tripPage.mapEmpty")}
+                  </Text>
+                </View>
+              )))}
         </View>
-      )}
-
-      {unscheduled.length > 0 && (
-        <View style={styles.section}>
-          <Eyebrow role="heading" aria-level={2}>
-            {t("tripPage.unscheduled")}
-          </Eyebrow>
-          {unscheduled.map((item) => (
-            <ItineraryItemRow
-              key={item.id}
-              item={item}
-              showClock={unscheduled.some((other) => other.startTime)}
+        <View style={[styles.stack, twoColumn && styles.aside]}>
+          {twoColumn && (
+            <AskCard
+              note={
+                openDayCount > 0
+                  ? t("tripPage.ask.openDays", { count: openDayCount })
+                  : t("tripPage.ask.knows")
+              }
+              prompts={askPrompts}
+              onAsk={openChat}
             />
-          ))}
-        </View>
-      )}
+          )}
+          {twoColumn &&
+            section !== "bookings" &&
+            bookingsQuery.bookings.length > 0 && (
+              <View
+                style={[
+                  styles.card,
+                  styles.bookingsCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+                testID="bookings-card"
+              >
+                <Eyebrow role="heading" aria-level={2}>
+                  {t("tripDetail.bookings")}
+                </Eyebrow>
+                <BookingList
+                  bookings={bookingsQuery.bookings}
+                  limit={ASIDE_BOOKINGS}
+                />
+                {bookingsQuery.bookings.length > ASIDE_BOOKINGS && (
+                  <Button
+                    label={t("tripPage.seeAllBookings", {
+                      count: bookingsQuery.bookings.length,
+                    })}
+                    variant="outline"
+                    onPress={() => setSection("bookings")}
+                  />
+                )}
+              </View>
+            )}
 
-      {itinerary && hasPlan && <ItineraryMap itinerary={itinerary} />}
+          {weather && weather.length > 0 && (
+            <WeatherCard weather={weather} isClimate={isClimate} />
+          )}
 
-      {weather && weather.length > 0 && (
-        <WeatherCard weather={weather} isClimate={isClimate} />
-      )}
+          {guide && (
+            <View
+              style={[
+                styles.card,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                {t("tripDetail.travelGuide", {
+                  destination: guide.destination,
+                })}
+              </Text>
+              <Text
+                style={[styles.meta, { color: colors.textSecondary }]}
+                numberOfLines={3}
+              >
+                {guide.excerpt}
+              </Text>
+              {guide.persona_name ? (
+                <Text style={[styles.cardNote, { color: colors.textPrimary }]}>
+                  {t("tripDetail.guideAuthor", {
+                    name: guide.persona_name,
+                    specialty: guide.persona_specialty,
+                  })}
+                </Text>
+              ) : null}
+            </View>
+          )}
 
-      {guide && (
-        <View
-          style={[
-            styles.card,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            {t("tripDetail.travelGuide", { destination: guide.destination })}
-          </Text>
-          <Text
-            style={[styles.meta, { color: colors.textSecondary }]}
-            numberOfLines={3}
+          <Pressable
+            style={[
+              styles.card,
+              styles.companion,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+            onPress={() => router.push("/(tabs)/companion" as never)}
+            accessibilityRole="button"
+            accessibilityLabel={t("tripDetail.companion.title")}
+            testID="companion-entry-card"
           >
-            {guide.excerpt}
-          </Text>
-          {guide.persona_name ? (
-            <Text style={[styles.cardNote, { color: colors.textPrimary }]}>
-              {t("tripDetail.guideAuthor", {
-                name: guide.persona_name,
-                specialty: guide.persona_specialty,
-              })}
-            </Text>
-          ) : null}
+            <Navigation color={colors.teal} size={22} />
+            <View style={styles.companionText}>
+              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                {t("tripDetail.companion.title")}
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                {t("tripDetail.companion.subtitle")}
+              </Text>
+            </View>
+            <ChevronRight color={colors.textTertiary} size={18} />
+          </Pressable>
         </View>
-      )}
-
-      <Pressable
-        style={[
-          styles.card,
-          styles.companion,
-          { backgroundColor: colors.surface, borderColor: colors.border },
-        ]}
-        onPress={() => router.push("/(tabs)/companion" as never)}
-        accessibilityRole="button"
-        accessibilityLabel={t("tripDetail.companion.title")}
-        testID="companion-entry-card"
-      >
-        <Navigation color={colors.teal} size={22} />
-        <View style={styles.companionText}>
-          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
-            {t("tripDetail.companion.title")}
-          </Text>
-          <Text style={[styles.meta, { color: colors.textSecondary }]}>
-            {t("tripDetail.companion.subtitle")}
-          </Text>
-        </View>
-        <ChevronRight color={colors.textTertiary} size={18} />
-      </Pressable>
+      </View>
 
       <View style={styles.actions}>
         {itinerary && hasPlan && (
@@ -624,6 +808,12 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   section: { gap: space.md },
+  stack: { gap: space.xl },
+  columns: { flexDirection: "row", alignItems: "flex-start", gap: space.xxl },
+  main: { flex: 1, minWidth: 0 },
+  aside: { width: 340 },
+  selfStart: { alignSelf: "flex-start" },
+  bookingsCard: { gap: space.md },
   pending: { paddingVertical: space.xl },
   notice: {
     borderWidth: 1,

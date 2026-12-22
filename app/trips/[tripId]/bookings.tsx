@@ -5,28 +5,29 @@ import { useState, useCallback } from "react";
 import { useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Plane, Hotel, Car, Train, Ticket, Utensils, MoreHorizontal, AlertCircle, RefreshCw, ClipboardList } from "lucide-react-native";
+import { Plus, Trash2, AlertCircle, RefreshCw, ClipboardList } from "lucide-react-native";
+import { bookingKind } from "@/components/bookings/bookingKind";
 import { useBookings, useIngestBooking, useDeleteBooking } from "@/lib/hooks/useBookings";
 import { BookingType } from "@gen/toqui/v1/booking_pb";
 import type { Booking } from "@gen/toqui/v1/booking_pb";
 import { useTheme } from "@/lib/theme";
 import { useOfflineTrip } from "@/lib/offline";
 
-const typeConfig: Record<number, { i18nKey: string; color: string; Icon: typeof Plane }> = {
-  [BookingType.FLIGHT]: { i18nKey: "bookings.typeFlight", color: "#3b82f6", Icon: Plane },
-  [BookingType.HOTEL]: { i18nKey: "bookings.typeHotel", color: "#8b5cf6", Icon: Hotel },
-  [BookingType.CAR_RENTAL]: { i18nKey: "bookings.typeCarRental", color: "#f59e0b", Icon: Car },
-  [BookingType.TRAIN]: { i18nKey: "bookings.typeTrain", color: "#10b981", Icon: Train },
-  [BookingType.ACTIVITY]: { i18nKey: "bookings.typeActivity", color: "#ec4899", Icon: Ticket },
-  [BookingType.RESTAURANT]: { i18nKey: "bookings.typeRestaurant", color: "#ef4444", Icon: Utensils },
-  [BookingType.TOUR]: { i18nKey: "bookings.typeTour", color: "#06b6d4", Icon: Ticket },
-  [BookingType.OTHER]: { i18nKey: "bookings.typeOther", color: "#6b7280", Icon: MoreHorizontal },
+const typeColor: Record<number, string> = {
+  [BookingType.FLIGHT]: "#3b82f6",
+  [BookingType.HOTEL]: "#8b5cf6",
+  [BookingType.CAR_RENTAL]: "#f59e0b",
+  [BookingType.TRAIN]: "#10b981",
+  [BookingType.ACTIVITY]: "#ec4899",
+  [BookingType.RESTAURANT]: "#ef4444",
+  [BookingType.TOUR]: "#06b6d4",
+  [BookingType.OTHER]: "#6b7280",
 };
 
 function BookingCard({ booking, onDelete }: { booking: Booking; onDelete: () => void }) {
   const { t } = useTranslation();
-  const config = typeConfig[booking.type] ?? typeConfig[BookingType.OTHER]!;
-  const { Icon } = config;
+  const { labelKey, Icon } = bookingKind(booking.type);
+  const color = typeColor[booking.type] ?? typeColor[BookingType.OTHER]!;
   const { colors } = useTheme();
 
   const cardStyles = StyleSheet.create({
@@ -56,12 +57,12 @@ function BookingCard({ booking, onDelete }: { booking: Booking; onDelete: () => 
 
   return (
     <View style={cardStyles.card}>
-      <View style={[cardStyles.typeIndicator, { backgroundColor: config.color }]}>
+      <View style={[cardStyles.typeIndicator, { backgroundColor: color }]}>
         <Icon color="#fff" size={16} />
       </View>
       <View style={cardStyles.cardContent}>
         <Text style={cardStyles.cardTitle} numberOfLines={1}>{booking.title || t("bookings.untitled")}</Text>
-        <Text style={cardStyles.cardType}>{t(config.i18nKey)}</Text>
+        <Text style={cardStyles.cardType}>{t(labelKey)}</Text>
         {booking.provider ? <Text style={cardStyles.cardMeta}>{booking.provider}</Text> : null}
         {booking.confirmationCode ? <Text style={cardStyles.cardMeta}>#{booking.confirmationCode}</Text> : null}
       </View>
@@ -73,14 +74,14 @@ function BookingCard({ booking, onDelete }: { booking: Booking; onDelete: () => 
 }
 
 export default function BookingsScreen() {
-  const { tripId } = useLocalSearchParams<{ tripId: string }>();
+  const { tripId, add } = useLocalSearchParams<{ tripId: string; add?: string }>();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { bookings: networkBookings, isLoading: isNetworkLoading, error: bookingsError } = useBookings(tripId!);
   const ingestBooking = useIngestBooking();
   const deleteBooking = useDeleteBooking();
   const { colors } = useTheme();
-  const [showAdd, setShowAdd] = useState(false);
+  const [showAdd, setShowAdd] = useState(add === "1");
   const [rawText, setRawText] = useState("");
 
   // Offline support: fall back to cached bookings when offline

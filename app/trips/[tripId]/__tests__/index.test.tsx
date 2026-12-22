@@ -70,12 +70,14 @@ const nothingPlanned = create(ItinerarySchema, { days: [] });
 
 const state = {
   wide: false,
+  twoColumn: false,
   trip: mexico as typeof mexico | undefined,
   tripError: null as Error | null,
   itinerary: plan as typeof plan | undefined,
   itineraryLoading: false,
   bookings: [flightOut],
   bookingsRead: true,
+  bookingsLoading: false,
   membersLoading: false,
 };
 
@@ -101,6 +103,7 @@ vi.mock("lucide-react-native", () => {
   const names = [
     "AlertCircle",
     "CalendarDays",
+    "Car",
     "Camera",
     "CheckCircle",
     "ChevronLeft",
@@ -109,21 +112,29 @@ vi.mock("lucide-react-native", () => {
     "Hotel",
     "MapPin",
     "MessageCircle",
+    "MoreHorizontal",
     "Navigation",
     "Plane",
     "Play",
+    "Plus",
     "RefreshCw",
     "Send",
     "Settings",
     "Share2",
     "Sparkles",
     "Ticket",
+    "Train",
     "Users",
     "Utensils",
   ];
   return Object.fromEntries(names.map((name) => [name, Icon]));
 });
-vi.mock("@/lib/hooks/useIsWide", () => ({ useIsWide: () => state.wide }));
+vi.mock("@/lib/hooks/useIsWide", () => ({
+  useIsWide: (breakpoint?: number) =>
+    breakpoint === undefined
+      ? state.wide
+      : breakpoint === 1200 && state.twoColumn,
+}));
 vi.mock("@/lib/hooks/useTrips", () => ({
   useTrip: () => ({
     trip: state.trip,
@@ -143,7 +154,7 @@ vi.mock("@/lib/hooks/useBookings", () => ({
   useBookings: () => ({
     bookings: state.bookingsRead ? state.bookings : [],
     hasData: state.bookingsRead,
-    isLoading: false,
+    isLoading: state.bookingsLoading,
     error: null,
   }),
 }));
@@ -174,7 +185,9 @@ vi.mock("@/lib/export/pdf-export", () => ({ exportItineraryPDF: vi.fn() }));
 vi.mock("@/lib/export/calendar-export", () => ({
   exportItineraryICal: vi.fn(),
 }));
-vi.mock("@/components/map/ItineraryMap", () => ({ ItineraryMap: () => null }));
+vi.mock("@/components/map/ItineraryMap", () => ({
+  ItineraryMap: () => createElement("div", { "data-testid": "itinerary-map" }),
+}));
 vi.mock("@/components/weather/WeatherCard", () => ({
   WeatherCard: () => null,
 }));
@@ -191,12 +204,14 @@ beforeEach(() => {
   router.canGoBack.mockReturnValue(true);
   Object.assign(state, {
     wide: false,
+    twoColumn: false,
     trip: mexico,
     tripError: null,
     itinerary: plan,
     itineraryLoading: false,
     bookings: [flightOut],
     bookingsRead: true,
+    bookingsLoading: false,
     membersLoading: false,
   });
 });
@@ -235,15 +250,15 @@ describe("trip page", () => {
     });
   });
 
-  it("links to the chat, the bookings with their count, the members and the settings", () => {
+  it("links to the chat, adding a booking, the members and the settings", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Plan in chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Bookings (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
     fireEvent.click(screen.getByRole("button", { name: "Members" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(router.push.mock.calls.map(([to]) => to)).toEqual([
       "/trips/t1/chat",
-      "/trips/t1/bookings",
+      { pathname: "/trips/t1/bookings", params: { add: "1" } },
       "/trips/t1/members",
       "/trips/t1/settings",
     ]);
@@ -289,8 +304,182 @@ describe("trip page", () => {
   it("gives no booking count or head count until the bookings are read", () => {
     state.bookingsRead = false;
     show();
-    expect(screen.getByRole("button", { name: "Bookings" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Bookings" })).toBeTruthy();
     expect(screen.getByText(/2027 · 9 days$/)).toBeTruthy();
+  });
+
+  it("swaps the plan for the bookings or the map by tab", () => {
+    show();
+    expect(
+      screen
+        .getByRole("tab", { name: "Itinerary" })
+        .getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.getByRole("tabpanel", { name: "Itinerary" })).toBeTruthy();
+    expect(screen.queryByTestId("booking-row")).toBeNull();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Bookings, 1" }));
+    expect(screen.getByRole("tabpanel", { name: "Bookings" })).toBeTruthy();
+    expect(screen.getAllByTestId("booking-row")).toHaveLength(1);
+    expect(
+      screen.queryByRole("heading", { level: 2, name: "Day by day" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Manage bookings" }));
+    expect(router.push).toHaveBeenCalledWith("/trips/t1/bookings");
+
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(screen.getByTestId("itinerary-map")).toBeTruthy();
+    expect(screen.queryByTestId("booking-row")).toBeNull();
+  });
+
+  it("says so on the bookings tab when nothing is booked or the bookings cannot be read", () => {
+    state.bookings = [];
+    const none = show();
+    fireEvent.click(screen.getByRole("tab", { name: "Bookings, 0" }));
+    expect(screen.getByText("Nothing booked yet")).toBeTruthy();
+    none.unmount();
+
+    state.bookingsRead = false;
+    state.bookingsLoading = true;
+    const loading = show();
+    fireEvent.click(screen.getByRole("tab", { name: "Bookings" }));
+    expect(screen.queryByText("Nothing booked yet")).toBeNull();
+    expect(
+      screen.queryByText("The bookings for this trip could not be loaded."),
+    ).toBeNull();
+    loading.unmount();
+
+    state.bookingsLoading = false;
+    show();
+    fireEvent.click(screen.getByRole("tab", { name: "Bookings" }));
+    expect(
+      screen.getByText("The bookings for this trip could not be loaded."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["bookings", "t1"],
+    });
+  });
+
+  it("does not call the map empty while the plan is unread", () => {
+    state.itineraryLoading = true;
+    state.itinerary = undefined;
+    const loading = show();
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(screen.queryByText("Nothing to put on the map yet.")).toBeNull();
+    loading.unmount();
+
+    state.itineraryLoading = false;
+    show();
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(screen.queryByText("Nothing to put on the map yet.")).toBeNull();
+    expect(
+      screen.getByText("The plan for this trip could not be loaded."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["itinerary", "t1"],
+    });
+  });
+
+  it("has nothing for the map before there is a plan", () => {
+    state.itinerary = nothingPlanned;
+    show();
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
+    expect(screen.queryByTestId("itinerary-map")).toBeNull();
+  });
+
+  it("keeps the side cards for a window with room for two columns", () => {
+    show();
+    expect(screen.queryByTestId("ask-card")).toBeNull();
+    expect(screen.queryByTestId("bookings-card")).toBeNull();
+  });
+
+  it("offers questions about the open days and the bookings beside the plan", () => {
+    state.twoColumn = true;
+    show();
+    expect(
+      screen.getByText("8 days of this trip are still open."),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /^Ideas for Sun, Mar 21 to Sun, Mar 28$/,
+      }),
+    );
+    expect(router.push).toHaveBeenCalledWith({
+      pathname: "/trips/t1/chat",
+      params: { suggestedPrompt: "Suggest things to do on days 2 to 9." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open the chat" }));
+    expect(router.push).toHaveBeenLastCalledWith("/trips/t1/chat");
+
+    // One booking is already all of them: nothing more to see.
+    expect(screen.getAllByTestId("booking-row")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /^See all/ })).toBeNull();
+  });
+
+  it("shows the first four bookings beside the plan and opens the rest in their tab", () => {
+    state.twoColumn = true;
+    state.bookings = ["b1", "b2", "b3", "b4", "b5", "b6"].map((id) =>
+      create(BookingSchema, { id, type: BookingType.HOTEL, title: id }),
+    );
+    show();
+    expect(screen.getAllByTestId("booking-row")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "See all 6 bookings" }));
+    const tab = screen.getByRole("tab", { name: "Bookings, 6" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(tab);
+    expect(screen.queryByTestId("bookings-card")).toBeNull();
+    expect(screen.getAllByTestId("booking-row")).toHaveLength(6);
+  });
+
+  it("has no bookings card when nothing is booked", () => {
+    state.twoColumn = true;
+    state.bookings = [];
+    show();
+    expect(screen.getByTestId("ask-card")).toBeTruthy();
+    expect(screen.queryByTestId("bookings-card")).toBeNull();
+  });
+
+  it("offers a question for the first two runs of open days only", () => {
+    state.twoColumn = true;
+    const on = (dayNumber: number) =>
+      create(ItineraryDaySchema, {
+        dayNumber,
+        items: [
+          create(ItineraryItemSchema, {
+            id: `i${dayNumber}`,
+            type: "activity",
+            title: `Thing ${dayNumber}`,
+          }),
+        ],
+      });
+    state.itinerary = create(ItinerarySchema, { days: [on(1), on(3), on(5)] });
+    show();
+    expect(
+      screen.getByText("6 days of this trip are still open."),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("button", { name: /^Ideas for / })
+        .map((button) => button.textContent),
+    ).toEqual(["Ideas for Sun, Mar 21", "Ideas for Tue, Mar 23"]);
+  });
+
+  it("does not guess at open days while the plan is unread", () => {
+    state.twoColumn = true;
+    state.itinerary = undefined;
+    show();
+    expect(
+      screen.getByText("The chat knows your plan and your bookings."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Ideas for / })).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "What is still missing from this plan?",
+      }),
+    ).toBeTruthy();
   });
 
   it("holds the head count back while the members are loading", () => {

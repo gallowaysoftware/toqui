@@ -196,7 +196,6 @@
     "daysToGo_other": "{{count}} days to go",
     "dayOf": "Day {{day}} of {{total}}",
     "planInChat": "Plan in chat",
-    "bookingsCount": "Bookings ({{count}})",
     "route": "Route",
     "nights_one": "{{count}} night",
     "nights_other": "{{count}} nights",
@@ -213,7 +212,27 @@
     "ideasPromptDay": "Suggest things to do on day {{day}}.",
     "ideasPromptDays": "Suggest things to do on days {{first}} to {{last}}.",
     "unscheduled": "Not on a day yet",
-    "planUnavailable": "The plan for this trip could not be loaded."
+    "planUnavailable": "The plan for this trip could not be loaded.",
+    "addBooking": "Add booking",
+    "sections": "Trip sections",
+    "tabs": {
+      "itinerary": "Itinerary",
+      "bookings": "Bookings",
+      "map": "Map"
+    },
+    "manageBookings": "Manage bookings",
+    "bookingsUnavailable": "The bookings for this trip could not be loaded.",
+    "seeAllBookings": "See all {{count}} bookings",
+    "mapEmpty": "Nothing to put on the map yet.",
+    "ask": {
+      "title": "Ask about this trip",
+      "openDays_one": "One day of this trip is still open.",
+      "openDays_other": "{{count}} days of this trip are still open.",
+      "knows": "The chat knows your plan and your bookings.",
+      "ideasFor": "Ideas for {{dates}}",
+      "missing": "What is still missing from this plan?",
+      "button": "Open the chat"
+    }
   },
   "tripCreate": {
     "title": "New Trip",
