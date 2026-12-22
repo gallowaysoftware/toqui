@@ -7,7 +7,7 @@ import {
 } from "@gen/toqui/v1/trip_pb";
 import { HttpError } from "@/lib/hooks/useCollaborators";
 
-/** What `GET /shared/{token}` answers with, as far as the page reads it. */
+/** What `GET /shared/{token}` answers with. The server sends only what is read here. */
 type SharedTripBody = {
   trip?: {
     title?: string;

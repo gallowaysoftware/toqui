@@ -1,12 +1,17 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 // --- Public view endpoint tests ---
@@ -48,6 +53,157 @@ func TestSharedHandler_HandlePublicView_InvalidToken(t *testing.T) {
 
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected status %d, got %d", http.StatusNotFound, w.Code)
+	}
+}
+
+// Anyone with the link reads the whole answer, so a field is added to it only
+// when the shared page (lib/sharedTrip.ts) starts showing it.
+func TestSharedTripResponse_HoldsOnlyWhatThePageReads(t *testing.T) {
+	day := func(y int, m time.Month, d int) pgtype.Date {
+		return pgtype.Date{Time: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), Valid: true}
+	}
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+	tr := &dbgen.Trip{
+		ID:                   uuid.New(),
+		UserID:               uuid.New(),
+		Title:                "Mexico",
+		Description:          text("Two weeks"),
+		Status:               "active",
+		StartDate:            day(2027, 2, 1),
+		EndDate:              day(2027, 2, 14),
+		DestinationCountry:   text("MX"),
+		ShareToken:           text("thelinkitself"),
+		DestinationCountries: []string{"MX", "GT"},
+		BudgetCents:          pgtype.Int8{Int64: 500000, Valid: true},
+		Currency:             text("CAD"),
+		Notes:                text("private notes"),
+		CoverImageUrl:        text("https://example.com/cover.jpg"),
+		Timezone:             text("America/Mexico_City"),
+	}
+	items := []dbgen.ItineraryItem{{
+		ID:                 uuid.New(),
+		TripID:             tr.ID,
+		DayNumber:          pgtype.Int4{Int32: 1, Valid: true},
+		OrderInDay:         pgtype.Int4{Int32: 0, Valid: true},
+		Type:               text("flight"),
+		Title:              text("Flight out"),
+		Description:        text("Morning"),
+		EstimatedCostCents: pgtype.Int8{Int64: 42000, Valid: true},
+		CostCurrency:       text("CAD"),
+	}}
+	asIs := func(s string) string { return s }
+
+	got, err := json.Marshal(sharedTripResponse{
+		Trip:      buildSharedTripInfo(tr, asIs),
+		Itinerary: buildSharedItinerary(items, asIs),
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	const want = `{"trip":{"title":"Mexico","description":"Two weeks","destination_country":"MX","start_date":"2027-02-01","end_date":"2027-02-14"},` +
+		`"itinerary":[{"day_number":1,"items":[{"title":"Flight out","type":"flight","description":"Morning"}]}]}`
+	if string(got) != want {
+		t.Errorf("public answer:\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestSharedTripResponse_EveryTextPassesTheRedactor(t *testing.T) {
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+	tr := &dbgen.Trip{Title: "a", Description: text("b"), DestinationCountry: text("c")}
+	items := []dbgen.ItineraryItem{{Title: text("d"), Type: text("e"), Description: text("f")}}
+	var seen []string
+	record := func(s string) string {
+		seen = append(seen, s)
+		return "x"
+	}
+
+	got, err := json.Marshal(sharedTripResponse{
+		Trip:      buildSharedTripInfo(tr, record),
+		Itinerary: buildSharedItinerary(items, record),
+	})
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if strings.Join(seen, "") != "abcdef" {
+		t.Errorf("redactor saw %q, want every text of the trip and its plan", seen)
+	}
+	const want = `{"trip":{"title":"x","description":"x","destination_country":"x"},"itinerary":[{"day_number":0,"items":[{"title":"x","type":"x","description":"x"}]}]}`
+	if string(got) != want {
+		t.Errorf("public answer:\n got %s\nwant %s", got, want)
+	}
+}
+
+// --- Sharing status endpoint tests ---
+
+func TestSharedHandler_HandleStatus_MethodNotAllowed(t *testing.T) {
+	handler := &SharedHandler{}
+
+	w := httptest.NewRecorder()
+	handler.HandleStatus(w, httptest.NewRequest(http.MethodDelete, "/api/trips/share", nil))
+
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("expected status %d, got %d", http.StatusMethodNotAllowed, w.Code)
+	}
+}
+
+func TestSharedHandler_HandleStatus_MissingAuth(t *testing.T) {
+	handler := &SharedHandler{authSvc: newTestAuthService()}
+
+	w := httptest.NewRecorder()
+	handler.HandleStatus(w, httptest.NewRequest(http.MethodGet, "/api/trips/share?trip_id="+uuid.NewString(), nil))
+
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("expected status %d, got %d", http.StatusUnauthorized, w.Code)
+	}
+}
+
+func TestSharedHandler_HandleStatus_InvalidTripID(t *testing.T) {
+	authSvc := newTestAuthService()
+	handler := &SharedHandler{authSvc: authSvc}
+	token, err := authSvc.GenerateAccessToken(mustNewUUID(t))
+	if err != nil {
+		t.Fatalf("generate token: %v", err)
+	}
+
+	for _, query := range []string{"", "?trip_id=", "?trip_id=not-a-uuid"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/trips/share"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.HandleStatus(w, req)
+
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%q: expected status %d, got %d", query, http.StatusBadRequest, w.Code)
+		}
+	}
+}
+
+// One path, two methods: each must reach its own handler, and nothing else gets in.
+func TestSharedHandler_HandleShare_RoutesByMethod(t *testing.T) {
+	authSvc := newTestAuthService()
+	handler := &SharedHandler{authSvc: authSvc}
+	token, err := authSvc.GenerateAccessToken(mustNewUUID(t))
+	if err != nil {
+		t.Fatalf("generate token: %v", err)
+	}
+
+	for _, tc := range []struct {
+		method, target, body, wantBody string
+		want                           int
+	}{
+		// A GET reads its trip from the query, a POST from the body.
+		{http.MethodGet, "/api/trips/share?trip_id=not-a-uuid", "", "invalid trip_id", http.StatusBadRequest},
+		{http.MethodPost, "/api/trips/share?trip_id=" + uuid.NewString(), "not json", "invalid request body", http.StatusBadRequest},
+		{http.MethodDelete, "/api/trips/share", "", "method not allowed", http.StatusMethodNotAllowed},
+		{http.MethodPut, "/api/trips/share", "", "method not allowed", http.StatusMethodNotAllowed},
+	} {
+		req := httptest.NewRequest(tc.method, tc.target, strings.NewReader(tc.body))
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		handler.HandleShare(w, req)
+
+		if w.Code != tc.want || strings.TrimSpace(w.Body.String()) != tc.wantBody {
+			t.Errorf("%s %s: got %d %q, want %d %q", tc.method, tc.target, w.Code, w.Body.String(), tc.want, tc.wantBody)
+		}
 	}
 }
 

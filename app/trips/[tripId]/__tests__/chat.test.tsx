@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import "@/lib/i18n";
 
@@ -15,7 +15,10 @@ const chat = {
   isHistoryLoaded: false,
   historyError: null as string | null,
   lastFailedMessage: null as { content: string } | null,
+  toolActivity: null as { toolName: string; status: string } | null,
 };
+const trip = { id: "t1", title: "Mexico", userId: "u1" };
+const share = vi.fn((_tripId: string, _title: string) => Promise.resolve());
 const network = { isConnected: true };
 
 vi.mock("expo-router", () => ({
@@ -49,7 +52,6 @@ vi.mock("@/lib/hooks/useChat", () => ({
     isLoadingMore: false,
     hasMoreHistory: false,
     activePersona: null,
-    toolActivity: null,
     sendMessage: stableSend,
     abortStream: vi.fn(),
     loadMoreHistory: vi.fn(),
@@ -58,7 +60,13 @@ vi.mock("@/lib/hooks/useChat", () => ({
   }),
 }));
 vi.mock("@/lib/hooks/useTrips", () => ({
-  useTrip: () => ({ trip: { id: "t1", title: "Mexico" } }),
+  useTrip: () => ({ trip }),
+}));
+vi.mock("@/lib/hooks/useTripSharing", () => ({
+  useShareTrip: (tripId: string, title: string) => ({
+    share: () => share(tripId, title),
+    isSharing: false,
+  }),
 }));
 vi.mock("@/lib/offline", () => ({
   useOfflineTrip: () => ({ bundle: null, hasCachedData: false }),
@@ -93,6 +101,8 @@ beforeEach(() => {
   chat.isLoadingHistory = false;
   chat.historyError = null;
   chat.lastFailedMessage = null;
+  chat.toolActivity = null;
+  trip.userId = "u1";
   network.isConnected = true;
 });
 
@@ -186,6 +196,33 @@ describe("trip chat", () => {
     expect(screen.getByText("Message failed to send")).toBeTruthy();
     screen.getByRole("button", { name: "Retry sending the message" }).click();
     expect(sendMessage).toHaveBeenCalledWith("Hello", undefined);
+  });
+
+  describe("once the assistant has written a plan", () => {
+    const planWritten = async () => {
+      chat.toolActivity = {
+        toolName: "create_itinerary_items",
+        status: "done",
+      };
+      await act(async () => {
+        render(createElement(ChatScreen));
+      });
+    };
+
+    it("offers the owner to share it, through the flow that asks first, and offers once", async () => {
+      await planWritten();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+      });
+      expect(share).toHaveBeenCalledWith("t1", "Mexico");
+      expect(screen.queryByTestId("share-prompt-card")).toBeNull();
+    });
+
+    it("offers it to nobody else: only the owner can share a trip", async () => {
+      trip.userId = "someone-else";
+      await planWritten();
+      expect(screen.queryByTestId("share-prompt-card")).toBeNull();
+    });
   });
 
   it("says messages cannot be sent while offline", () => {

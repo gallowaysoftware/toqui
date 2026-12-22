@@ -568,8 +568,8 @@ func main() {
 	})
 
 	// Shared trip routes
-	mux.HandleFunc("/api/trips/share", sharedHandler.HandleEnable)    // POST — enable sharing (auth)
-	mux.HandleFunc("/api/trips/unshare", sharedHandler.HandleDisable) // POST — disable sharing (auth)
+	mux.HandleFunc("/api/trips/share", sharedHandler.HandleShare)     // GET — is it shared; POST — share it (auth, owner)
+	mux.HandleFunc("/api/trips/unshare", sharedHandler.HandleDisable) // POST — stop sharing (auth, owner)
 	mux.HandleFunc("/shared/", sharedHandler.HandlePublicView)        // GET — public view (no auth)
 
 	mux.Handle(toquiv1connect.NewAuthServiceHandler(authHandler, interceptors))

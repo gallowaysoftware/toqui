@@ -64,7 +64,8 @@ WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 DELETE FROM trips WHERE id = $1 AND user_id = $2;
 
 -- name: EnableTripSharing :one
-UPDATE trips SET share_token = sqlc.arg(share_token), updated_at = NOW()
+-- A trip already shared keeps its token: asking again must not break the link passed around.
+UPDATE trips SET share_token = COALESCE(share_token, sqlc.arg(share_token)), updated_at = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
 

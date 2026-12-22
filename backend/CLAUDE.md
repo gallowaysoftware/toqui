@@ -551,7 +551,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 ### Public (no auth)
 - `GET /api/guides`, `GET /api/guides/{slug}` — destination guides
 - `GET /api/destinations/search` — destination autocomplete
-- `GET /shared/{token}` — public shared-trip view. Every title and note it sends passes through `confirmationRedactor` (`shared_redact.go`) first, which blanks the confirmation codes of the trip's bookings (four letters and digits or more, in any case, with or without spaces and dashes) and drops the booking import's "(confirmation: …" note. It is a text search with stated limits (see the file), not a guarantee about free text
+- `GET /shared/{token}` — public shared-trip view; 404 once the owner stops sharing. It answers with what the shared page reads (`lib/sharedTrip.ts`) and nothing else: the trip's `title`, `description`, `destination_country`, `start_date` and `end_date`, and each plan item's `title`, `type` and `description` by `day_number`. No bookings, status, budget or ids; a field is added only when the page starts showing it (`TestSharedView_SendsOnlyWhatThePageReads` pins the list). Every text it sends passes through `confirmationRedactor` (`shared_redact.go`) first, which blanks the confirmation codes of the trip's bookings (four letters and digits or more, in any case, with or without spaces and dashes) and drops the booking import's "(confirmation: …" note. It is a text search with stated limits (see the file), not a guarantee about free text
 - `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` — deep linking
 
 ### Authenticated REST
@@ -559,7 +559,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 - `GET|PUT /api/preferences` — user preferences (fed into chat context)
 - `GET /api/search/itinerary`, `GET /api/search/bookings` — cross-trip search
 - `GET /api/export/{...}` — GDPR data export download
-- `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing
+- `GET /api/trips/share?trip_id=`, `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing, for the trip's owner only (anyone else gets 404, as for a trip that does not exist). GET answers `{shared, share_token}`; POST share makes the link, or returns the one the trip already has, so asking twice never breaks a link in use; POST unshare clears the token, and sharing again makes a new one
 - `POST /api/trips/accept-invite`, `POST /api/trips/{id}/invite`, `GET /api/trips/{id}/collaborators`, `DELETE /api/trips/{id}/collaborators/{userId}` — collaboration (invite emails via Resend when configured)
 - `GET /api/trips/{id}/export/ical`, `GET /api/trips/{id}/export/pdf` — itinerary exports
 - `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + the asker's own bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`; `no-store`, since one address answers each person differently)

@@ -3,6 +3,7 @@ package trip
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -810,7 +811,7 @@ func TestEnableSharing_TokenIsAlphanumericAndPersisted(t *testing.T) {
 				t.Errorf("params: got %+v", arg)
 			}
 			captured = arg.ShareToken
-			return dbgen.Trip{}, nil
+			return dbgen.Trip{ShareToken: arg.ShareToken}, nil
 		},
 	}
 	svc := newTestService(t, q)
@@ -823,6 +824,56 @@ func TestEnableSharing_TokenIsAlphanumericAndPersisted(t *testing.T) {
 	}
 	if !captured.Valid || captured.String != token {
 		t.Errorf("persisted token mismatch: got %+v, want %q", captured, token)
+	}
+}
+
+// The link in use is the one the row holds, not the one just made for it.
+func TestEnableSharing_ReturnsTheTokenTheTripAlreadyHas(t *testing.T) {
+	q := &stubQueries{tb: t,
+		enableTripSharingFn: func(_ context.Context, _ dbgen.EnableTripSharingParams) (dbgen.Trip, error) {
+			return dbgen.Trip{ShareToken: pgtype.Text{String: "alreadyOutThere", Valid: true}}, nil
+		},
+	}
+	token, err := newTestService(t, q).EnableSharing(context.Background(), uuid.New(), uuid.New())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if token != "alreadyOutThere" {
+		t.Errorf("token = %q, want the trip's own", token)
+	}
+}
+
+func TestShareToken_ReadsTheOwnersTrip(t *testing.T) {
+	userID, tripID := uuid.New(), uuid.New()
+	stored := pgtype.Text{}
+	q := &stubQueries{tb: t,
+		getTripByIDFn: func(_ context.Context, arg dbgen.GetTripByIDParams) (dbgen.Trip, error) {
+			if arg.ID != tripID || arg.UserID != userID {
+				t.Errorf("params: got %+v", arg)
+			}
+			return dbgen.Trip{ShareToken: stored}, nil
+		},
+	}
+	svc := newTestService(t, q)
+
+	if token, err := svc.ShareToken(context.Background(), userID, tripID); err != nil || token != "" {
+		t.Errorf("unshared trip: token %q, err %v", token, err)
+	}
+	stored = pgtype.Text{String: "abc123", Valid: true}
+	if token, err := svc.ShareToken(context.Background(), userID, tripID); err != nil || token != "abc123" {
+		t.Errorf("shared trip: token %q, err %v", token, err)
+	}
+}
+
+func TestShareToken_SomeoneElsesTripIsNoRows(t *testing.T) {
+	q := &stubQueries{tb: t,
+		getTripByIDFn: func(_ context.Context, _ dbgen.GetTripByIDParams) (dbgen.Trip, error) {
+			return dbgen.Trip{}, pgx.ErrNoRows
+		},
+	}
+	_, err := newTestService(t, q).ShareToken(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("err = %v, want it to wrap pgx.ErrNoRows", err)
 	}
 }
 
@@ -846,8 +897,24 @@ func TestDisableSharing_HappyPath(t *testing.T) {
 		},
 	}
 	svc := newTestService(t, q)
-	if err := svc.DisableSharing(context.Background(), uuid.New(), uuid.New()); err != nil {
+	userID, tripID := uuid.New(), uuid.New()
+	if err := svc.DisableSharing(context.Background(), userID, tripID); err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if want := []dbgen.DisableTripSharingParams{{ID: tripID, UserID: userID}}; !reflect.DeepEqual(q.disableSharingCalls, want) {
+		t.Errorf("calls = %+v, want %+v", q.disableSharingCalls, want)
+	}
+}
+
+func TestDisableSharing_SomeoneElsesTripIsNoRows(t *testing.T) {
+	q := &stubQueries{tb: t,
+		disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (dbgen.Trip, error) {
+			return dbgen.Trip{}, pgx.ErrNoRows
+		},
+	}
+	err := newTestService(t, q).DisableSharing(context.Background(), uuid.New(), uuid.New())
+	if !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("err = %v, want it to wrap pgx.ErrNoRows", err)
 	}
 }
 

@@ -17,8 +17,8 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
-// SharedHandler serves the public shared trip endpoint and authenticated
-// enable/disable sharing endpoints.
+// SharedHandler serves the public shared trip endpoint and the owner's
+// endpoints that read, enable and disable sharing.
 type SharedHandler struct {
 	tripSvc     *trip.Service
 	bookingSvc  *booking.Service
@@ -35,7 +35,8 @@ func NewSharedHandler(tripSvc *trip.Service, authSvc *auth.Service, frontendURL 
 	}
 }
 
-// WithBookingService configures the shared handler to include bookings in shared views.
+// WithBookingService gives the handler the trip's confirmation codes to
+// blank in the public view. Without it only the import's note is dropped.
 func (h *SharedHandler) WithBookingService(svc *booking.Service) *SharedHandler {
 	h.bookingSvc = svc
 	return h
@@ -43,32 +44,19 @@ func (h *SharedHandler) WithBookingService(svc *booking.Service) *SharedHandler 
 
 // --- JSON response types ---
 
+// The public answer holds what the shared page shows (lib/sharedTrip.ts) and
+// nothing else: anyone with the link reads all of it, shown or not.
 type sharedTripResponse struct {
 	Trip      sharedTripInfo       `json:"trip"`
 	Itinerary []sharedItineraryDay `json:"itinerary"`
-	Bookings  []sharedBooking      `json:"bookings,omitempty"`
-}
-
-type sharedBooking struct {
-	Type      string `json:"type"`
-	Title     string `json:"title"`
-	Provider  string `json:"provider,omitempty"`
-	StartTime string `json:"start_time,omitempty"`
-	EndTime   string `json:"end_time,omitempty"`
-	// NOTE: ConfirmationCode deliberately excluded — it's sensitive
-	// (can be used to modify/cancel reservations with providers).
 }
 
 type sharedTripInfo struct {
-	Title                string   `json:"title"`
-	Description          string   `json:"description,omitempty"`
-	DestinationCountry   string   `json:"destination_country,omitempty"`
-	DestinationCountries []string `json:"destination_countries,omitempty"`
-	Status               string   `json:"status"`
-	StartDate            string   `json:"start_date,omitempty"`
-	EndDate              string   `json:"end_date,omitempty"`
-	BudgetCents          *int64   `json:"budget_cents,omitempty"`
-	Currency             string   `json:"currency,omitempty"`
+	Title              string `json:"title"`
+	Description        string `json:"description,omitempty"`
+	DestinationCountry string `json:"destination_country,omitempty"`
+	StartDate          string `json:"start_date,omitempty"`
+	EndDate            string `json:"end_date,omitempty"`
 }
 
 type sharedItineraryDay struct {
@@ -93,6 +81,11 @@ type enableSharingResponse struct {
 
 type disableSharingRequest struct {
 	TripID string `json:"trip_id"`
+}
+
+type sharingStatusResponse struct {
+	Shared     bool   `json:"shared"`
+	ShareToken string `json:"share_token,omitempty"`
 }
 
 // HandlePublicView handles GET /shared/{token} — returns trip + itinerary (no auth).
@@ -129,21 +122,8 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Fetch bookings for the shared view (best-effort — omit on error).
-	var listed []dbgen.Booking
-	if h.bookingSvc != nil {
-		bookings, err := h.bookingSvc.ListByTrip(ctx, t.UserID, t.ID)
-		if err != nil {
-			slog.Warn("get bookings for shared trip failed", "trip_id", t.ID, "error", err)
-		} else {
-			listed = bookings
-		}
-	}
-
 	// Whoever holds a confirmation code can change or cancel the booking, and
 	// a link gets passed around: no answer is better than an unchecked one.
-	// Read after the list, and with the list's own codes, so a booking added
-	// or deleted between the two reads is not sent with a code unknown here.
 	var codes []string
 	if h.bookingSvc != nil {
 		codes, err = h.bookingSvc.ConfirmationCodesByTrip(ctx, t.ID)
@@ -152,9 +132,6 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
 		}
-	}
-	for _, b := range listed {
-		codes = append(codes, b.ConfirmationCode.String)
 	}
 	redact, err := confirmationRedactor(codes)
 	if err != nil {
@@ -173,7 +150,6 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 	resp := sharedTripResponse{
 		Trip:      buildSharedTripInfo(t, public),
 		Itinerary: buildSharedItinerary(items, public),
-		Bookings:  buildSharedBookings(listed, public),
 	}
 
 	if ctx.Err() != nil {
@@ -186,7 +162,60 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-// HandleEnable handles POST /api/trips/share — enables sharing (authenticated).
+// HandleShare handles /api/trips/share: GET reads whether the trip is shared,
+// POST shares it.
+func (h *SharedHandler) HandleShare(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		h.HandleStatus(w, r)
+		return
+	}
+	h.HandleEnable(w, r)
+}
+
+// HandleStatus handles GET /api/trips/share?trip_id= — whether the caller's
+// own trip is shared, and the token of its link if so.
+func (h *SharedHandler) HandleStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	userID, ok := h.authenticateRequest(r)
+	if !ok {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	tripID, err := uuid.Parse(r.URL.Query().Get("trip_id"))
+	if err != nil {
+		http.Error(w, "invalid trip_id", http.StatusBadRequest)
+		return
+	}
+
+	token, err := h.tripSvc.ShareToken(r.Context(), userID, tripID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.Error(w, "trip not found", http.StatusNotFound)
+			return
+		}
+		slog.Error("get sharing status failed", "user_id", userID, "trip_id", tripID, "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	// The token is the whole of the link's secret.
+	w.Header().Set("Cache-Control", "private, no-store")
+	if err := json.NewEncoder(w).Encode(sharingStatusResponse{
+		Shared:     token != "",
+		ShareToken: token,
+	}); err != nil {
+		slog.Error("failed to encode sharing status response", "error", err)
+	}
+}
+
+// HandleEnable handles POST /api/trips/share — shares the caller's own trip
+// and answers with its link. A trip already shared keeps the link it has.
 func (h *SharedHandler) HandleEnable(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -234,7 +263,8 @@ func (h *SharedHandler) HandleEnable(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// HandleDisable handles POST /api/trips/unshare — disables sharing (authenticated).
+// HandleDisable handles POST /api/trips/unshare — takes the link off the
+// caller's own trip, after which its old address answers 404.
 func (h *SharedHandler) HandleDisable(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -286,30 +316,19 @@ func (h *SharedHandler) authenticateRequest(r *http.Request) (uuid.UUID, bool) {
 
 // buildSharedTripInfo converts a dbgen.Trip to the public-safe response format.
 func buildSharedTripInfo(t *dbgen.Trip, public func(string) string) sharedTripInfo {
-	info := sharedTripInfo{
-		Title:  public(t.Title),
-		Status: t.Status,
-	}
+	info := sharedTripInfo{Title: public(t.Title)}
 	if t.Description.Valid {
 		info.Description = public(t.Description.String)
 	}
+	// A code where the assistant placed the trip, else whatever was typed.
 	if t.DestinationCountry.Valid {
-		info.DestinationCountry = t.DestinationCountry.String
-	}
-	if len(t.DestinationCountries) > 0 {
-		info.DestinationCountries = t.DestinationCountries
+		info.DestinationCountry = public(t.DestinationCountry.String)
 	}
 	if t.StartDate.Valid {
 		info.StartDate = t.StartDate.Time.Format("2006-01-02")
 	}
 	if t.EndDate.Valid {
 		info.EndDate = t.EndDate.Time.Format("2006-01-02")
-	}
-	if t.BudgetCents.Valid {
-		info.BudgetCents = &t.BudgetCents.Int64
-	}
-	if t.Currency.Valid && t.Currency.String != "" {
-		info.Currency = t.Currency.String
 	}
 	return info
 }
@@ -340,7 +359,7 @@ func buildSharedItinerary(items []dbgen.ItineraryItem, public func(string) strin
 			si.Title = public(item.Title.String)
 		}
 		if item.Type.Valid {
-			si.Type = item.Type.String
+			si.Type = public(item.Type.String)
 		}
 		if item.Description.Valid {
 			si.Description = public(item.Description.String)
@@ -352,29 +371,6 @@ func buildSharedItinerary(items []dbgen.ItineraryItem, public func(string) strin
 	result := make([]sharedItineraryDay, 0, len(dayOrder))
 	for _, dayNum := range dayOrder {
 		result = append(result, *dayMap[dayNum])
-	}
-	return result
-}
-
-// buildSharedBookings converts DB bookings to the public-safe response format.
-// No raw_source, no user_id — just the essential booking info for display.
-func buildSharedBookings(bookings []dbgen.Booking, public func(string) string) []sharedBooking {
-	result := make([]sharedBooking, 0, len(bookings))
-	for _, b := range bookings {
-		sb := sharedBooking{
-			Type:  b.Type,
-			Title: public(b.Title),
-		}
-		if b.Provider.Valid {
-			sb.Provider = public(b.Provider.String)
-		}
-		if b.StartTime.Valid {
-			sb.StartTime = b.StartTime.Time.Format("2006-01-02T15:04:05Z")
-		}
-		if b.EndTime.Valid {
-			sb.EndTime = b.EndTime.Time.Format("2006-01-02T15:04:05Z")
-		}
-		result = append(result, sb)
 	}
 	return result
 }
