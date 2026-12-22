@@ -1,7 +1,7 @@
-import { Pressable, StyleSheet, ScrollView } from "react-native";
-import { Text } from "@/components/ui/Text";
+import { View, StyleSheet } from "react-native";
 import type { LucideIcon } from "lucide-react-native";
-import { useTheme } from "@/lib/theme";
+import { Chip } from "@/components/ui/Chip";
+import { space } from "@/lib/design";
 
 interface Suggestion {
   key: string;
@@ -14,50 +14,24 @@ interface SuggestionChipsProps {
   onSelect: (label: string) => void;
 }
 
-export function SuggestionChips({ suggestions, onSelect }: SuggestionChipsProps) {
-  const { colors } = useTheme();
-
-  const styles = StyleSheet.create({
-    // A horizontal ScrollView grows along its parent's main axis by default,
-    // which in a column stretches every chip to the parent's full height.
-    scroll: { flexGrow: 0, alignSelf: "stretch" },
-    row: { flexDirection: "row", gap: 8, paddingHorizontal: 16, flexGrow: 1, justifyContent: "center" },
-    chip: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.accent,
-      borderRadius: 20,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-    },
-    text: { fontSize: 13, color: colors.accent, fontWeight: "500" },
-    chipFocused: {
-      outlineWidth: 2,
-      outlineColor: colors.accent,
-      outlineStyle: "solid",
-    },
-  });
-
+export function SuggestionChips({
+  suggestions,
+  onSelect,
+}: SuggestionChipsProps) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={styles.scroll}
-      contentContainerStyle={styles.row}
-    >
+    <View style={styles.row}>
       {suggestions.map(({ key, icon: Icon, label }) => (
-        <Pressable
+        <Chip
           key={key}
-          style={styles.chip}
+          label={label}
           onPress={() => onSelect(label)}
-        >
-          <Icon color={colors.accent} size={14} />
-          <Text style={styles.text}>{label}</Text>
-        </Pressable>
+          icon={(color) => <Icon color={color} size={16} />}
+        />
       ))}
-    </ScrollView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+});

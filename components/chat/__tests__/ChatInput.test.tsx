@@ -1,10 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ChatInput } from "../ChatInput";
+import "@/lib/i18n";
 
 // Mock lucide icons to avoid SVG rendering issues in jsdom
 vi.mock("lucide-react-native", () => ({
-  Send: () => <span data-testid="send-icon" />,
+  ArrowRight: () => <span data-testid="send-icon" />,
   Paperclip: () => <span data-testid="paperclip-icon" />,
   X: () => <span data-testid="x-icon" />,
   Flag: () => null,
@@ -25,6 +26,8 @@ vi.mock("@/lib/theme", () => ({
       accent: "#BF4028",
       accentSoft: "#fef3f0",
       error: "#c81e1e",
+      onAccent: "#fff",
+      borderStrong: "#bbb",
     },
   }),
 }));
@@ -35,7 +38,7 @@ describe("ChatInput", () => {
       const onSend = vi.fn();
       render(<ChatInput onSend={onSend} />);
 
-      const input = screen.getByPlaceholderText("Type a message...");
+      const input = screen.getByPlaceholderText("Message");
       fireEvent.change(input, { target: { value: "  Hello world  " } });
 
       const button = screen.getByRole("button", { name: "Send" });
@@ -49,7 +52,7 @@ describe("ChatInput", () => {
       const onSend = vi.fn();
       render(<ChatInput onSend={onSend} />);
 
-      const input = screen.getByPlaceholderText("Type a message...") as HTMLInputElement;
+      const input = screen.getByPlaceholderText("Message") as HTMLInputElement;
       fireEvent.change(input, { target: { value: "Hello" } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -68,7 +71,7 @@ describe("ChatInput", () => {
       const onSend = vi.fn();
       render(<ChatInput onSend={onSend} />);
 
-      const input = screen.getByPlaceholderText("Type a message...");
+      const input = screen.getByPlaceholderText("Message");
       fireEvent.change(input, { target: { value: "   \t\n  " } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -81,7 +84,7 @@ describe("ChatInput", () => {
       const onSend = vi.fn();
       render(<ChatInput onSend={onSend} disabled />);
 
-      const input = screen.getByPlaceholderText("Type a message...");
+      const input = screen.getByPlaceholderText("Message");
       fireEvent.change(input, { target: { value: "Hello" } });
       fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
@@ -104,7 +107,7 @@ describe("ChatInput", () => {
   describe("placeholder", () => {
     it("uses default placeholder text", () => {
       render(<ChatInput onSend={vi.fn()} />);
-      expect(screen.getByPlaceholderText("Type a message...")).toBeInTheDocument();
+      expect(screen.getByPlaceholderText("Message")).toBeInTheDocument();
     });
 
     it("uses custom placeholder when provided", () => {
@@ -116,7 +119,7 @@ describe("ChatInput", () => {
   describe("max length", () => {
     it("enforces maxLength of 10000 on the input", () => {
       render(<ChatInput onSend={vi.fn()} />);
-      const input = screen.getByPlaceholderText("Type a message...") as HTMLInputElement;
+      const input = screen.getByPlaceholderText("Message") as HTMLInputElement;
       expect(input.maxLength).toBe(10000);
     });
   });

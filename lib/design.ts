@@ -35,4 +35,7 @@ export const WIDE_BREAKPOINT = 900;
 
 export const CONTENT_MAX_WIDTH = 1140;
 
+/** The widest a column of running text gets: a conversation, an article. */
+export const READING_WIDTH = 760;
+
 export const RAIL_WIDTH = 232;

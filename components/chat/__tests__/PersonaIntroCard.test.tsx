@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { PersonaIntroCard } from "../PersonaIntroCard";
+import "@/lib/i18n";
 import type { PersonaIntroData } from "@/lib/hooks/useChat";
 
 // ---------------------------------------------------------------------------

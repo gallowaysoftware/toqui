@@ -19,9 +19,6 @@ export interface ThemeColors {
   successBg: string;
   userBubble: string;
   userBubbleText: string;
-  assistantBubble: string;
-  assistantBubbleText: string;
-  assistantBubbleBorder: string;
   info: string;
   infoBg: string;
   infoBorder: string;
@@ -62,9 +59,6 @@ const lightColors: ThemeColors = {
   successBg: "#e1efed",
   userBubble: "#0e1b1a",
   userBubbleText: "#ffffff",
-  assistantBubble: "#ffffff",
-  assistantBubbleText: "#0e1b1a",
-  assistantBubbleBorder: "#dce2e0",
   info: "#1d4f91",
   infoBg: "#e6eef8",
   infoBorder: "#b9cde6",
@@ -102,9 +96,6 @@ const darkColors: ThemeColors = {
   successBg: "#12302d",
   userBubble: "#2a4541",
   userBubbleText: "#e9efed",
-  assistantBubble: "#14201f",
-  assistantBubbleText: "#e9efed",
-  assistantBubbleBorder: "#24322f",
   info: "#8ab8f0",
   infoBg: "#132238",
   infoBorder: "#1f3a5c",

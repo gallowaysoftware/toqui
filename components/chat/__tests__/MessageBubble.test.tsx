@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MessageBubble } from "../MessageBubble";
+import "@/lib/i18n";
 import type { ChatMessage } from "@/lib/hooks/useChat";
 
 /** Normalize hex (#rrggbb) to rgb(r, g, b) for comparison with computed styles */
@@ -36,9 +37,6 @@ const mockColors = vi.hoisted(() => ({
   successBg: "#f0fdf4",
   userBubble: "#e8654a",
   userBubbleText: "#ffffff",
-  assistantBubble: "#ffffff",
-  assistantBubbleText: "#1f2937",
-  assistantBubbleBorder: "#e5e7eb",
   inputBg: "#ffffff",
   inputBorder: "#d1d5db",
 }));
@@ -94,15 +92,26 @@ describe("MessageBubble", () => {
       expectBgColor(bubble, mockColors.userBubble);
     });
 
-    it("renders user avatar with initials when showAvatar is true", () => {
-      render(<MessageBubble message={makeMessage({ role: "user", content: "hi" })} showAvatar />);
-      // "Test User" -> initials "TU" via MemberAvatar (first + last initial)
-      expect(screen.getByText("TU")).toBeInTheDocument();
+    it("shows no avatar beside the reader's own message", () => {
+      render(<MessageBubble message={makeMessage({ role: "user", content: "hi" })} />);
+      expect(screen.queryByText("TU")).toBeNull();
+      expect(screen.getByLabelText("Your message")).toBeInTheDocument();
     });
 
-    it("does not render avatar initial when showAvatar is false", () => {
-      render(<MessageBubble message={makeMessage({ role: "user", content: "hi" })} showAvatar={false} />);
-      expect(screen.queryByText("TU")).toBeNull();
+    it("names and pictures another traveller on a shared trip", () => {
+      const other = makeMessage({
+        role: "user",
+        content: "hi",
+        senderUserId: "u2",
+        senderName: "Ana Lima",
+        senderEmail: "ana@example.com",
+      });
+      const { rerender } = render(<MessageBubble message={other} />);
+      expect(screen.getByText("Ana Lima")).toBeInTheDocument();
+      expect(screen.getByText("AL")).toBeInTheDocument();
+      expect(screen.getByLabelText("Ana Lima says")).toBeInTheDocument();
+      rerender(<MessageBubble message={other} showSpeaker={false} />);
+      expect(screen.queryByText("AL")).toBeNull();
     });
   });
 
@@ -116,18 +125,26 @@ describe("MessageBubble", () => {
       expect(md.textContent).toBe("**Bold** text");
     });
 
-    it("applies assistant bubble background and border", () => {
+    it("sets the assistant's words on the page, not in a box", () => {
       render(<MessageBubble message={makeMessage({ role: "assistant", content: "hi" })} />);
-      // Find markdown container and walk up to the bubble (the View with assistant bg)
       const md = screen.getByTestId("markdown-content");
-      const bubble = md.parentElement as HTMLElement;
-      expectBgColor(bubble, mockColors.assistantBubble);
-      // RN web may split borderColor into individual sides
-      const hasBorder =
-        bubble.style.borderColor === mockColors.assistantBubbleBorder ||
-        bubble.style.borderColor === hexToRgb(mockColors.assistantBubbleBorder) ||
-        bubble.style.borderTopColor !== "";
-      expect(hasBorder).toBe(true);
+      expect((md.parentElement as HTMLElement).style.backgroundColor).toBe("");
+      expect(screen.queryByTestId("message-error")).toBeNull();
+    });
+
+    it("labels what the assistant wrote as AI-generated", () => {
+      render(<MessageBubble message={makeMessage({ role: "assistant", content: "hi" })} />);
+      expect(
+        screen.getByText("AI-generated · verify details independently"),
+      ).toBeInTheDocument();
+    });
+
+    it("names the speaker only on the first of a run of messages", () => {
+      const message = makeMessage({ role: "assistant", content: "hi" });
+      const { rerender } = render(<MessageBubble message={message} />);
+      expect(screen.getByText("Toqui")).toBeInTheDocument();
+      rerender(<MessageBubble message={message} showSpeaker={false} />);
+      expect(screen.queryByText("Toqui")).toBeNull();
     });
   });
 
@@ -194,7 +211,7 @@ describe("MessageBubble", () => {
       expect(screen.queryByText("Guide")).toBeNull();
     });
 
-    it("uses colorFromString fallback when personaAccentColor is undefined", () => {
+    it("marks a persona with the accent colour when it has none of its own", () => {
       render(
         <MessageBubble
           message={makeMessage({
@@ -205,13 +222,11 @@ describe("MessageBubble", () => {
           })}
         />,
       );
-      // Avatar initial "G" should be present
-      expect(screen.getByText("G")).toBeInTheDocument();
-      // Speaker label shows persona name
       expect(screen.getByText("Guide")).toBeInTheDocument();
+      expectBgColor(screen.getByTestId("speaker-dot"), mockColors.accent);
     });
 
-    it("uses personaAccentColor when provided", () => {
+    it("marks a persona with its own colour when it has one", () => {
       render(
         <MessageBubble
           message={makeMessage({
@@ -222,12 +237,8 @@ describe("MessageBubble", () => {
           })}
         />,
       );
-      // Avatar initial "G" and speaker label both present
-      expect(screen.getByText("G")).toBeInTheDocument();
       expect(screen.getByText("Guide")).toBeInTheDocument();
-      // The avatar element has the specified accent color
-      const avatarEl = screen.getByText("G").parentElement as HTMLElement;
-      expectBgColor(avatarEl, "#00ff00");
+      expectBgColor(screen.getByTestId("speaker-dot"), "#00ff00");
     });
   });
 
@@ -253,15 +264,13 @@ describe("MessageBubble", () => {
       expect(hasBorder).toBe(true);
     });
 
-    it("does not apply error styles when isError is false/undefined", () => {
+    it("does not label an error as AI-generated", () => {
       render(
-        <MessageBubble message={makeMessage({ role: "assistant", content: "ok" })} />,
+        <MessageBubble
+          message={makeMessage({ role: "assistant", content: "Something went wrong", isError: true })}
+        />,
       );
-      const md = screen.getByTestId("markdown-content");
-      const bubble = md.parentElement as HTMLElement;
-      // Should NOT have error background
-      const bgColor = bubble.style.backgroundColor;
-      expect(bgColor !== mockColors.errorBg && bgColor !== hexToRgb(mockColors.errorBg)).toBe(true);
+      expect(screen.queryByText(/AI-generated/)).toBeNull();
     });
   });
 });

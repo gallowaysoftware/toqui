@@ -182,9 +182,9 @@ export default function FeedbackModal({ visible, onClose }: FeedbackModalProps) 
                 disabled={!canSubmit}
               >
                 {isSubmitting ? (
-                  <ActivityIndicator color="#fff" size="small" />
+                  <ActivityIndicator color={colors.onAccent} size="small" />
                 ) : (
-                  <Text style={styles.submitText}>{t("feedback.submit")}</Text>
+                  <Text style={[styles.submitText, { color: colors.onAccent }]}>{t("feedback.submit")}</Text>
                 )}
               </Pressable>
             </ScrollView>
@@ -260,7 +260,6 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   submitText: {
-    color: "#fff",
     fontSize: 16,
     fontWeight: "600",
   },

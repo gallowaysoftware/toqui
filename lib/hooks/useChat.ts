@@ -139,6 +139,8 @@ export function useChat(
   const [streamingText, setStreamingText] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  // isLoadingHistory is also false before the first load starts; this is true only once one has succeeded.
+  const [isHistoryLoaded, setIsHistoryLoaded] = useState(false);
   const [activePersona, setActivePersona] = useState<ActivePersona | null>(null);
   const [toolActivity, setToolActivity] = useState<ToolActivity | null>(null);
   const [createdTrip, setCreatedTrip] = useState<CreatedTrip | null>(null);
@@ -179,6 +181,7 @@ export function useChat(
     setSelectedTrip(null);
     setHasMoreHistory(false);
     setHistoryError(null);
+    setIsHistoryLoaded(false);
     setLastFailedMessage(null);
     sessionIdRef.current = "";
     activePersonaRef.current = null;
@@ -278,6 +281,7 @@ export function useChat(
         setHasMoreHistory(nextToken !== "");
         historyLoadedRef.current = tripId;
         setHistoryError(null);
+        setIsHistoryLoaded(true);
       } catch (error) {
         console.error("Failed to load chat history:", error);
         if (!cancelled) setHistoryError("Failed to load chat history. Please try again.");
@@ -330,6 +334,7 @@ export function useChat(
     nextPageTokenRef.current = "";
     setMessages([]);
     setHistoryError(null);
+    setIsHistoryLoaded(false);
     setHistoryKey((k) => k + 1);
   }, []);
 
@@ -640,6 +645,7 @@ export function useChat(
     streamingText,
     isStreaming,
     isLoadingHistory,
+    isHistoryLoaded,
     isLoadingMore,
     historyError,
     activePersona,

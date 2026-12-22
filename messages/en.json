@@ -131,7 +131,6 @@
     }
   },
   "companion": {
-    "title": "Travel Companion",
     "subtitle": "Ask me anything about your surroundings, get directions, find restaurants, or discover hidden gems nearby.",
     "signInRequired": "Sign in to use companion mode",
     "feedbackLink": "Having issues? Let us know",
@@ -149,7 +148,8 @@
       "navigateNext": "Navigate to next activity"
     },
     "locationActive": "Location active",
-    "locationDenied": "Enable location for nearby recommendations"
+    "locationDenied": "Enable location for nearby recommendations",
+    "emptyTitle": "Ask about where you are"
   },
   "trips": {
     "sharedBadge": "Shared",
@@ -399,7 +399,7 @@
     "messagesUsage": "{{used}}/{{limit}} messages today",
     "planningPrompt": "Start planning your trip! Tell me where you want to go.",
     "companionPrompt": "I'm your travel companion. Ask me anything about your surroundings!",
-    "inputPlaceholder": "Type a message...",
+    "inputPlaceholder": "Message",
     "errorMessage": "Sorry, something went wrong. Please try again.",
     "expertLimitReached": "You've used your 3 free persona switches for this trip.",
     "expertLimitSoft": "You've used all 3 free expert personas. Unlock 800+ experts to get the best advice for your trip.",
@@ -442,6 +442,36 @@
       "findCoffeeShop": "Find a coffee shop",
       "navigateHotel": "Navigate to my hotel",
       "translateSomething": "Translate something for me"
+    },
+    "couldNotLoadMessagesHint": "The conversation so far could not be fetched. Check your connection and try again.",
+    "retrySending": "Retry sending the message",
+    "dismissFailed": "Dismiss",
+    "assistantName": "Toqui",
+    "says": "{{name}} says",
+    "yourMessage": "Your message",
+    "aiDisclaimer": "AI-generated · verify details independently",
+    "meetExpert": "Meet your expert",
+    "send": "Send",
+    "attach": "Attach a file",
+    "offline": "You are offline. Messages cannot be sent.",
+    "offlineSynced": "You are offline. Messages cannot be sent. Last synced {{time}}.",
+    "files": {
+      "drop": "Drop files here",
+      "tooMany": "No more than 5 files in one message.",
+      "tooLarge": "{{name}} is too large. Files can be up to 10 MB.",
+      "unsupported": "{{name}} is not a kind of file that can be attached.",
+      "remove": "Remove {{name}}"
+    },
+    "working": {
+      "thinking": "Thinking",
+      "plan": "Updating your plan",
+      "trip": "Updating your trip",
+      "search": "Searching the web",
+      "places": "Looking up places",
+      "weather": "Checking the weather",
+      "currency": "Converting currency",
+      "expert": "Finding the right expert",
+      "other": "Working on it"
     }
   },
   "share": {

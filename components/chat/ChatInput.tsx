@@ -1,7 +1,9 @@
 import { View, Pressable, StyleSheet, Platform } from "react-native";
 import { Text, TextInput } from "@/components/ui/Text";
 import { useState, useCallback, useRef, useEffect } from "react";
-import { Send, Paperclip, X } from "lucide-react-native";
+import { useTranslation } from "react-i18next";
+import { ArrowRight, Paperclip, X } from "lucide-react-native";
+import { READING_WIDTH, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 
 interface AttachmentFile {
@@ -31,15 +33,17 @@ function readFileAsUint8Array(file: File): Promise<Uint8Array> {
   });
 }
 
-function validateFile(file: File): string | null {
-  if (file.size > MAX_FILE_SIZE) return `${file.name} is too large (max 10MB)`;
+/** The i18n key of what is wrong with a file, or null. */
+function fileProblem(file: File): "tooLarge" | "unsupported" | null {
+  if (file.size > MAX_FILE_SIZE) return "tooLarge";
   if (!ALLOWED_TYPES.includes(file.type) && !file.name.match(/\.(jpg|jpeg|png|gif|webp|pdf|txt|csv)$/i)) {
-    return `${file.name}: unsupported file type`;
+    return "unsupported";
   }
   return null;
 }
 
-export function ChatInput({ onSend, disabled, placeholder = "Type a message..." }: ChatInputProps) {
+export function ChatInput({ onSend, disabled, placeholder }: ChatInputProps) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const [text, setText] = useState("");
   const [attachments, setAttachments] = useState<AttachmentFile[]>([]);
@@ -52,12 +56,12 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
     const newAttachments: AttachmentFile[] = [];
     for (const file of Array.from(files)) {
       if (attachments.length + newAttachments.length >= 5) {
-        setError("Maximum 5 files per message");
+        setError(t("chat.files.tooMany"));
         break;
       }
-      const validationError = validateFile(file);
-      if (validationError) {
-        setError(validationError);
+      const problem = fileProblem(file);
+      if (problem) {
+        setError(t(`chat.files.${problem}`, { name: file.name }));
         continue;
       }
       const data = await readFileAsUint8Array(file);
@@ -70,7 +74,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
     if (newAttachments.length > 0) {
       setAttachments((prev) => [...prev, ...newAttachments]);
     }
-  }, [attachments.length]);
+  }, [attachments.length, t]);
 
   const removeAttachment = useCallback((index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index));
@@ -120,7 +124,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
         const files: AttachmentFile[] = [];
         for (const asset of result.assets) {
           if (asset.size && asset.size > MAX_FILE_SIZE) {
-            setError(`${asset.name} is too large (max 10MB)`);
+            setError(t("chat.files.tooLarge", { name: asset.name }));
             continue;
           }
           const ExpoFS = await import("expo-file-system");
@@ -137,7 +141,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
         }
       })();
     }
-  }, []);
+  }, [t]);
 
   // Web-only drag-and-drop handlers
   const webDragProps = Platform.OS === "web" ? {
@@ -154,13 +158,16 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
 
   const styles = StyleSheet.create({
     wrapper: {
-      backgroundColor: colors.surface,
+      backgroundColor: colors.surfaceSecondary,
       borderTopWidth: 1,
       borderTopColor: colors.border,
     },
+    column: { width: "100%", maxWidth: READING_WIDTH, alignSelf: "center" },
     container: {
       flexDirection: "row",
-      padding: 12,
+      paddingVertical: 10,
+      paddingHorizontal: space.lg,
+      gap: space.sm,
       alignItems: "flex-end",
     },
     dragging: {
@@ -170,9 +177,10 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
       flex: 1,
       borderWidth: 1,
       borderColor: colors.inputBorder,
-      borderRadius: 20,
-      paddingHorizontal: 16,
-      paddingVertical: 10,
+      borderRadius: radius.row,
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      minHeight: 44,
       fontSize: 15,
       maxHeight: 120,
       color: colors.textPrimary,
@@ -183,16 +191,14 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
       height: 44,
       justifyContent: "center",
       alignItems: "center",
-      marginRight: 4,
     },
     sendButton: {
       backgroundColor: colors.accent,
-      borderRadius: 22,
+      borderRadius: radius.row,
       width: 44,
       height: 44,
       justifyContent: "center",
       alignItems: "center",
-      marginLeft: 8,
     },
     disabledButton: {
       opacity: 0.4,
@@ -201,15 +207,15 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
       flexDirection: "row",
       flexWrap: "wrap",
       gap: 6,
-      paddingHorizontal: 12,
-      paddingTop: 8,
+      paddingHorizontal: space.lg,
+      paddingTop: space.sm,
     },
     attachmentChip: {
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
       backgroundColor: colors.surfaceTertiary,
-      borderRadius: 16,
+      borderRadius: radius.control,
       paddingHorizontal: 10,
       paddingVertical: 5,
       maxWidth: 200,
@@ -222,18 +228,14 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
     errorText: {
       fontSize: 12,
       color: colors.error,
-      paddingHorizontal: 12,
-      paddingTop: 4,
-    },
-    focusedButton: {
-      outlineWidth: 2,
-      outlineColor: colors.accent,
-      outlineStyle: "solid",
+      paddingHorizontal: space.lg,
+      paddingTop: space.xs,
     },
   });
 
   return (
     <View style={styles.wrapper}>
+     <View style={styles.column}>
       {attachments.length > 0 && (
         <View style={styles.attachmentRow}>
           {attachments.map((a, i) => (
@@ -242,7 +244,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
               <Pressable
                 onPress={() => removeAttachment(i)}
                 hitSlop={8}
-                accessibilityLabel={`Remove ${a.filename}`}
+                accessibilityLabel={t("chat.files.remove", { name: a.filename })}
                 accessibilityRole="button"
               >
                 <X color={colors.textSecondary} size={14} />
@@ -260,17 +262,18 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
           style={styles.attachButton}
           onPress={handleFileSelect}
           disabled={disabled}
-          accessibilityLabel="Attach file"
+          accessibilityLabel={t("chat.attach")}
           accessibilityRole="button"
         >
-          <Paperclip color={disabled ? colors.border : colors.textTertiary} size={20} />
+          <Paperclip color={disabled ? colors.borderStrong : colors.textSecondary} size={20} />
         </Pressable>
         <TextInput
           ref={textInputRef}
           style={[styles.input, disabled && { backgroundColor: colors.surfaceSecondary }]}
           value={text}
           onChangeText={setText}
-          placeholder={isDragging ? "Drop files here..." : placeholder}
+          placeholder={isDragging ? t("chat.files.drop") : (placeholder ?? t("chat.inputPlaceholder"))}
+          accessibilityLabel={placeholder ?? t("chat.inputPlaceholder")}
           placeholderTextColor={colors.textTertiary}
           multiline
           maxLength={10000}
@@ -280,8 +283,8 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
         />
         <Pressable
           role="button"
-          aria-label="Send"
-          accessibilityLabel="Send message"
+          aria-label={t("chat.send")}
+          accessibilityLabel={t("chat.send")}
           style={[
             styles.sendButton,
             (!text.trim() && attachments.length === 0 || disabled) && styles.disabledButton,
@@ -289,7 +292,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
           onPress={handleSend}
           disabled={(!text.trim() && attachments.length === 0) || disabled}
         >
-          <Send color="#fff" size={18} />
+          <ArrowRight color={colors.onAccent} size={18} />
         </Pressable>
         {Platform.OS === "web" && (
           <input
@@ -305,6 +308,7 @@ export function ChatInput({ onSend, disabled, placeholder = "Type a message..." 
           />
         )}
       </View>
+     </View>
     </View>
   );
 }

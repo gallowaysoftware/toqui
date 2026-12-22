@@ -1,6 +1,6 @@
 // CLAIMED BY AGENT 2
 import { renderHook, act } from "@testing-library/react";
-import { vi, describe, it, expect, beforeEach, type Mock } from "vitest";
+import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ChatMode } from "@gen/toqui/v1/chat_pb";
 import type { SendMessageResponse } from "@gen/toqui/v1/chat_pb";
@@ -108,6 +108,7 @@ function historyResponse(
 // ---------------------------------------------------------------------------
 
 import { useChat } from "@/lib/hooks/useChat";
+import { useTransport } from "@/lib/transport";
 
 beforeEach(() => {
   mockSendMessage.mockClear();
@@ -1167,6 +1168,75 @@ describe("useChat", () => {
   // =========================================================================
   // retryHistory
   // =========================================================================
+
+  describe("isHistoryLoaded", () => {
+    // The app's transport keeps its identity; a new one each render would restart a failed load by itself.
+    const transport = {};
+    beforeEach(() => {
+      vi.mocked(useTransport).mockReturnValue(transport as never);
+    });
+    afterEach(() => {
+      vi.mocked(useTransport).mockImplementation(() => ({}) as never);
+    });
+
+    const settle = () =>
+      act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+    it("is false until the first load has come back", async () => {
+      let finish: (value: unknown) => void = () => {};
+      mockGetChatHistory.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(false);
+
+      finish(emptyHistoryResponse());
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(true);
+    });
+
+    it("stays false when the load fails, and turns true once a retry succeeds", async () => {
+      mockGetChatHistory.mockRejectedValueOnce(new Error("offline"));
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+      await settle();
+      expect(result.current.historyError).not.toBeNull();
+      expect(result.current.isHistoryLoaded).toBe(false);
+
+      act(() => {
+        result.current.retryHistory();
+      });
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(true);
+    });
+
+    it("is false again while another trip's history loads", async () => {
+      const { result, rerender } = renderHook(
+        ({ tripId }) => useChat(tripId, "planning"),
+        { initialProps: { tripId: "trip-1" } },
+      );
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(true);
+
+      let finish: (value: unknown) => void = () => {};
+      mockGetChatHistory.mockReturnValue(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      );
+      rerender({ tripId: "trip-2" });
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(false);
+
+      finish(emptyHistoryResponse());
+      await settle();
+      expect(result.current.isHistoryLoaded).toBe(true);
+    });
+  });
 
   describe("retryHistory", () => {
     it("is exposed in the hook return value", () => {
