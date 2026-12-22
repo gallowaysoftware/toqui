@@ -57,7 +57,7 @@ type stubQueries struct {
 	listSharedTripsFn           func(ctx context.Context, userID pgtype.UUID) ([]dbgen.Trip, error)
 	isAcceptedCollaboratorFn    func(ctx context.Context, arg dbgen.IsAcceptedCollaboratorWithRoleParams) (bool, error)
 	enableTripSharingFn         func(ctx context.Context, arg dbgen.EnableTripSharingParams) (dbgen.Trip, error)
-	disableTripSharingFn        func(ctx context.Context, arg dbgen.DisableTripSharingParams) (dbgen.Trip, error)
+	disableTripSharingFn        func(ctx context.Context, arg dbgen.DisableTripSharingParams) (int64, error)
 	getTripByShareTokenFn       func(ctx context.Context, shareToken pgtype.Text) (dbgen.Trip, error)
 
 	// Destinations
@@ -221,13 +221,13 @@ func (s *stubQueries) EnableTripSharing(ctx context.Context, arg dbgen.EnableTri
 	return dbgen.Trip{}, nil
 }
 
-func (s *stubQueries) DisableTripSharing(ctx context.Context, arg dbgen.DisableTripSharingParams) (dbgen.Trip, error) {
+func (s *stubQueries) DisableTripSharing(ctx context.Context, arg dbgen.DisableTripSharingParams) (int64, error) {
 	s.disableSharingCalls = append(s.disableSharingCalls, arg)
 	if s.disableTripSharingFn != nil {
 		return s.disableTripSharingFn(ctx, arg)
 	}
 	s.tb.Fatalf("unexpected stubQueries.DisableTripSharing — set disableTripSharingFn")
-	return dbgen.Trip{}, nil
+	return 0, nil
 }
 
 func (s *stubQueries) ListTripTemplates(ctx context.Context, arg dbgen.ListTripTemplatesParams) ([]dbgen.Trip, error) {
@@ -893,31 +893,63 @@ func TestEnableSharing_QueryErrorWrapped(t *testing.T) {
 	}
 }
 
-func TestDisableSharing_HappyPath(t *testing.T) {
+func TestDisableSharing_TakesTheLinkOff(t *testing.T) {
 	q := &stubQueries{tb: t,
-		disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (dbgen.Trip, error) {
-			return dbgen.Trip{}, nil
+		disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (int64, error) {
+			return 1, nil
 		},
 	}
 	svc := newTestService(t, q)
 	userID, tripID := uuid.New(), uuid.New()
-	if err := svc.DisableSharing(context.Background(), userID, tripID); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	stopped, err := svc.DisableSharing(context.Background(), userID, tripID)
+	if err != nil || !stopped {
+		t.Fatalf("DisableSharing = (%v, %v), want (true, nil)", stopped, err)
 	}
 	if want := []dbgen.DisableTripSharingParams{{ID: tripID, UserID: userID}}; !reflect.DeepEqual(q.disableSharingCalls, want) {
 		t.Errorf("calls = %+v, want %+v", q.disableSharingCalls, want)
 	}
 }
 
-func TestDisableSharing_SomeoneElsesTripIsNoRows(t *testing.T) {
+// No row changes for a trip with no link and for a trip that is someone
+// else's; only the owner's own read tells them apart.
+func TestDisableSharing_NothingToStop(t *testing.T) {
+	userID, tripID := uuid.New(), uuid.New()
+	for name, tc := range map[string]struct {
+		readErr error
+		wantErr error
+	}{
+		"the owner's trip had no link": {},
+		"the trip is someone else's":   {readErr: pgx.ErrNoRows, wantErr: pgx.ErrNoRows},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := &stubQueries{tb: t,
+				disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (int64, error) {
+					return 0, nil
+				},
+				getTripByIDFn: func(_ context.Context, arg dbgen.GetTripByIDParams) (dbgen.Trip, error) {
+					if arg.ID != tripID || arg.UserID != userID {
+						t.Errorf("read %+v, want the caller's own trip", arg)
+					}
+					return dbgen.Trip{ID: tripID}, tc.readErr
+				},
+			}
+			stopped, err := newTestService(t, q).DisableSharing(context.Background(), userID, tripID)
+			if stopped || !errors.Is(err, tc.wantErr) {
+				t.Errorf("DisableSharing = (%v, %v), want (false, %v)", stopped, err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestDisableSharing_QueryErrorWrapped(t *testing.T) {
 	q := &stubQueries{tb: t,
-		disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (dbgen.Trip, error) {
-			return dbgen.Trip{}, pgx.ErrNoRows
+		disableTripSharingFn: func(_ context.Context, _ dbgen.DisableTripSharingParams) (int64, error) {
+			return 0, errors.New("db down")
 		},
 	}
-	err := newTestService(t, q).DisableSharing(context.Background(), uuid.New(), uuid.New())
-	if !errors.Is(err, pgx.ErrNoRows) {
-		t.Errorf("err = %v, want it to wrap pgx.ErrNoRows", err)
+	_, err := newTestService(t, q).DisableSharing(context.Background(), uuid.New(), uuid.New())
+	if err == nil || !strings.Contains(err.Error(), "disable trip sharing") {
+		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
 

@@ -1,6 +1,8 @@
 package ratelimit
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -263,5 +265,33 @@ func TestExtractRateLimitKey_UnauthenticatedFallsBackToIP(t *testing.T) {
 	key := extractRateLimitKey(r)
 	if key != "10.0.0.1" {
 		t.Errorf("expected IP key %q, got %q", "10.0.0.1", key)
+	}
+}
+
+// A share link's token is its whole secret; a refused request must not write it down.
+func TestIPRateLimiter_LogsNoShareToken(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	limiter := NewIPRateLimiter(1, 1)
+	defer limiter.Stop()
+	handler := limiter.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	var last int
+	for range 2 {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/shared/9OeSAcFqarTMHvPMtlEZNI", nil))
+		last = rec.Code
+	}
+
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("second request: status = %d, want 429", last)
+	}
+	out := logged.String()
+	if strings.Contains(out, "9OeSAcFqarTMHvPMtlEZNI") || !strings.Contains(out, `"path":"/shared/:token"`) {
+		t.Errorf("the refusal log should name /shared/:token and no token:\n%s", out)
 	}
 }

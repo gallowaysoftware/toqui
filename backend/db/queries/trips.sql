@@ -71,10 +71,10 @@ UPDATE trips SET share_token = COALESCE(share_token, sqlc.arg(share_token)),
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
 
--- name: DisableTripSharing :one
+-- name: DisableTripSharing :execrows
+-- A trip with no link is left as it is, for the same reason sharing a shared one is.
 UPDATE trips SET share_token = NULL, updated_at = NOW()
-WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
-RETURNING *;
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND share_token IS NOT NULL;
 
 -- name: GetTripByShareToken :one
 SELECT * FROM trips WHERE share_token = sqlc.arg(share_token);

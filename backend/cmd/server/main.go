@@ -626,10 +626,7 @@ func main() {
 	// breaks ConnectRPC server-streaming RPCs (e.g. ChatService/SendMessage).
 	var handler http.Handler
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		// A span records the path, and a share link's path is its secret.
-		handler = otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(func(r *http.Request) bool {
-			return !strings.HasPrefix(r.URL.Path, telemetry.SharedPathPrefix)
-		}))
+		handler = otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(telemetry.Traced))
 	} else {
 		handler = inner
 	}
@@ -827,7 +824,7 @@ func recoveryMiddleware(next http.Handler) http.Handler {
 				slog.Error("panic recovered",
 					"error", rec,
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", telemetry.RecordedPath(r.URL.Path),
 					"stack", string(debug.Stack()),
 				)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)

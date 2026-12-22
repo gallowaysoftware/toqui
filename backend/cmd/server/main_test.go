@@ -33,3 +33,24 @@ func TestRequestLogging_LeavesOutAShareLinksToken(t *testing.T) {
 		}
 	}
 }
+
+func TestRecovery_LeavesOutAShareLinksToken(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	handler := recoveryMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic("boom")
+	}))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/shared/9OeSAcFqarTMHvPMtlEZNI", nil))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rec.Code)
+	}
+	out := logged.String()
+	if strings.Contains(out, "9OeSAcFqarTMHvPMtlEZNI") || !strings.Contains(out, `"path":"/shared/:token"`) {
+		t.Errorf("the panic log should name /shared/:token and no token:\n%s", out)
+	}
+}

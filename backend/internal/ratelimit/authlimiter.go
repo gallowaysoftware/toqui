@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/telemetry"
 )
 
 // AuthLimiter tracks failed authentication attempts per IP and temporarily
@@ -112,7 +114,7 @@ func (al *AuthLimiter) Middleware(next http.Handler) http.Handler {
 			slog.Warn("auth lockout: request blocked",
 				"ip", ip,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", telemetry.RecordedPath(r.URL.Path),
 			)
 			http.Error(w, "Too many failed attempts. Please try again later.", http.StatusTooManyRequests)
 			return

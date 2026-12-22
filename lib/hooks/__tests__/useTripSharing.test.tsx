@@ -89,7 +89,7 @@ function harness() {
   });
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(QueryClientProvider, { client: queryClient }, children);
-  return { wrapper };
+  return { wrapper, queryClient };
 }
 
 const writeText = vi.fn();
@@ -230,7 +230,7 @@ describe("useStartSharing and useStopSharing", () => {
   });
 
   it("drops the answer of a read that was sent before the change and lands after it", async () => {
-    const { wrapper } = harness();
+    const { wrapper, queryClient } = harness();
     const first = renderHook(() => useTripSharing("trip-1"), { wrapper });
     await waitFor(() =>
       expect(first.result.current.data).toEqual({ link: null }),
@@ -254,7 +254,50 @@ describe("useStartSharing and useStopSharing", () => {
     await act(() => result.current.start.mutateAsync());
     await act(async () => land(answer({ shared: false })));
 
-    expect(result.current.sharing.data).toEqual({ link: LINK });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(queryClient.getQueriesData({ queryKey: ["trip-sharing"] })).toEqual([
+      [["trip-sharing", "trip-1", "token"], { link: LINK }],
+    ]);
+    await waitFor(() =>
+      expect(result.current.sharing.data).toEqual({ link: LINK }),
+    );
+  });
+
+  // Held until the browser is back online, a press would make its link, or
+  // close one, long after it was made.
+  it("sends a change at once while the browser is offline, holding nothing for later", async () => {
+    const { result } = renderHook(
+      () => ({
+        start: useStartSharing("trip-1"),
+        stop: useStopSharing("trip-1"),
+      }),
+      harness(),
+    );
+    onlineManager.setOnline(false);
+    mockAuthFetch.mockRejectedValue(new TypeError("Failed to fetch"));
+
+    act(() => {
+      result.current.start.mutate();
+      result.current.stop.mutate();
+    });
+
+    await waitFor(() => {
+      expect(result.current.start.isError).toBe(true);
+      expect(result.current.stop.isError).toBe(true);
+    });
+    expect(calls(SHARE, "POST")).toHaveLength(1);
+    expect(calls(UNSHARE, "POST")).toHaveLength(1);
+  });
+
+  it("asks again when the connection comes back after a read failed offline", async () => {
+    onlineManager.setOnline(false);
+    mockAuthFetch.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const { result } = renderHook(() => useTripSharing("trip-1"), harness());
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    act(() => onlineManager.setOnline(true));
+
+    await waitFor(() => expect(result.current.data).toEqual({ link: null }));
   });
 
   it("asks again each time the state is shown, however recent the last answer", async () => {

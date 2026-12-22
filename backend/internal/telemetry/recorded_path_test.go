@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -12,15 +13,34 @@ import (
 
 func TestRecordedPath_LeavesOutAShareLinksToken(t *testing.T) {
 	for path, want := range map[string]string{
-		"/shared/9OeSAcFqarTMHvPMtlEZNI":  "/shared/:token",
-		"/shared/a/b":                     "/shared/:token",
-		"/shared/":                        "/shared/:token",
-		"/api/trips/share":                "/api/trips/share",
-		"/toqui.v1.TripService/ListTrips": "/toqui.v1.TripService/ListTrips",
-		"/sharedness":                     "/sharedness",
+		"/shared/9OeSAcFqarTMHvPMtlEZNI": "/shared/:token",
+		"/shared/a/b":                    "/shared/:token",
+		"/shared/":                       "/shared/:token",
+		// The mux answers these with a redirect to the link itself.
+		"//shared/9OeSAcFqarTMHvPMtlEZNI":     "/shared/:token",
+		"/./shared/9OeSAcFqarTMHvPMtlEZNI":    "/shared/:token",
+		"/x/../shared/9OeSAcFqarTMHvPMtlEZNI": "/shared/:token",
+		"/shared//9OeSAcFqarTMHvPMtlEZNI":     "/shared/:token",
+		"/api/trips/share":                    "/api/trips/share",
+		"/toqui.v1.TripService/ListTrips":     "/toqui.v1.TripService/ListTrips",
+		"/sharedness":                         "/sharedness",
 	} {
 		if got := RecordedPath(path); got != want {
 			t.Errorf("RecordedPath(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestTraced_LeavesOutShareLinks(t *testing.T) {
+	for target, want := range map[string]bool{
+		"/shared/9OeSAcFqarTMHvPMtlEZNI":  false,
+		"//shared/9OeSAcFqarTMHvPMtlEZNI": false,
+		"/api/trips/share":                true,
+		"/toqui.v1.TripService/ListTrips": true,
+	} {
+		r := &http.Request{URL: &url.URL{Path: target}}
+		if got := Traced(r); got != want {
+			t.Errorf("Traced(%q) = %v, want %v", target, got, want)
 		}
 	}
 }

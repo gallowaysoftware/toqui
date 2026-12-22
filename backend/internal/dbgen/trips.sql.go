@@ -127,10 +127,9 @@ func (q *Queries) DeleteTrip(ctx context.Context, arg DeleteTripParams) error {
 	return err
 }
 
-const disableTripSharing = `-- name: DisableTripSharing :one
+const disableTripSharing = `-- name: DisableTripSharing :execrows
 UPDATE trips SET share_token = NULL, updated_at = NOW()
-WHERE id = $1 AND user_id = $2
-RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone
+WHERE id = $1 AND user_id = $2 AND share_token IS NOT NULL
 `
 
 type DisableTripSharingParams struct {
@@ -138,35 +137,13 @@ type DisableTripSharingParams struct {
 	UserID uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) DisableTripSharing(ctx context.Context, arg DisableTripSharingParams) (Trip, error) {
-	row := q.db.QueryRow(ctx, disableTripSharing, arg.ID, arg.UserID)
-	var i Trip
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Title,
-		&i.Description,
-		&i.Status,
-		&i.StartDate,
-		&i.EndDate,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DestinationCountry,
-		&i.CompletedAt,
-		&i.ArchiveAfter,
-		&i.ArchivedAt,
-		&i.ShareToken,
-		&i.DestinationCountries,
-		&i.ExpertCalls,
-		&i.SearchVector,
-		&i.BudgetCents,
-		&i.Currency,
-		&i.Notes,
-		&i.IsTemplate,
-		&i.CoverImageUrl,
-		&i.Timezone,
-	)
-	return i, err
+// A trip with no link is left as it is, for the same reason sharing a shared one is.
+func (q *Queries) DisableTripSharing(ctx context.Context, arg DisableTripSharingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, disableTripSharing, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const enableTripSharing = `-- name: EnableTripSharing :one

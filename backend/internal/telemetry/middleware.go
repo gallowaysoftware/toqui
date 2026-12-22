@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -64,17 +65,27 @@ func (w *statusWriter) Flush() {
 	}
 }
 
-// SharedPathPrefix is where the public view of a shared trip is served.
-const SharedPathPrefix = "/shared/"
+const sharedPathPrefix = "/shared/"
+
+// The mux redirects "//shared/x" and "/a/../shared/x" to the share link, so
+// those paths carry its token too: the test is on the cleaned path.
+func isSharedPath(requestPath string) bool {
+	return strings.HasPrefix(path.Clean("/"+requestPath)+"/", sharedPathPrefix)
+}
 
 // RecordedPath is a request's path as logs and metrics may keep it. The token
 // in a share link is the whole of the link's secret, and it lasts until the
 // owner stops sharing: it is left out.
-func RecordedPath(path string) string {
-	if strings.HasPrefix(path, SharedPathPrefix) {
-		return SharedPathPrefix + ":token"
+func RecordedPath(requestPath string) string {
+	if isSharedPath(requestPath) {
+		return sharedPathPrefix + ":token"
 	}
-	return path
+	return requestPath
+}
+
+// Traced reports whether a request may become a span: a span keeps the path.
+func Traced(r *http.Request) bool {
+	return !isSharedPath(r.URL.Path)
 }
 
 // Middleware returns an http.Handler that records request duration and count

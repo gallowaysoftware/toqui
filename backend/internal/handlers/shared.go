@@ -295,7 +295,8 @@ func (h *SharedHandler) HandleDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if err := h.tripSvc.DisableSharing(r.Context(), userID, tripID); err != nil {
+	stopped, err := h.tripSvc.DisableSharing(r.Context(), userID, tripID)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "trip not found", http.StatusNotFound)
 			return
@@ -305,7 +306,9 @@ func (h *SharedHandler) HandleDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.Log(audit.EventTripUnshare, "user_id", userID.String(), "trip_id", tripID.String())
+	if stopped {
+		audit.Log(audit.EventTripUnshare, "user_id", userID.String(), "trip_id", tripID.String())
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

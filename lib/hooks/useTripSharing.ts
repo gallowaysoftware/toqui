@@ -47,6 +47,8 @@ export function useTripSharing(tripId: string, enabled = true) {
     // "Not shared" from a minute ago is no answer: the link may have been made on another device.
     staleTime: 0,
     ...NOW_OR_NEVER,
+    // Off by default under that network mode; a read that failed offline is asked again.
+    refetchOnReconnect: true,
   });
 }
 

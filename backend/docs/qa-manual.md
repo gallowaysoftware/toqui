@@ -396,6 +396,7 @@ Walk through these flows after injecting the token:
 - [ ] The JSON behind `/shared/<token>` holds the trip's title, description, country and dates and the plan's items, and nothing else: no `bookings`, `status`, `budget_cents`, `currency` or `destination_countries`
 - [ ] Stop sharing in trip settings asks first; once confirmed the old link shows "This link doesn't open a trip" and its JSON answers 404
 - [ ] Sharing again after stopping makes a different link; the old one stays dead
+- [ ] After a shared page is opened, the link's token is in neither the backend's log nor the web container's (`docker logs`), as a path or as a referer
 
 ### Settings
 

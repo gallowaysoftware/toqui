@@ -282,9 +282,17 @@ func TestSharing_OnlyTheOwnerTurnsItOnAndOff(t *testing.T) {
 	if got := e.status(owner.ID, tr.ID); got != (sharingStatus{}) {
 		t.Errorf("status after unsharing = %+v, want it unshared", got)
 	}
-	// Stopping twice is not an error: the second press finds nothing to stop.
+	// Stopping twice is not an error, and the second press, finding nothing
+	// to stop, changes nothing.
+	stopped := e.updatedAt(tr.ID)
 	if rec := e.as(owner.ID, http.MethodPost, "/api/trips/unshare", body); rec.Code != http.StatusOK {
 		t.Errorf("unshare of an unshared trip: status = %d", rec.Code)
+	}
+	if now := e.updatedAt(tr.ID); !now.Equal(stopped) {
+		t.Errorf("unsharing an unshared trip moved updated_at from %v to %v", stopped, now)
+	}
+	if n := audited.count("trip.unshare"); n != 1 {
+		t.Errorf("trip.unshare audited %d times after one link was taken off, want 1", n)
 	}
 
 	second := share()
