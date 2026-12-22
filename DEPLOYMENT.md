@@ -70,9 +70,9 @@ frontend container and let it manage Let's Encrypt certs. Don't
 expose Postgres or the backend directly.
 
 That proxy sees every request path, and the path of a shared trip
-(`/shared/<token>`) is the link's whole secret: both containers keep it
-out of their own logs for every request a browser sends, so keep it out
-of the proxy's access log too.
+(`/shared/<token>`) is the link's whole secret: both containers keep the
+links people open out of their own logs, so keep them out of the
+proxy's access log too.
 
 ---
 
