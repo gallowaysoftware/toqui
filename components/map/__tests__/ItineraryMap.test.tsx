@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import React from "react";
+import "@/lib/i18n";
 
 // Mock theme provider
 vi.mock("@/lib/theme", () => ({
@@ -22,13 +23,21 @@ vi.mock("@/lib/theme", () => ({
   }),
 }));
 
-// Mock MapLibre — the module conditionally loads it, but in jsdom Platform.OS = "web"
-// so it should NOT be imported. We mock it to verify it is NOT used on web.
-vi.mock("@maplibre/maplibre-react-native", () => {
-  throw new Error("MapLibre should not be imported on web");
-});
+type Rendered = {
+  markers: { title: string; color: string; coordinate: [number, number] }[];
+  bounds: { sw: [number, number]; ne: [number, number] } | null;
+  height: number;
+};
+const rendered: { last: Rendered | null } = { last: null };
+vi.mock("../ItineraryMapNative", () => ({
+  default: (props: Rendered) => {
+    rendered.last = props;
+    return <div>Map view ({props.markers.length} locations)</div>;
+  },
+}));
 
-import { ItineraryMap } from "../ItineraryMap";
+import { ItineraryMap, mapMarkers } from "../ItineraryMap";
+import { getDayColor } from "../colors";
 
 // Helpers
 function makeLocation(lat: number, lng: number) {
@@ -92,7 +101,7 @@ describe("ItineraryMap", () => {
   describe("empty state", () => {
     it("shows empty message when itinerary has 0 days", () => {
       render(<ItineraryMap itinerary={makeItinerary([])} />);
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
 
     it("shows empty message when days have no items", () => {
@@ -101,7 +110,7 @@ describe("ItineraryMap", () => {
         makeDay({ dayNumber: 2, items: [] }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
 
     it("shows empty message when all items lack locations", () => {
@@ -112,7 +121,7 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
 
     it("shows empty message when all locations are (0, 0)", () => {
@@ -125,7 +134,7 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
 
     it("filters out items with latitude=0 but valid longitude", () => {
@@ -139,7 +148,7 @@ describe("ItineraryMap", () => {
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
       // latitude=0 is treated as "no location" by the filter
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
 
     it("filters out items with longitude=0 but valid latitude", () => {
@@ -152,12 +161,12 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("No locations to display on map")).toBeTruthy();
+      expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
     });
   });
 
-  describe("web fallback rendering", () => {
-    it("shows web fallback with marker count for valid locations", () => {
+  describe("with places to show", () => {
+    it("hands the renderer every item that has a position", async () => {
       const itinerary = makeItinerary([
         makeDay({
           dayNumber: 1,
@@ -168,11 +177,10 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("Map view (2 locations)")).toBeTruthy();
-      expect(screen.getByText("Available on iOS and Android")).toBeTruthy();
+      expect(await screen.findByText("Map view (2 locations)")).toBeTruthy();
     });
 
-    it("counts only items with non-zero lat/lng in the marker count", () => {
+    it("counts only items with non-zero lat/lng in the marker count", async () => {
       const itinerary = makeItinerary([
         makeDay({
           dayNumber: 1,
@@ -184,10 +192,10 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("Map view (1 locations)")).toBeTruthy();
+      expect(await screen.findByText("Map view (1 locations)")).toBeTruthy();
     });
 
-    it("aggregates markers across multiple days", () => {
+    it("aggregates markers across multiple days", async () => {
       const itinerary = makeItinerary([
         makeDay({
           dayNumber: 1,
@@ -204,7 +212,7 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("Map view (3 locations)")).toBeTruthy();
+      expect(await screen.findByText("Map view (3 locations)")).toBeTruthy();
     });
   });
 
@@ -232,12 +240,8 @@ describe("ItineraryMap", () => {
   });
 
   describe("marker extraction logic", () => {
-    // We test this indirectly through the rendered output since extractMarkers is private
 
-    it("uses getDayColor from colors module (day-based coloring)", () => {
-      // This verifies the component imports getDayColor from ./colors
-      // and uses day.dayNumber (not index) for color assignment.
-      // With 1 valid marker, the web fallback should render.
+    it("uses getDayColor from colors module (day-based coloring)", async () => {
       const itinerary = makeItinerary([
         makeDay({
           dayNumber: 5,
@@ -246,11 +250,17 @@ describe("ItineraryMap", () => {
           ],
         }),
       ]);
-      render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("Map view (1 locations)")).toBeTruthy();
+      render(<ItineraryMap itinerary={itinerary} height={420} />);
+      expect(await screen.findByText("Map view (1 locations)")).toBeTruthy();
+      expect(rendered.last?.markers[0]).toMatchObject({
+        title: "Day5 item",
+        color: getDayColor(5),
+        coordinate: [2.0, 48.0],
+      });
+      expect(rendered.last?.height).toBe(420);
     });
 
-    it("handles a mix of items with and without locations in the same day", () => {
+    it("handles a mix of items with and without locations in the same day", async () => {
       const itinerary = makeItinerary([
         makeDay({
           dayNumber: 1,
@@ -263,17 +273,13 @@ describe("ItineraryMap", () => {
         }),
       ]);
       render(<ItineraryMap itinerary={itinerary} />);
-      expect(screen.getByText("Map view (2 locations)")).toBeTruthy();
+      expect(await screen.findByText("Map view (2 locations)")).toBeTruthy();
     });
   });
 });
 
-// Test computeBounds and extractMarkers logic via a separate import approach.
-// Since these are not exported, we test their effects through component behavior.
-// The bounds computation is verified by ensuring the component renders without crashing
-// for various marker configurations.
 describe("ItineraryMap bounds edge cases", () => {
-  it("handles single marker (bounds sw === ne)", () => {
+  it("handles single marker (bounds sw === ne)", async () => {
     const itinerary = makeItinerary([
       makeDay({
         dayNumber: 1,
@@ -282,12 +288,12 @@ describe("ItineraryMap bounds edge cases", () => {
         ],
       }),
     ]);
-    // Should not crash — bounds with sw===ne is valid
-    const { container } = render(<ItineraryMap itinerary={itinerary} />);
-    expect(screen.getByText("Map view (1 locations)")).toBeTruthy();
+    render(<ItineraryMap itinerary={itinerary} />);
+    expect(await screen.findByText("Map view (1 locations)")).toBeTruthy();
+    expect(rendered.last?.bounds).toEqual({ sw: [2.3, 48.8], ne: [2.3, 48.8] });
   });
 
-  it("handles markers at extreme coordinates", () => {
+  it("handles markers at extreme coordinates", async () => {
     const itinerary = makeItinerary([
       makeDay({
         dayNumber: 1,
@@ -297,11 +303,15 @@ describe("ItineraryMap bounds edge cases", () => {
         ],
       }),
     ]);
-    const { container } = render(<ItineraryMap itinerary={itinerary} />);
-    expect(screen.getByText("Map view (2 locations)")).toBeTruthy();
+    render(<ItineraryMap itinerary={itinerary} />);
+    expect(await screen.findByText("Map view (2 locations)")).toBeTruthy();
+    expect(rendered.last?.bounds).toEqual({
+      sw: [-179.9, -89.9],
+      ne: [179.9, 89.9],
+    });
   });
 
-  it("handles negative coordinates (Southern/Western hemispheres)", () => {
+  it("handles negative coordinates (Southern/Western hemispheres)", async () => {
     const itinerary = makeItinerary([
       makeDay({
         dayNumber: 1,
@@ -312,6 +322,16 @@ describe("ItineraryMap bounds edge cases", () => {
       }),
     ]);
     render(<ItineraryMap itinerary={itinerary} />);
-    expect(screen.getByText("Map view (2 locations)")).toBeTruthy();
+    expect(await screen.findByText("Map view (2 locations)")).toBeTruthy();
+    expect(rendered.last?.bounds).toEqual({
+      sw: [-58.4, -34.6],
+      ne: [151.2, -33.9],
+    });
+  });
+});
+
+describe("mapMarkers", () => {
+  it("has nothing to show for an offline copy that is not in the API's shape", () => {
+    expect(mapMarkers([{ day_number: 1, items: [] }] as never)).toEqual([]);
   });
 });

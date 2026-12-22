@@ -68,7 +68,7 @@ export default function PrivacyScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Privacy Policy</Text>
-      <Text style={styles.lastUpdated}>Last updated: November 23, 2026</Text>
+      <Text style={styles.lastUpdated}>Last updated: December 22, 2026</Text>
 
       <Text style={styles.text}>
         Galloway Software Solutions Inc. ("we," "us," or "our") operates Toqui,
@@ -182,6 +182,13 @@ export default function PrivacyScreen() {
         Service providers: the hosting infrastructure the operator of your
         Toqui server has chosen, and the configured AI provider (e.g.
         Google Gemini, Anthropic, or a self-hosted model)
+      </Bullet>
+      <Bullet>
+        Maps and weather: when a trip's map is shown, your device fetches map
+        images from OpenStreetMap (on the web) or CARTO (in the mobile apps),
+        which receive your IP address and the area being shown. A trip's
+        forecast is fetched from Open-Meteo, which receives your IP address
+        and the coordinates and dates the forecast is for
       </Bullet>
       <Bullet>
         Shared trips: If you share a trip via a public link, the trip details

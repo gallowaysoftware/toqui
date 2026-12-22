@@ -78,6 +78,7 @@ const state = {
   bookings: [flightOut],
   bookingsRead: true,
   bookingsLoading: false,
+  placesOnMap: 0,
   membersLoading: false,
 };
 
@@ -187,6 +188,7 @@ vi.mock("@/lib/export/calendar-export", () => ({
 }));
 vi.mock("@/components/map/ItineraryMap", () => ({
   ItineraryMap: () => createElement("div", { "data-testid": "itinerary-map" }),
+  mapMarkers: () => Array.from({ length: state.placesOnMap }),
 }));
 vi.mock("@/components/weather/WeatherCard", () => ({
   WeatherCard: () => null,
@@ -212,6 +214,7 @@ beforeEach(() => {
     bookings: [flightOut],
     bookingsRead: true,
     bookingsLoading: false,
+    placesOnMap: 0,
     membersLoading: false,
   });
 });
@@ -309,6 +312,7 @@ describe("trip page", () => {
   });
 
   it("swaps the plan for the bookings or the map by tab", () => {
+    state.placesOnMap = 2;
     show();
     expect(
       screen
@@ -432,6 +436,48 @@ describe("trip page", () => {
     expect(document.activeElement).toBe(tab);
     expect(screen.queryByTestId("bookings-card")).toBeNull();
     expect(screen.getAllByTestId("booking-row")).toHaveLength(6);
+  });
+
+  it("shows the map beside the plan once a place has a position, and opens it in its tab", () => {
+    state.twoColumn = true;
+    const none = show();
+    expect(screen.queryByTestId("map-card")).toBeNull();
+    none.unmount();
+
+    state.placesOnMap = 3;
+    show();
+    expect(screen.getByTestId("map-card")).toBeTruthy();
+    expect(
+      screen.getByText("3 places of this plan are on the map."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open map" }));
+    expect(
+      screen.getByRole("tab", { name: "Map" }).getAttribute("aria-selected"),
+    ).toBe("true");
+    expect(screen.queryByTestId("map-card")).toBeNull();
+    expect(screen.getAllByTestId("itinerary-map")).toHaveLength(1);
+  });
+
+  it("has no map card on a narrower window", () => {
+    state.placesOnMap = 3;
+    show();
+    expect(screen.queryByTestId("map-card")).toBeNull();
+  });
+
+  it("says so on the map tab when the plan has nothing with a position", () => {
+    show();
+    fireEvent.click(screen.getByRole("tab", { name: "Map" }));
+    expect(screen.getByText("Nothing to put on the map yet.")).toBeTruthy();
+    expect(screen.queryByTestId("itinerary-map")).toBeNull();
+  });
+
+  it("counts a single place in the singular", () => {
+    state.twoColumn = true;
+    state.placesOnMap = 1;
+    show();
+    expect(
+      screen.getByText("One place of this plan is on the map."),
+    ).toBeTruthy();
   });
 
   it("has no bookings card when nothing is booked", () => {

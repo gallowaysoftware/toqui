@@ -101,7 +101,9 @@ components/                   Shared UI components
     ItineraryTimeline.tsx     Day-by-day itinerary timeline component
     itemIcon.ts               The icon for an itinerary item's free-text type
   map/
-    ItineraryMap.tsx          Interactive map showing itinerary locations
+    ItineraryMap.tsx          The plan's located items on a map; picks the renderer by platform and loads it lazily
+    ItineraryMapNative.native.tsx  iOS and Android renderer (MapLibre)
+    ItineraryMapNative.web.tsx     Web renderer (Leaflet over OpenStreetMap tiles)
   share/
     ShareNudgeBanner.tsx      Contextual nudge to share trip
   shell/

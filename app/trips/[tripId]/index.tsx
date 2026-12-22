@@ -30,7 +30,7 @@ import {
   Share2,
   Users,
 } from "lucide-react-native";
-import { ItineraryMap } from "@/components/map/ItineraryMap";
+import { ItineraryMap, mapMarkers } from "@/components/map/ItineraryMap";
 import { ShareNudgeBanner } from "@/components/share/ShareNudgeBanner";
 import { AskCard } from "@/components/trips/AskCard";
 import { BookingList } from "@/components/trips/BookingList";
@@ -82,6 +82,8 @@ type Section = "itinerary" | "bookings" | "map";
 // Below this the side rail, a readable plan and the side cards do not fit abreast.
 const TWO_COLUMN_BREAKPOINT = 1200;
 const ASIDE_BOOKINGS = 4;
+const MAP_HEIGHT = 420;
+const ASIDE_MAP_HEIGHT = 200;
 
 export default function TripDetailScreen() {
   const { t, i18n } = useTranslation();
@@ -286,6 +288,7 @@ export default function TripDetailScreen() {
     })),
     { label: t("tripPage.ask.missing"), prompt: t("tripPage.ask.missing") },
   ];
+  const placesOnMap = itinerary ? mapMarkers(itinerary).length : 0;
   const sections = [
     { key: "itinerary" as const, label: t("tripPage.tabs.itinerary") },
     {
@@ -604,8 +607,8 @@ export default function TripDetailScreen() {
           )}
           {section === "map" &&
             (planPending ??
-              (itinerary && hasPlan ? (
-                <ItineraryMap itinerary={itinerary} />
+              (itinerary && placesOnMap > 0 ? (
+                <ItineraryMap itinerary={itinerary} height={MAP_HEIGHT} />
               ) : (
                 <View style={[styles.notice, { borderColor: colors.border }]}>
                   <Text style={[styles.meta, { color: colors.textSecondary }]}>
@@ -626,13 +629,36 @@ export default function TripDetailScreen() {
               onAsk={openChat}
             />
           )}
+          {twoColumn && section !== "map" && itinerary && placesOnMap > 0 && (
+            <View
+              style={[
+                styles.card,
+                styles.sideCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+              testID="map-card"
+            >
+              <Eyebrow role="heading" aria-level={2}>
+                {t("tripPage.tabs.map")}
+              </Eyebrow>
+              <ItineraryMap itinerary={itinerary} height={ASIDE_MAP_HEIGHT} />
+              <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                {t("tripPage.placesOnMap", { count: placesOnMap })}
+              </Text>
+              <Button
+                label={t("tripPage.openMap")}
+                variant="outline"
+                onPress={() => setSection("map")}
+              />
+            </View>
+          )}
           {twoColumn &&
             section !== "bookings" &&
             bookingsQuery.bookings.length > 0 && (
               <View
                 style={[
                   styles.card,
-                  styles.bookingsCard,
+                  styles.sideCard,
                   {
                     backgroundColor: colors.surface,
                     borderColor: colors.border,
@@ -813,7 +839,7 @@ const styles = StyleSheet.create({
   main: { flex: 1, minWidth: 0 },
   aside: { width: 340 },
   selfStart: { alignSelf: "flex-start" },
-  bookingsCard: { gap: space.md },
+  sideCard: { gap: space.md },
   pending: { paddingVertical: space.xl },
   notice: {
     borderWidth: 1,
