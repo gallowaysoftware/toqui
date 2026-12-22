@@ -6,6 +6,7 @@ type Leg = {
   to: string;
   departs: number | null;
   arrives: number | null;
+  flight: string;
 };
 /** One booking's legs with its changes of planes folded away: where it leaves from and where it ends up. */
 type Journey = {
@@ -14,6 +15,11 @@ type Journey = {
   /** Null until placed: a journey with no time of its own takes its place from its neighbours. */
   departs: number | null;
   timed: boolean;
+  /** The first leg's own departure and the last leg's arrival, on the airport's clock. */
+  clock: number | null;
+  arrives: number | null;
+  flights: string[];
+  via: string[];
 };
 
 const DAY_MS = 86_400_000;
@@ -64,6 +70,7 @@ function legsOf(booking: Booking): Leg[] {
           to: leg.arrivalAirport,
           departs: wallClock(leg.departureTime),
           arrives: wallClock(leg.arrivalTime),
+          flight: leg.flightNumber || leg.airline || booking.provider,
         }))
       : [
           {
@@ -71,6 +78,8 @@ function legsOf(booking: Booking): Leg[] {
             to: details?.arrivalAirport || booking.arrivalLocation,
             departs: null,
             arrives: null,
+            flight:
+              details?.flightNumber || details?.airline || booking.provider,
           },
         ];
   const legs: Leg[] = [];
@@ -112,9 +121,23 @@ function journeysOf(booking: Booking): Journey[] {
     if (!open) {
       const departs =
         leg.departs ?? (journeys.length === 0 ? bookingStart : null);
-      open = { from: leg.from, to: leg.to, departs, timed: departs !== null };
+      open = {
+        from: leg.from,
+        to: leg.to,
+        departs,
+        timed: departs !== null,
+        clock: leg.departs,
+        arrives: null,
+        flights: [],
+        via: [],
+      };
+    } else {
+      open.via.push(leg.from);
     }
     open.to = leg.to;
+    open.arrives = leg.arrives;
+    if (leg.flight && !open.flights.includes(leg.flight))
+      open.flights.push(leg.flight);
     if (!isConnection(leg, legs[i + 1])) {
       journeys.push(open);
       open = null;
@@ -150,7 +173,7 @@ function journeysOf(booking: Booking): Journey[] {
  * misplace two that leave within hours of each other in different zones. A
  * booking with no times at all follows the journey listed before it.
  */
-export function routeStops(bookings: Booking[]): string[] {
+function walk(bookings: Booking[]): { stops: string[]; flown: Journey[] } {
   let previous = 0;
   const placed = bookings.flatMap(journeysOf).map((journey) => {
     previous = journey.departs ?? previous;
@@ -170,6 +193,7 @@ export function routeStops(bookings: Booking[]): string[] {
     .sort((a, b) => a.departs - b.departs);
 
   const stops: string[] = [];
+  const flown: Journey[] = [];
   const otherHomes = new Set<string>();
   let taken: (typeof journeys)[number] | null = null;
   for (const journey of journeys) {
@@ -188,7 +212,58 @@ export function routeStops(bookings: Booking[]): string[] {
     }
     if (journey.from !== here) stops.push(journey.from);
     if (journey.to !== journey.from) stops.push(journey.to);
+    flown.push(journey);
     taken = journey;
+  }
+  return { stops, flown };
+}
+
+export function routeStops(bookings: Booking[]): string[] {
+  return walk(bookings).stops;
+}
+
+export type RouteStop = {
+  code: string;
+  /** Clock times at this airport as UTC milliseconds; null when the booking gave none. */
+  arrives: number | null;
+  departs: number | null;
+  /** Nights between arriving and leaving, when both are known. */
+  nights: number | null;
+  /** The flight on to the next stop; null at the end of the route and before a stretch not flown. */
+  onward: { flights: string[]; via: string[] } | null;
+};
+
+/** The stops of `routeStops`, with when the route reaches and leaves each and the flight between them. */
+export function routeTimeline(bookings: Booking[]): RouteStop[] {
+  const stops: RouteStop[] = [];
+  for (const journey of walk(bookings).flown) {
+    let here = stops[stops.length - 1];
+    if (!here || here.code !== journey.from) {
+      here = {
+        code: journey.from,
+        arrives: null,
+        departs: null,
+        nights: null,
+        onward: null,
+      };
+      stops.push(here);
+    }
+    if (journey.to === journey.from) continue;
+    here.departs = journey.clock;
+    here.onward = { flights: journey.flights, via: journey.via };
+    stops.push({
+      code: journey.to,
+      arrives: journey.arrives,
+      departs: null,
+      nights: null,
+      onward: null,
+    });
+  }
+  for (const stop of stops) {
+    if (stop.arrives === null || stop.departs === null) continue;
+    const nights =
+      Math.floor(stop.departs / DAY_MS) - Math.floor(stop.arrives / DAY_MS);
+    stop.nights = nights >= 0 ? nights : null;
   }
   return stops;
 }

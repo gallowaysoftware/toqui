@@ -57,6 +57,39 @@ const KEYS_USED_IN_APP: string[] = [
   "tripsHome.wherePlaceholder",
   "tripsHome.startPlanning",
   "tripsHome.routeLabel",
+  // app/trips/[tripId]/index.tsx and its components
+  "tripPage.back",
+  "tripPage.dayOf",
+  "tripPage.planInChat",
+  "tripPage.bookingsCount",
+  "tripPage.route",
+  "tripPage.via",
+  "tripPage.dayByDay",
+  "tripPage.dayNumber",
+  "tripPage.dayNumbers",
+  "tripPage.travelDay",
+  "tripPage.nothingPlanned",
+  "tripPage.askForIdeas",
+  "tripPage.askForIdeasFor",
+  "tripPage.ideasPromptDay",
+  "tripPage.ideasPromptDays",
+  "tripPage.unscheduled",
+  "tripPage.planUnavailable",
+  "tripDetail.bookings",
+  "tripDetail.settings",
+  "tripDetail.loadError",
+  "tripDetail.loadErrorSubtitle",
+  "tripDetail.emptyState.headline",
+  "tripDetail.emptyState.subtitle",
+  "tripDetail.emptyState.startPlanning",
+  "tripDetail.companion.title",
+  "tripDetail.companion.subtitle",
+  "tripDetail.exportPdf",
+  "tripDetail.exportCalendar",
+  "tripDetail.startTrip",
+  "tripDetail.completeTrip",
+  "collaborators.membersButton",
+  "share.button",
   "trips.sharedBadge",
 
   // app/(tabs)/settings.tsx
@@ -194,5 +227,10 @@ describe("i18n - plurals", () => {
   it("counts down to a trip, with tomorrow for one day", () => {
     expect(i18n.t("tripsHome.nextUp", { count: 1 })).toBe("Next up, tomorrow");
     expect(i18n.t("tripsHome.nextUp", { count: 89 })).toBe("Next up, in 89 days");
+    expect(i18n.t("tripPage.daysToGo", { count: 1 })).toBe("1 day to go");
+    expect(i18n.t("tripPage.daysToGo", { count: 89 })).toBe("89 days to go");
+    expect(i18n.t("tripPage.nights", { count: 1 })).toBe("1 night");
+    expect(i18n.t("tripPage.nights", { count: 3 })).toBe("3 nights");
+    expect(i18n.t("tripPage.openDays", { count: 4 })).toBe("4 open days");
   });
 });

@@ -6,7 +6,7 @@ import {
   FlightDetailsSchema,
   FlightLegSchema,
 } from "@gen/toqui/v1/booking_pb";
-import { airportCode, routeStops } from "@/lib/tripRoute";
+import { airportCode, routeStops, routeTimeline } from "@/lib/tripRoute";
 
 type LegInput = [from: string, to: string, departs: string, arrives: string];
 
@@ -431,5 +431,189 @@ describe("routeStops", () => {
       ["Toronto", "Mexico City", "2027-03-20T05:00:00", "2027-03-20T09:00:00"],
     ]);
     expect(routeStops([hotel, vague])).toEqual([]);
+  });
+});
+
+describe("routeTimeline", () => {
+  const at = (iso: string) => Date.parse(`${iso}Z`);
+  const mexico = [
+    create(BookingSchema, {
+      id: "ac",
+      type: BookingType.FLIGHT,
+      provider: "Air Canada",
+      bookingDetails: {
+        case: "flightDetails",
+        value: create(FlightDetailsSchema, {
+          legs: [
+            [
+              "AC 629",
+              "YYG",
+              "YYZ",
+              "2027-03-20T05:00:00",
+              "2027-03-20T06:48:00",
+            ],
+            [
+              "AC 991",
+              "YYZ",
+              "MEX",
+              "2027-03-20T09:30:00",
+              "2027-03-20T13:25:00",
+            ],
+            [
+              "AC 1373",
+              "CUN",
+              "YYZ",
+              "2027-03-28T14:10:00",
+              "2027-03-28T18:55:00",
+            ],
+            [
+              "AC 632",
+              "YYZ",
+              "YYG",
+              "2027-03-28T21:15:00",
+              "2027-03-29T00:20:00",
+            ],
+          ].map(
+            ([
+              flightNumber,
+              departureAirport,
+              arrivalAirport,
+              departureTime,
+              arrivalTime,
+            ]) =>
+              create(FlightLegSchema, {
+                flightNumber,
+                departureAirport,
+                arrivalAirport,
+                departureTime,
+                arrivalTime,
+              }),
+          ),
+        }),
+      },
+    }),
+    create(BookingSchema, {
+      id: "am",
+      type: BookingType.FLIGHT,
+      provider: "Aeromexico",
+      bookingDetails: {
+        case: "flightDetails",
+        value: create(FlightDetailsSchema, {
+          legs: [
+            create(FlightLegSchema, {
+              airline: "Aeromexico",
+              departureAirport: "MEX",
+              arrivalAirport: "CUN",
+              departureTime: "2027-03-23T07:50:00",
+              arrivalTime: "2027-03-23T11:15:00",
+            }),
+          ],
+        }),
+      },
+    }),
+  ];
+
+  it("gives each stop its times, its nights and the flight onward", () => {
+    expect(routeTimeline(mexico)).toEqual([
+      {
+        code: "YYG",
+        arrives: null,
+        departs: at("2027-03-20T05:00:00"),
+        nights: null,
+        onward: { flights: ["AC 629", "AC 991"], via: ["YYZ"] },
+      },
+      {
+        code: "MEX",
+        arrives: at("2027-03-20T13:25:00"),
+        departs: at("2027-03-23T07:50:00"),
+        nights: 3,
+        onward: { flights: ["Aeromexico"], via: [] },
+      },
+      {
+        code: "CUN",
+        arrives: at("2027-03-23T11:15:00"),
+        departs: at("2027-03-28T14:10:00"),
+        nights: 5,
+        onward: { flights: ["AC 1373", "AC 632"], via: ["YYZ"] },
+      },
+      {
+        code: "YYG",
+        arrives: at("2027-03-29T00:20:00"),
+        departs: null,
+        nights: null,
+        onward: null,
+      },
+    ]);
+  });
+
+  it("has the same stops as routeStops", () => {
+    expect(routeTimeline(mexico).map((stop) => stop.code)).toEqual(
+      routeStops(mexico),
+    );
+  });
+
+  it("counts no nights for a same-day turnaround and none it cannot know", () => {
+    const dayTrip = flight("d", [
+      ["YHZ", "YYT", "2027-06-01T07:00:00", "2027-06-01T09:00:00"],
+      ["YYT", "YHZ", "2027-06-01T19:00:00", "2027-06-01T20:30:00"],
+    ]);
+    expect(routeTimeline([dayTrip]).map((stop) => stop.nights)).toEqual([
+      null,
+      0,
+      null,
+    ]);
+
+    const untimed = flight("u", [
+      ["YHZ", "LIS", "", ""],
+      ["LIS", "YHZ", "", ""],
+    ]);
+    expect(routeTimeline([untimed])).toEqual([
+      {
+        code: "YHZ",
+        arrives: null,
+        departs: null,
+        nights: null,
+        onward: { flights: [], via: [] },
+      },
+      {
+        code: "LIS",
+        arrives: null,
+        departs: null,
+        nights: null,
+        onward: { flights: [], via: [] },
+      },
+      { code: "YHZ", arrives: null, departs: null, nights: null, onward: null },
+    ]);
+  });
+
+  it("leaves a stretch not flown without a flight", () => {
+    const out = flight("o", [
+      ["YHZ", "LHR", "2027-06-01T21:00:00", "2027-06-02T07:00:00"],
+    ]);
+    const back = flight("b", [
+      ["CDG", "YHZ", "2027-06-10T12:00:00", "2027-06-10T14:00:00"],
+    ]);
+    const stops = routeTimeline([out, back]);
+    expect(stops.map((stop) => stop.code)).toEqual([
+      "YHZ",
+      "LHR",
+      "CDG",
+      "YHZ",
+    ]);
+    expect(stops[1].onward).toBeNull();
+    expect(stops[1].nights).toBeNull();
+    expect(stops[2].onward).toEqual({ flights: [], via: [] });
+  });
+
+  it("shows a leg's own clock time, not the place it was sorted at", () => {
+    const eastbound = flight("q", [
+      ["SYD", "LAX", "2027-08-01T10:00:00", ""],
+      ["LAX", "YYZ", "2027-08-01T09:00:00", ""],
+    ]);
+    expect(routeTimeline([eastbound]).map((stop) => stop.departs)).toEqual([
+      at("2027-08-01T10:00:00"),
+      at("2027-08-01T09:00:00"),
+      null,
+    ]);
   });
 });

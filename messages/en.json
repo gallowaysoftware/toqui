@@ -190,6 +190,31 @@
     "startPlanning": "Start planning",
     "routeLabel": "Route: {{stops}}"
   },
+  "tripPage": {
+    "back": "Back",
+    "daysToGo_one": "{{count}} day to go",
+    "daysToGo_other": "{{count}} days to go",
+    "dayOf": "Day {{day}} of {{total}}",
+    "planInChat": "Plan in chat",
+    "bookingsCount": "Bookings ({{count}})",
+    "route": "Route",
+    "nights_one": "{{count}} night",
+    "nights_other": "{{count}} nights",
+    "via": "via {{stops}}",
+    "dayByDay": "Day by day",
+    "dayNumber": "Day {{day}}",
+    "dayNumbers": "Days {{first}} to {{last}}",
+    "travelDay": "Travel day",
+    "nothingPlanned": "Nothing planned yet",
+    "openDays_one": "{{count}} open day",
+    "openDays_other": "{{count}} open days",
+    "askForIdeas": "Ask for ideas",
+    "askForIdeasFor": "Ask for ideas for {{dates}}",
+    "ideasPromptDay": "Suggest things to do on day {{day}}.",
+    "ideasPromptDays": "Suggest things to do on days {{first}} to {{last}}.",
+    "unscheduled": "Not on a day yet",
+    "planUnavailable": "The plan for this trip could not be loaded."
+  },
   "tripCreate": {
     "title": "New Trip",
     "whereLabel": "Name your trip",
@@ -240,11 +265,8 @@
     }
   },
   "tripDetail": {
-    "chat": "Chat",
     "bookings": "Bookings",
     "settings": "Settings",
-    "planningBanner": "Only {{covered}} of {{total}} days planned",
-    "continuePlanning": "Continue planning →",
     "startTrip": "Start Trip",
     "completeTrip": "Complete Trip",
     "exportPdf": "Export PDF",
@@ -437,8 +459,6 @@
     "removeConfirm": "Remove {{email}} from this trip?",
     "maxReached": "Maximum of 10 collaborators reached.",
     "membersButton": "Members",
-    "memberCount_one": "{{count}} member",
-    "memberCount_other": "{{count}} members",
     "emptyState": "No members yet. Invite someone to start planning together.",
     "proAppliesAll": "Trip Pro is unlocked for all members of this trip — every collaborator gets unlimited messages and full expert access."
   },
