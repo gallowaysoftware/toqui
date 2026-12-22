@@ -63,7 +63,7 @@ app/                          Expo Router pages (file-based routing)
     invite.tsx                Accept collaboration invite
     [tripId]/
       _layout.tsx             Trip detail stack navigator
-      index.tsx               Trip overview
+      index.tsx               Trip page: header, route, the plan day by day
       chat.tsx                AI chat for trip planning
       bookings.tsx            Booking management
       settings.tsx            Trip settings
@@ -97,6 +97,7 @@ components/                   Shared UI components
     FeedbackModal.tsx         User feedback submission modal
   itinerary/
     ItineraryTimeline.tsx     Day-by-day itinerary timeline component
+    itemIcon.ts               The icon for an itinerary item's free-text type
   map/
     ItineraryMap.tsx          Interactive map showing itinerary locations
   share/
@@ -104,7 +105,9 @@ components/                   Shared UI components
   shell/
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
+    DayTimeline.tsx           Trip page: the plan day by day, with one slot per run of open days
     NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
+    RouteCard.tsx             Trip page: the stops in a row, with nights at each and the flight between
     RouteArt.tsx              The route drawn as hops between stops (wide screens)
     RouteStrip.tsx            A trip's airports in order: YYG → MEX → CUN
     StartTripCard.tsx         "Where to next?": one line that opens the new-trip form filled in
@@ -113,6 +116,7 @@ components/                   Shared UI components
     tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
     Button.tsx                The app's button: primary (accent), inverse (ink) or outline
+    IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
     Pill.tsx                  Status label
     Text.tsx                  Text and TextInput that resolve a font weight to the right font file
@@ -126,7 +130,8 @@ lib/                          Shared utilities
   design.ts                   Font families, spacing, radii, the wide-screen breakpoint and content width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
-  tripRoute.ts                routeStops() — the airports a trip's flights stop at, connections left out
+  tripDays.ts                 tripDays() and dayBlocks() — every day of a trip, planned or not, and runs of open days
+  tripRoute.ts                routeStops() and routeTimeline() — the airports a trip's flights stop at, connections left out, with times and nights
   tripStats.ts                tripStats() — confirmed bookings, open days and head count for a trip
   google-auth.ts              useGoogleAuth() hook — expo-auth-session PKCE wrapper
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery

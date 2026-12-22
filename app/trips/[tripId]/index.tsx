@@ -1,95 +1,122 @@
-import { View, StyleSheet, Pressable, ScrollView, ActivityIndicator, Share } from "react-native";
-import { Text } from "@/components/ui/Text";
-import { alertNotice } from "@/lib/confirm";
-import { useLocalSearchParams, useRouter, Stack } from "expo-router";
-import { MessageCircle, Calendar, Settings, Play, CheckCircle, FileText, CalendarDays, Share2, X, AlertCircle, RefreshCw, Send, Users, Navigation } from "lucide-react-native";
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  View,
+} from "react-native";
+import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useState, useEffect } from "react";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQueryClient } from "@tanstack/react-query";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useTrip, useUpdateTrip } from "@/lib/hooks/useTrips";
-import { useItinerary } from "@/lib/hooks/useItinerary";
-import { useWeather } from "@/lib/hooks/useWeather";
-import { useOfflineTrip, useOfflineSync } from "@/lib/offline";
-import { useDestinationGuide } from "@/lib/hooks/useDestinationGuide";
-import { WeatherCard } from "@/components/weather/WeatherCard";
-import { ItineraryTimeline } from "@/components/itinerary/ItineraryTimeline";
+import {
+  AlertCircle,
+  CalendarDays,
+  CheckCircle,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  MessageCircle,
+  Navigation,
+  Play,
+  RefreshCw,
+  Send,
+  Settings,
+  Share2,
+  Ticket,
+  Users,
+} from "lucide-react-native";
 import { ItineraryMap } from "@/components/map/ItineraryMap";
-import { exportItineraryPDF } from "@/lib/export/pdf-export";
-import { exportItineraryICal } from "@/lib/export/calendar-export";
-import { TripStatus } from "@gen/toqui/v1/trip_pb";
+import { ShareNudgeBanner } from "@/components/share/ShareNudgeBanner";
+import { DayTimeline, ItineraryItemRow } from "@/components/trips/DayTimeline";
+import { RouteCard } from "@/components/trips/RouteCard";
+import { tripDatesLabel } from "@/components/trips/tripDatesLabel";
+import { Button } from "@/components/ui/Button";
+import { Eyebrow } from "@/components/ui/Eyebrow";
+import { IconButton } from "@/components/ui/IconButton";
+import { Pill } from "@/components/ui/Pill";
+import { Text } from "@/components/ui/Text";
+import { WeatherCard } from "@/components/weather/WeatherCard";
 import { useAuth } from "@/lib/auth";
 import { authFetch } from "@/lib/authFetch";
 import { getConfig, getPublicUrl } from "@/lib/config";
-import { useTheme } from "@/lib/theme";
-import { ShareNudgeBanner } from "@/components/share/ShareNudgeBanner";
+import { alertNotice } from "@/lib/confirm";
+import { fonts, radius, space } from "@/lib/design";
+import { exportItineraryICal } from "@/lib/export/calendar-export";
+import { exportItineraryPDF } from "@/lib/export/pdf-export";
+import { useBookings } from "@/lib/hooks/useBookings";
 import { useCollaborators } from "@/lib/hooks/useCollaborators";
-import { MemberAvatar } from "@/components/collaborators/MemberAvatar";
-import { useQueryClient } from "@tanstack/react-query";
+import { useDestinationGuide } from "@/lib/hooks/useDestinationGuide";
+import { useIsWide } from "@/lib/hooks/useIsWide";
+import { useItinerary } from "@/lib/hooks/useItinerary";
+import { useTrip, useUpdateTrip } from "@/lib/hooks/useTrips";
+import { useWeather } from "@/lib/hooks/useWeather";
+import { useOfflineSync, useOfflineTrip } from "@/lib/offline";
+import { useTheme } from "@/lib/theme";
+import { localToday, tripLengthDays, tripPhase } from "@/lib/tripDates";
+import { dayBlocks, tripDays } from "@/lib/tripDays";
+import type { TripDay } from "@/lib/tripDays";
+import { routeTimeline } from "@/lib/tripRoute";
+import { tripStats } from "@/lib/tripStats";
+import { TripStatus } from "@gen/toqui/v1/trip_pb";
 
-function formatTripDate(dateStr: string): string {
-  const date = new Date(`${dateStr}T00:00:00Z`);
-  return new Intl.DateTimeFormat("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date);
-}
-
-function countDays(startDate: string, endDate: string): number {
-  const start = new Date(startDate + "T00:00:00Z");
-  const end = new Date(endDate + "T00:00:00Z");
-  return Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-}
+const SUGGESTION_CHIPS = [
+  { key: "buildItinerary", labelKey: "tripDetail.emptyState.buildItinerary" },
+  { key: "findFlights", labelKey: "tripDetail.emptyState.findFlights" },
+  { key: "whereToStay", labelKey: "tripDetail.emptyState.whereToStay" },
+] as const;
 
 export default function TripDetailScreen() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { tripId } = useLocalSearchParams<{ tripId: string }>();
-  const { trip: networkTrip, isLoading: isNetworkLoading, error: tripError } = useTrip(tripId!);
-  const { collaborators } = useCollaborators(tripId!);
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const isWide = useIsWide();
+  const { colors } = useTheme();
+  const { accessToken } = useAuth();
   const queryClient = useQueryClient();
-  const { itinerary: networkItinerary, coveredDays: networkCoveredDays, isLoading: isNetworkItineraryLoading } = useItinerary(tripId!);
 
-  // Offline support: sync bundle in background, fall back to cache when offline
-  const { isOffline, bundle: offlineBundle, hasCachedData } = useOfflineTrip(tripId);
-  const { lastSyncedAt } = useOfflineSync(tripId);
+  const {
+    trip: networkTrip,
+    isLoading: isNetworkLoading,
+    error: tripError,
+  } = useTrip(tripId!);
+  const { itinerary: networkItinerary, isLoading: isNetworkItineraryLoading } =
+    useItinerary(tripId!);
+  const bookingsQuery = useBookings(tripId!);
+  const membersQuery = useCollaborators(tripId!);
 
-  // Use offline data as fallback when network is unavailable
-  const trip = networkTrip ?? (isOffline && offlineBundle
-    ? offlineBundle.trip as unknown as typeof networkTrip
-    : undefined);
+  const {
+    isOffline,
+    bundle: offlineBundle,
+    hasCachedData,
+  } = useOfflineTrip(tripId);
+  useOfflineSync(tripId);
+  const trip =
+    networkTrip ??
+    (isOffline && offlineBundle
+      ? (offlineBundle.trip as unknown as typeof networkTrip)
+      : undefined);
   const isLoading = isNetworkLoading && !(isOffline && hasCachedData);
+  const itinerary =
+    networkItinerary ??
+    (isOffline && offlineBundle?.itinerary
+      ? (offlineBundle.itinerary as unknown as typeof networkItinerary)
+      : undefined);
+  const isItineraryLoading =
+    isNetworkItineraryLoading && !(isOffline && hasCachedData);
 
-  const offlineItinerary = isOffline && offlineBundle?.itinerary
-    ? offlineBundle.itinerary as unknown as typeof networkItinerary
-    : undefined;
-  const itinerary = networkItinerary ?? offlineItinerary;
-  const isItineraryLoading = isNetworkItineraryLoading && !(isOffline && hasCachedData);
-
-  // coveredDays calculation with offline fallback
-  const coveredDays = networkCoveredDays > 0 ? networkCoveredDays : (() => {
-    if (!offlineItinerary?.days) return 0;
-    const dayKeys = new Set(
-      offlineItinerary.days
-        .filter((d) => d.items.length > 0)
-        .map((d) => (d.dayNumber ? d.dayNumber : d.date))
-        .filter(Boolean),
-    );
-    return dayKeys.size;
-  })();
   const updateTrip = useUpdateTrip();
   const { guide } = useDestinationGuide(trip?.destinationCountry || undefined);
-  const router = useRouter();
-  const { accessToken } = useAuth();
-  const { colors } = useTheme();
   const [isSharing, setIsSharing] = useState(false);
-  const [bannerDismissed, setBannerDismissed] = useState(false);
   const [shareNudgeDismissed, setShareNudgeDismissed] = useState(false);
 
-  // Extract first available coordinates from itinerary for weather lookup
-  const firstLocation = itinerary?.days
-    ?.flatMap((d) => d.items)
-    .find((item) => item.location)?.location ?? null;
+  const firstLocation =
+    itinerary?.days?.flatMap((d) => d.items).find((item) => item.location)
+      ?.location ?? null;
   const { weather, isClimate } = useWeather(
     firstLocation?.latitude ?? null,
     firstLocation?.longitude ?? null,
@@ -97,256 +124,23 @@ export default function TripDetailScreen() {
     trip?.endDate || null,
   );
 
-  const dismissalKey = `toqui_planning_dismissed_${tripId}`;
   const shareNudgeKey = `toqui_share_nudge_dismissed_${tripId}`;
-
   useEffect(() => {
-    AsyncStorage.getItem(dismissalKey).then((val) => {
-      if (val === "true") setBannerDismissed(true);
-    });
-    AsyncStorage.getItem(shareNudgeKey).then((val) => {
+    void AsyncStorage.getItem(shareNudgeKey).then((val) => {
       if (val === "true") setShareNudgeDismissed(true);
     });
-  }, [dismissalKey, shareNudgeKey]);
-
-  const handleDismissBanner = () => {
-    setBannerDismissed(true);
-    void AsyncStorage.setItem(dismissalKey, "true");
-  };
-
-  const handleDismissShareNudge = () => {
+  }, [shareNudgeKey]);
+  const dismissShareNudge = () => {
     setShareNudgeDismissed(true);
     void AsyncStorage.setItem(shareNudgeKey, "true");
   };
 
-  const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.surfaceSecondary },
-    content: { padding: 16 },
-    center: { flex: 1, justifyContent: "center", alignItems: "center" },
-    description: { fontSize: 15, color: colors.textSecondary, lineHeight: 22, marginBottom: 16 },
-    dates: { fontSize: 14, color: colors.textTertiary, marginBottom: 20 },
-    actions: { flexDirection: "row", gap: 12, marginBottom: 24 },
-    actionButton: {
-      flex: 1,
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      padding: 16,
-      alignItems: "center",
-      gap: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    actionText: { fontSize: 14, fontWeight: "500", color: colors.textPrimary },
-    memberStrip: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      paddingVertical: 12,
-      paddingHorizontal: 14,
-      marginBottom: 16,
-    },
-    memberStripAvatars: { flexDirection: "row" },
-    memberStripAvatar: { marginRight: -10 },
-    memberStripText: { flex: 1, fontSize: 14, color: colors.textPrimary, fontWeight: "600" },
-    memberStripSubtext: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
-    memberStripBadge: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 999,
-      backgroundColor: colors.accentSoft,
-    },
-    memberStripBadgeText: { fontSize: 11, fontWeight: "700", color: colors.accent },
-    statusButton: {
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 8,
-      padding: 14,
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    statusButtonText: { fontSize: 16, fontWeight: "600", color: colors.textPrimary },
-    exportRow: { flexDirection: "row", gap: 10, marginBottom: 16 },
-    exportButton: {
-      flex: 1,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: 6,
-      padding: 10,
-      backgroundColor: colors.surface,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    exportText: { fontSize: 13, fontWeight: "500", color: colors.accent },
-    errorContainer: {
-      flex: 1,
-      justifyContent: "center",
-      alignItems: "center",
-      padding: 24,
-      backgroundColor: colors.surfaceSecondary,
-    },
-    errorCard: {
-      backgroundColor: colors.errorBg,
-      borderRadius: 16,
-      padding: 24,
-      alignItems: "center",
-      maxWidth: 320,
-      width: "100%",
-    },
-    errorIcon: { marginBottom: 12 },
-    errorTitle: { fontSize: 18, fontWeight: "600", color: colors.textPrimary, marginBottom: 6, textAlign: "center" },
-    errorSubtitle: { fontSize: 14, color: colors.textSecondary, textAlign: "center", marginBottom: 20 },
-    retryButton: {
-      backgroundColor: colors.accent,
-      borderRadius: 8,
-      paddingVertical: 12,
-      paddingHorizontal: 28,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-    },
-    retryButtonText: { color: "#fff", fontSize: 15, fontWeight: "600" },
-    continuationBanner: {
-      backgroundColor: colors.accentSoft,
-      borderLeftWidth: 3,
-      borderLeftColor: colors.accent,
-      borderRadius: 10,
-      padding: 12,
-      marginBottom: 16,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-    },
-    continuationBannerContent: { flex: 1 },
-    continuationBannerText: { fontSize: 14, color: colors.textPrimary, fontWeight: "500", marginBottom: 6 },
-    continuationBannerCta: { fontSize: 14, color: colors.accent, fontWeight: "600" },
-    continuationBannerDismiss: { padding: 4 },
-    guideCard: {
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.border,
-      padding: 16,
-      marginBottom: 16,
-    },
-    guideHeader: { fontSize: 16, fontWeight: "700", color: colors.textPrimary, marginBottom: 10 },
-    guideExcerpt: { fontSize: 14, color: colors.textSecondary, lineHeight: 20, marginBottom: 12 },
-    guideSection: { fontSize: 13, fontWeight: "600", color: colors.textPrimary, marginBottom: 6 },
-    emptyStateContainer: {
-      alignItems: "center",
-      paddingVertical: 32,
-      paddingHorizontal: 16,
-    },
-    emptyStateIconCircle: {
-      width: 80,
-      height: 80,
-      borderRadius: 40,
-      backgroundColor: colors.accentSoft,
-      justifyContent: "center",
-      alignItems: "center",
-      marginBottom: 20,
-    },
-    emptyStateHeadline: {
-      fontSize: 22,
-      fontWeight: "700",
-      color: colors.textPrimary,
-      textAlign: "center",
-      marginBottom: 8,
-    },
-    emptyStateSubtitle: {
-      fontSize: 15,
-      color: colors.textSecondary,
-      textAlign: "center",
-      lineHeight: 22,
-      marginBottom: 24,
-      maxWidth: 280,
-    },
-    emptyStatePrimaryButton: {
-      backgroundColor: colors.accent,
-      borderRadius: 12,
-      paddingVertical: 16,
-      paddingHorizontal: 32,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 8,
-      marginBottom: 20,
-      width: "100%",
-      maxWidth: 320,
-      justifyContent: "center",
-    },
-    emptyStatePrimaryButtonText: {
-      color: "#fff",
-      fontSize: 17,
-      fontWeight: "600",
-    },
-    suggestionChipsRow: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      justifyContent: "center",
-      gap: 8,
-    },
-    suggestionChip: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 20,
-      paddingVertical: 8,
-      paddingHorizontal: 16,
-    },
-    suggestionChipText: {
-      fontSize: 14,
-      color: colors.accent,
-      fontWeight: "500",
-    },
-    companionCard: {
-      backgroundColor: colors.surface,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: colors.accent,
-      padding: 16,
-      marginBottom: 16,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 14,
-    },
-    companionIconCircle: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: colors.accentSoft,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    companionContent: {
-      flex: 1,
-    },
-    companionTitle: {
-      fontSize: 15,
-      fontWeight: "700",
-      color: colors.textPrimary,
-      marginBottom: 3,
-    },
-    companionSubtitle: {
-      fontSize: 13,
-      color: colors.textSecondary,
-      lineHeight: 18,
-    },
-  });
+  const pageStyle = { backgroundColor: colors.surfaceSecondary };
 
   if (isLoading) {
     return (
-      <View style={styles.center}>
+      <View style={[styles.center, pageStyle]}>
+        <Stack.Screen options={{ headerShown: true, title: "" }} />
         <ActivityIndicator size="large" color={colors.accent} />
       </View>
     );
@@ -354,45 +148,47 @@ export default function TripDetailScreen() {
 
   if (tripError || !trip) {
     return (
-      <View style={styles.errorContainer}>
-        <View style={styles.errorCard}>
-          <AlertCircle color={colors.error} size={40} style={styles.errorIcon as object} />
-          <Text style={styles.errorTitle}>{t("tripDetail.loadError")}</Text>
-          <Text style={styles.errorSubtitle}>{t("tripDetail.loadErrorSubtitle")}</Text>
-          <Pressable
-            style={styles.retryButton}
-            onPress={() => void queryClient.invalidateQueries({ queryKey: ["trip", tripId] })}
-          >
-            <RefreshCw color="#fff" size={16} />
-            <Text style={styles.retryButtonText}>{t("common.retry")}</Text>
-          </Pressable>
+      <View style={[styles.center, pageStyle]}>
+        <Stack.Screen options={{ headerShown: true, title: "" }} />
+        <View style={[styles.errorCard, { backgroundColor: colors.errorBg }]}>
+          <AlertCircle color={colors.error} size={40} />
+          <Text style={[styles.errorTitle, { color: colors.textPrimary }]}>
+            {t("tripDetail.loadError")}
+          </Text>
+          <Text style={[styles.errorSubtitle, { color: colors.textSecondary }]}>
+            {t("tripDetail.loadErrorSubtitle")}
+          </Text>
+          <Button
+            label={t("common.retry")}
+            icon={(color) => <RefreshCw color={color} size={16} />}
+            onPress={() =>
+              void queryClient.invalidateQueries({ queryKey: ["trip", tripId] })
+            }
+          />
         </View>
       </View>
     );
   }
 
-  const isPlannable = trip.status === TripStatus.PLANNING;
-  const isActive = trip.status === TripStatus.ACTIVE;
-
-  const hasItinerary = !isItineraryLoading && itinerary && itinerary.days && itinerary.days.length > 0;
-  const showEmptyState = !isItineraryLoading && !hasItinerary;
-
-  const SUGGESTION_CHIPS = [
-    { key: "buildItinerary", labelKey: "tripDetail.emptyState.buildItinerary" },
-    { key: "findFlights", labelKey: "tripDetail.emptyState.findFlights" },
-    { key: "whereToStay", labelKey: "tripDetail.emptyState.whereToStay" },
-  ] as const;
-
-  const totalDays =
-    trip.startDate && trip.endDate ? countDays(trip.startDate, trip.endDate) : 0;
-  const showContinuationBanner =
-    isPlannable &&
-    totalDays > 0 &&
-    !isItineraryLoading &&
-    coveredDays < totalDays * 0.7 &&
-    !bannerDismissed;
-
-  const showShareNudge = hasItinerary && !shareNudgeDismissed;
+  const openChat = (suggestedPrompt?: string) =>
+    router.push(
+      suggestedPrompt
+        ? {
+            pathname: `/trips/${tripId}/chat` as never,
+            params: { suggestedPrompt },
+          }
+        : (`/trips/${tripId}/chat` as never),
+    );
+  // Day numbers, not dates: the prompt travels in the chat screen's URL.
+  const askForIdeas = (days: TripDay[]) => {
+    const first = days[0].dayNumber;
+    const last = days[days.length - 1].dayNumber;
+    openChat(
+      first === last
+        ? t("tripPage.ideasPromptDay", { day: first })
+        : t("tripPage.ideasPromptDays", { first, last }),
+    );
+  };
 
   const handleShare = async () => {
     setIsSharing(true);
@@ -400,11 +196,12 @@ export default function TripDetailScreen() {
       const res = await authFetch(
         `${getConfig().apiUrl}/api/trips/share`,
         accessToken,
-        { method: "POST", body: JSON.stringify({ trip_id: tripId }) },
+        {
+          method: "POST",
+          body: JSON.stringify({ trip_id: tripId }),
+        },
       );
-      if (!res.ok) {
-        throw new Error(`Failed to enable sharing (${res.status})`);
-      }
+      if (!res.ok) throw new Error(`Failed to enable sharing (${res.status})`);
       const data: { share_token: string } = await res.json();
       const shareUrl = getPublicUrl(`/shared/${data.share_token}`);
       await Share.share({
@@ -412,287 +209,469 @@ export default function TripDetailScreen() {
         url: shareUrl,
       });
     } catch (err) {
-      if (err instanceof Error && err.message.includes("User did not share")) {
-        // User cancelled the share sheet — not an error
+      // Closing the share sheet is not a failure.
+      if (err instanceof Error && err.message.includes("User did not share"))
         return;
-      }
       alertNotice({ title: t("common.error") });
     } finally {
       setIsSharing(false);
     }
   };
 
+  const phase = tripPhase(trip, localToday());
+  const countdown =
+    phase.kind === "ahead"
+      ? t("tripPage.daysToGo", { count: phase.days })
+      : phase.kind === "underway"
+        ? t("tripPage.dayOf", { day: phase.day, total: phase.total })
+        : null;
+
+  const { days, unscheduled } = tripDays(trip, itinerary);
+  const hasPlan =
+    unscheduled.length > 0 || days.some((day) => day.items.length > 0);
+  // An undated trip whose plan has nothing on a day yet has no days to list.
+  const onlyUnscheduled = hasPlan && days.length === 0;
+  const totalDays = tripLengthDays(trip);
+  const stats = tripStats({
+    bookings: bookingsQuery.bookings,
+    totalDays,
+    plannedDays: 0,
+    otherMembers:
+      membersQuery.isLoading || membersQuery.isError
+        ? null
+        : membersQuery.collaborators.filter(
+            (c) => c.role !== "owner" && c.acceptedAt,
+          ).length,
+  });
+  // The head count leans on bookings and members; until both are read it would be a guess.
+  const travellers =
+    bookingsQuery.hasData && !membersQuery.isLoading ? stats.travellers : null;
+  const meta = [
+    tripDatesLabel(trip, t, i18n.language, { weekday: true }),
+    totalDays === null ? null : t("tripsHome.days", { count: totalDays }),
+    travellers === null
+      ? null
+      : `${travellers} ${t("tripsHome.travellers", { count: travellers })}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const stops = routeTimeline(bookingsQuery.bookings);
+  const goBack = () =>
+    router.canGoBack() ? router.back() : router.replace("/");
+
   return (
-    <>
-      <Stack.Screen options={{ title: trip.title }} />
-      <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-        {trip.description ? (
-          <Text style={styles.description}>{trip.description}</Text>
-        ) : null}
+    <ScrollView
+      style={pageStyle}
+      contentContainerStyle={[
+        styles.content,
+        isWide && styles.contentWide,
+        {
+          paddingTop: insets.top + space.sm,
+          paddingBottom: insets.bottom + space.xxxl,
+        },
+      ]}
+    >
+      <Stack.Screen options={{ headerShown: false, title: trip.title }} />
 
-        {(trip.startDate || trip.endDate) && (
-          <Text style={styles.dates}>
-            {trip.startDate ? formatTripDate(trip.startDate) : ""}
-            {trip.startDate && trip.endDate ? " → " : ""}
-            {trip.endDate ? formatTripDate(trip.endDate) : ""}
-          </Text>
-        )}
-
-        {showShareNudge && (
-          <ShareNudgeBanner onShare={handleShare} onDismiss={handleDismissShareNudge} />
-        )}
-
-        {(() => {
-          // Always show the member strip so the entry point is discoverable.
-          // Owner is implicit on the trip object — fold them into the preview
-          // when they're not yet listed in the collaborators array.
-          const ownerEmail = trip?.userId ? trip.userId : "owner";
-          const previewMembers = collaborators.length > 0
-            ? collaborators
-            : [{ id: "owner", email: ownerEmail, role: "owner" as const }];
-          const memberCount = collaborators.length || 1;
-          const visible = previewMembers.slice(0, 4);
-          const overflow = Math.max(0, previewMembers.length - visible.length);
-          return (
+      <View style={styles.topBar}>
+        {isWide ? (
+          <View style={styles.crumbs}>
             <Pressable
-              style={styles.memberStrip}
-              onPress={() => router.push(`/trips/${tripId}/members` as never)}
-              accessibilityRole="button"
-              accessibilityLabel={t("collaborators.membersButton")}
+              onPress={() => router.replace("/")}
+              accessibilityRole="link"
+              style={styles.crumbLink}
             >
-              <View style={styles.memberStripAvatars}>
-                {visible.map((m, idx) => (
-                  <View
-                    key={m.id}
-                    style={idx < visible.length - 1 ? styles.memberStripAvatar : undefined}
-                  >
-                    <MemberAvatar identity={m.email} size={32} withRing />
-                  </View>
-                ))}
-                {overflow > 0 && (
-                  <View
+              <Text style={[styles.crumb, { color: colors.textSecondary }]}>
+                {t("nav.trips")}
+              </Text>
+            </Pressable>
+            <ChevronRight color={colors.textTertiary} size={14} />
+            <Text
+              style={[styles.crumb, { color: colors.textPrimary }]}
+              numberOfLines={1}
+            >
+              {trip.title}
+            </Text>
+          </View>
+        ) : (
+          <IconButton
+            label={t("tripPage.back")}
+            icon={(color) => <ChevronLeft color={color} size={24} />}
+            onPress={goBack}
+            testID="trip-back"
+          />
+        )}
+        {countdown && <Pill label={countdown} tone="accent" />}
+      </View>
+
+      <View style={styles.heading}>
+        <Text
+          role="heading"
+          aria-level={1}
+          style={[
+            styles.title,
+            isWide && styles.titleWide,
+            { color: colors.textPrimary },
+          ]}
+        >
+          {trip.title}
+        </Text>
+        <Text style={[styles.meta, { color: colors.textSecondary }]}>
+          {meta}
+        </Text>
+        {trip.description ? (
+          <Text style={[styles.description, { color: colors.textSecondary }]}>
+            {trip.description}
+          </Text>
+        ) : null}
+      </View>
+
+      <View style={styles.actions}>
+        <Button
+          label={t("tripPage.planInChat")}
+          icon={(color) => <MessageCircle color={color} size={18} />}
+          onPress={() => openChat()}
+          testID="trip-chat"
+        />
+        <Button
+          label={
+            bookingsQuery.hasData
+              ? t("tripPage.bookingsCount", {
+                  count: bookingsQuery.bookings.length,
+                })
+              : t("tripDetail.bookings")
+          }
+          variant="outline"
+          icon={(color) => <Ticket color={color} size={18} />}
+          onPress={() => router.push(`/trips/${tripId}/bookings` as never)}
+          testID="trip-bookings"
+        />
+        <IconButton
+          label={t("collaborators.membersButton")}
+          outlined
+          icon={(color) => <Users color={color} size={18} />}
+          onPress={() => router.push(`/trips/${tripId}/members` as never)}
+          testID="trip-members"
+        />
+        <IconButton
+          label={t("share.button")}
+          outlined
+          disabled={isSharing}
+          icon={(color) =>
+            isSharing ? (
+              <ActivityIndicator size="small" color={color} />
+            ) : (
+              <Share2 color={color} size={18} />
+            )
+          }
+          onPress={() => void handleShare()}
+          testID="trip-share"
+        />
+        <IconButton
+          label={t("tripDetail.settings")}
+          outlined
+          icon={(color) => <Settings color={color} size={18} />}
+          onPress={() => router.push(`/trips/${tripId}/settings` as never)}
+          testID="trip-settings"
+        />
+      </View>
+
+      {hasPlan && !shareNudgeDismissed && (
+        <ShareNudgeBanner
+          onShare={() => void handleShare()}
+          onDismiss={dismissShareNudge}
+        />
+      )}
+
+      {stops.length >= 2 && (
+        <View style={styles.section}>
+          <Eyebrow role="heading" aria-level={2}>
+            {t("tripPage.route")}
+          </Eyebrow>
+          <RouteCard stops={stops} />
+        </View>
+      )}
+
+      {!onlyUnscheduled && (
+        <View style={styles.section}>
+          <Eyebrow role="heading" aria-level={2}>
+            {t("tripPage.dayByDay")}
+          </Eyebrow>
+          {isItineraryLoading ? (
+            <ActivityIndicator color={colors.accent} style={styles.pending} />
+          ) : itinerary === undefined ? (
+            <View style={[styles.notice, { borderColor: colors.border }]}>
+              <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                {t("tripPage.planUnavailable")}
+              </Text>
+              <Button
+                label={t("common.retry")}
+                variant="outline"
+                onPress={() =>
+                  void queryClient.invalidateQueries({
+                    queryKey: ["itinerary", tripId],
+                  })
+                }
+              />
+            </View>
+          ) : hasPlan ? (
+            <DayTimeline blocks={dayBlocks(days)} onAskIdeas={askForIdeas} />
+          ) : (
+            <View
+              style={[styles.empty, { borderColor: colors.borderStrong }]}
+              testID="empty-trip-cta"
+            >
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                {t("tripDetail.emptyState.headline")}
+              </Text>
+              <Text style={[styles.meta, { color: colors.textSecondary }]}>
+                {t("tripDetail.emptyState.subtitle")}
+              </Text>
+              <Button
+                label={t("tripDetail.emptyState.startPlanning")}
+                icon={(color) => <Send color={color} size={16} />}
+                onPress={() => openChat()}
+                testID="empty-trip-start-planning"
+              />
+              <View style={styles.chips}>
+                {SUGGESTION_CHIPS.map((chip) => (
+                  <Pressable
+                    key={chip.key}
                     style={[
-                      styles.memberStripAvatar,
+                      styles.chip,
                       {
-                        width: 32,
-                        height: 32,
-                        borderRadius: 16,
-                        backgroundColor: colors.surfaceTertiary,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        borderWidth: 2,
-                        borderColor: colors.surface,
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
                       },
                     ]}
+                    onPress={() => openChat(t(chip.labelKey))}
+                    accessibilityRole="button"
+                    testID={`suggestion-chip-${chip.key}`}
                   >
-                    <Text style={{ fontSize: 11, fontWeight: "700", color: colors.textSecondary }}>
-                      +{overflow}
+                    <Text
+                      style={[styles.chipText, { color: colors.textPrimary }]}
+                    >
+                      {t(chip.labelKey)}
                     </Text>
-                  </View>
-                )}
+                  </Pressable>
+                ))}
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.memberStripText}>
-                  {t("collaborators.memberCount", { count: memberCount })}
-                </Text>
-              </View>
-              <Users size={18} color={colors.textTertiary} />
-            </Pressable>
-          );
-        })()}
-
-        <View style={styles.actions}>
-          <Pressable
-            style={styles.actionButton}
-            onPress={() => router.push(`/trips/${tripId}/chat` as never)}
-            accessibilityRole="button"
-            accessibilityLabel={t("tripDetail.chat")}
-          >
-            <MessageCircle color={colors.accent} size={24} />
-            <Text style={styles.actionText}>{t("tripDetail.chat")}</Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.actionButton}
-            onPress={() => router.push(`/trips/${tripId}/bookings` as never)}
-            accessibilityRole="button"
-            accessibilityLabel={t("tripDetail.bookings")}
-          >
-            <Calendar color={colors.accent} size={24} />
-            <Text style={styles.actionText}>{t("tripDetail.bookings")}</Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.actionButton}
-            onPress={() => router.push(`/trips/${tripId}/settings` as never)}
-            accessibilityRole="button"
-            accessibilityLabel={t("tripDetail.settings")}
-          >
-            <Settings color={colors.accent} size={24} />
-            <Text style={styles.actionText}>{t("tripDetail.settings")}</Text>
-          </Pressable>
-
-          <Pressable
-            style={styles.actionButton}
-            onPress={handleShare}
-            disabled={isSharing}
-            accessibilityRole="button"
-            accessibilityLabel={t("share.button")}
-          >
-            {isSharing ? (
-              <ActivityIndicator size="small" color={colors.accent} />
-            ) : (
-              <Share2 color={colors.accent} size={24} />
-            )}
-            <Text style={styles.actionText}>{t("share.button")}</Text>
-          </Pressable>
+            </View>
+          )}
         </View>
+      )}
 
-        <Pressable
-          style={styles.companionCard}
-          onPress={() => router.push("/(tabs)/companion" as never)}
-          accessibilityRole="button"
-          accessibilityLabel={t("tripDetail.companion.title")}
-          testID="companion-entry-card"
+      {unscheduled.length > 0 && (
+        <View style={styles.section}>
+          <Eyebrow role="heading" aria-level={2}>
+            {t("tripPage.unscheduled")}
+          </Eyebrow>
+          {unscheduled.map((item) => (
+            <ItineraryItemRow
+              key={item.id}
+              item={item}
+              showClock={unscheduled.some((other) => other.startTime)}
+            />
+          ))}
+        </View>
+      )}
+
+      {itinerary && hasPlan && <ItineraryMap itinerary={itinerary} />}
+
+      {weather && weather.length > 0 && (
+        <WeatherCard weather={weather} isClimate={isClimate} />
+      )}
+
+      {guide && (
+        <View
+          style={[
+            styles.card,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
         >
-          <View style={styles.companionIconCircle}>
-            <Navigation color={colors.accent} size={24} />
-          </View>
-          <View style={styles.companionContent}>
-            <Text style={styles.companionTitle}>{t("tripDetail.companion.title")}</Text>
-            <Text style={styles.companionSubtitle}>{t("tripDetail.companion.subtitle")}</Text>
-          </View>
-          <MessageCircle color={colors.textTertiary} size={18} />
-        </Pressable>
-
-        {showEmptyState && (
-          <View style={styles.emptyStateContainer} testID="empty-trip-cta">
-            <View style={styles.emptyStateIconCircle}>
-              <MessageCircle color={colors.accent} size={36} />
-            </View>
-            <Text style={styles.emptyStateHeadline}>
-              {t("tripDetail.emptyState.headline")}
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            {t("tripDetail.travelGuide", { destination: guide.destination })}
+          </Text>
+          <Text
+            style={[styles.meta, { color: colors.textSecondary }]}
+            numberOfLines={3}
+          >
+            {guide.excerpt}
+          </Text>
+          {guide.persona_name ? (
+            <Text style={[styles.cardNote, { color: colors.textPrimary }]}>
+              {t("tripDetail.guideAuthor", {
+                name: guide.persona_name,
+                specialty: guide.persona_specialty,
+              })}
             </Text>
-            <Text style={styles.emptyStateSubtitle}>
-              {t("tripDetail.emptyState.subtitle")}
-            </Text>
-            <Pressable
-              style={styles.emptyStatePrimaryButton}
-              onPress={() => router.push(`/trips/${tripId}/chat` as never)}
-              accessibilityRole="button"
-              testID="empty-trip-start-planning"
-            >
-              <Send color="#fff" size={18} />
-              <Text style={styles.emptyStatePrimaryButtonText}>
-                {t("tripDetail.emptyState.startPlanning")}
-              </Text>
-            </Pressable>
-            <View style={styles.suggestionChipsRow}>
-              {SUGGESTION_CHIPS.map((chip) => (
-                <Pressable
-                  key={chip.key}
-                  style={styles.suggestionChip}
-                  onPress={() =>
-                    router.push({
-                      pathname: `/trips/${tripId}/chat` as never,
-                      params: { suggestedPrompt: t(chip.labelKey) },
-                    })
-                  }
-                  accessibilityRole="button"
-                  testID={`suggestion-chip-${chip.key}`}
-                >
-                  <Text style={styles.suggestionChipText}>{t(chip.labelKey)}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        )}
+          ) : null}
+        </View>
+      )}
 
-        {weather && weather.length > 0 && (
-          <WeatherCard weather={weather} isClimate={isClimate} />
-        )}
+      <Pressable
+        style={[
+          styles.card,
+          styles.companion,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+        onPress={() => router.push("/(tabs)/companion" as never)}
+        accessibilityRole="button"
+        accessibilityLabel={t("tripDetail.companion.title")}
+        testID="companion-entry-card"
+      >
+        <Navigation color={colors.teal} size={22} />
+        <View style={styles.companionText}>
+          <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+            {t("tripDetail.companion.title")}
+          </Text>
+          <Text style={[styles.meta, { color: colors.textSecondary }]}>
+            {t("tripDetail.companion.subtitle")}
+          </Text>
+        </View>
+        <ChevronRight color={colors.textTertiary} size={18} />
+      </Pressable>
 
-        {guide && (
-          <View style={styles.guideCard}>
-            <Text style={styles.guideHeader}>
-              {t("tripDetail.travelGuide", { destination: guide.destination })}
-            </Text>
-            <Text style={styles.guideExcerpt} numberOfLines={3}>
-              {guide.excerpt}
-            </Text>
-            {guide.persona_name ? (
-              <Text style={styles.guideSection}>
-                {t("tripDetail.guideAuthor", { name: guide.persona_name, specialty: guide.persona_specialty })}
-              </Text>
-            ) : null}
-          </View>
-        )}
-
-        {showContinuationBanner && (
-          <View style={styles.continuationBanner}>
-            <View style={styles.continuationBannerContent}>
-              <Text style={styles.continuationBannerText}>
-                {t("tripDetail.planningBanner", { covered: coveredDays, total: totalDays })}
-              </Text>
-              <Pressable onPress={() => router.push(`/trips/${tripId}/chat` as never)}>
-                <Text style={styles.continuationBannerCta}>{t("tripDetail.continuePlanning")}</Text>
-              </Pressable>
-            </View>
-            <Pressable style={styles.continuationBannerDismiss} onPress={handleDismissBanner}>
-              <X color={colors.textTertiary} size={16} />
-            </Pressable>
-          </View>
-        )}
-
-        {itinerary && trip && (
+      <View style={styles.actions}>
+        {itinerary && hasPlan && (
           <>
-            <View style={styles.exportRow}>
-              <Pressable
-                style={styles.exportButton}
-                onPress={() => {
-                  void exportItineraryPDF(trip, itinerary);
-                }}
-              >
-                <FileText color={colors.accent} size={16} />
-                <Text style={styles.exportText}>{t("tripDetail.exportPdf")}</Text>
-              </Pressable>
-              <Pressable
-                style={styles.exportButton}
-                onPress={() => {
-                  void exportItineraryICal(trip, itinerary);
-                }}
-              >
-                <CalendarDays color={colors.accent} size={16} />
-                <Text style={styles.exportText}>{t("tripDetail.exportCalendar")}</Text>
-              </Pressable>
-            </View>
-            <ItineraryMap itinerary={itinerary} />
-            <ItineraryTimeline itinerary={itinerary} />
+            <Button
+              label={t("tripDetail.exportPdf")}
+              variant="outline"
+              icon={(color) => <FileText color={color} size={16} />}
+              onPress={() => void exportItineraryPDF(trip, itinerary)}
+            />
+            <Button
+              label={t("tripDetail.exportCalendar")}
+              variant="outline"
+              icon={(color) => <CalendarDays color={color} size={16} />}
+              onPress={() => void exportItineraryICal(trip, itinerary)}
+            />
           </>
         )}
-
-        {isPlannable && (
-          <Pressable
-            style={styles.statusButton}
-            onPress={() => updateTrip.mutate({ id: tripId!, status: TripStatus.ACTIVE })}
+        {trip.status === TripStatus.PLANNING && (
+          <Button
+            label={t("tripDetail.startTrip")}
+            variant="inverse"
+            icon={(color) => <Play color={color} size={16} />}
             disabled={updateTrip.isPending}
-          >
-            <Play color="#22c55e" size={18} />
-            <Text style={styles.statusButtonText}>{t("tripDetail.startTrip")}</Text>
-          </Pressable>
+            onPress={() =>
+              updateTrip.mutate({ id: tripId!, status: TripStatus.ACTIVE })
+            }
+          />
         )}
-
-        {isActive && (
-          <Pressable
-            style={styles.statusButton}
-            onPress={() => updateTrip.mutate({ id: tripId!, status: TripStatus.COMPLETED })}
+        {trip.status === TripStatus.ACTIVE && (
+          <Button
+            label={t("tripDetail.completeTrip")}
+            variant="inverse"
+            icon={(color) => <CheckCircle color={color} size={16} />}
             disabled={updateTrip.isPending}
-          >
-            <CheckCircle color="#3b82f6" size={18} />
-            <Text style={styles.statusButtonText}>{t("tripDetail.completeTrip")}</Text>
-          </Pressable>
+            onPress={() =>
+              updateTrip.mutate({ id: tripId!, status: TripStatus.COMPLETED })
+            }
+          />
         )}
-      </ScrollView>
-    </>
+      </View>
+    </ScrollView>
   );
 }
+
+const styles = StyleSheet.create({
+  center: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    padding: space.xl,
+  },
+  content: { padding: space.lg, gap: space.xl },
+  contentWide: { paddingHorizontal: space.xxl },
+  topBar: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.md,
+  },
+  crumbs: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+  },
+  crumbLink: { minHeight: 44, justifyContent: "center" },
+  crumb: { fontFamily: fonts.bodyMedium, fontSize: 14, flexShrink: 1 },
+  heading: { gap: space.sm },
+  title: {
+    fontFamily: fonts.display,
+    fontSize: 40,
+    lineHeight: 44,
+    letterSpacing: -1,
+  },
+  titleWide: { fontSize: 56, lineHeight: 60, letterSpacing: -1.5 },
+  meta: { fontFamily: fonts.body, fontSize: 14, lineHeight: 20 },
+  description: {
+    fontFamily: fonts.body,
+    fontSize: 15,
+    lineHeight: 22,
+    maxWidth: 640,
+  },
+  actions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.sm,
+  },
+  section: { gap: space.md },
+  pending: { paddingVertical: space.xl },
+  notice: {
+    borderWidth: 1,
+    borderRadius: radius.row,
+    padding: space.lg,
+    gap: space.md,
+    alignItems: "flex-start",
+  },
+  empty: {
+    borderWidth: 1.5,
+    borderStyle: "dashed",
+    borderRadius: radius.card,
+    padding: space.xl,
+    gap: space.md,
+    alignItems: "flex-start",
+  },
+  emptyTitle: { fontFamily: fonts.display, fontSize: 24, letterSpacing: -0.3 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+  chip: {
+    minHeight: 44,
+    justifyContent: "center",
+    borderWidth: 1,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.lg,
+  },
+  chipText: { fontFamily: fonts.bodyMedium, fontSize: 14 },
+  card: {
+    borderWidth: 1,
+    borderRadius: radius.card,
+    padding: space.lg,
+    gap: space.sm,
+  },
+  cardTitle: { fontFamily: fonts.bodySemibold, fontSize: 16 },
+  cardNote: { fontFamily: fonts.bodyMedium, fontSize: 13 },
+  companion: { flexDirection: "row", alignItems: "center", gap: 14 },
+  companionText: { flex: 1, minWidth: 0, gap: 2 },
+  errorCard: {
+    borderRadius: radius.card,
+    padding: space.xl,
+    alignItems: "center",
+    gap: space.md,
+    maxWidth: 340,
+    width: "100%",
+  },
+  errorTitle: {
+    fontFamily: fonts.bodySemibold,
+    fontSize: 18,
+    textAlign: "center",
+  },
+  errorSubtitle: { fontFamily: fonts.body, fontSize: 14, textAlign: "center" },
+});

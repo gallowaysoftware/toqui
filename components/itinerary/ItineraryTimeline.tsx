@@ -1,6 +1,7 @@
 import { View, StyleSheet } from "react-native";
 import { Text } from "@/components/ui/Text";
-import { MapPin, Clock, Utensils, Ticket, Hotel, Plane, Camera } from "lucide-react-native";
+import { Clock } from "lucide-react-native";
+import { itemIcon } from "@/components/itinerary/itemIcon";
 import { useTheme } from "@/lib/theme";
 import { formatItemStartTime } from "@/lib/itineraryTime";
 import type { Itinerary, ItineraryDay, ItineraryItem } from "@gen/toqui/v1/trip_pb";
@@ -15,30 +16,9 @@ function getDayColor(index: number): string {
   return dayColors[index % dayColors.length]!;
 }
 
-const typeIcons: Record<string, typeof MapPin> = {
-  restaurant: Utensils,
-  food: Utensils,
-  dining: Utensils,
-  activity: Ticket,
-  attraction: Camera,
-  sightseeing: Camera,
-  hotel: Hotel,
-  accommodation: Hotel,
-  flight: Plane,
-  transport: Plane,
-};
-
-function getIcon(type: string) {
-  const lower = type.toLowerCase();
-  for (const [key, Icon] of Object.entries(typeIcons)) {
-    if (lower.includes(key)) return Icon;
-  }
-  return MapPin;
-}
-
 function TimelineItem({ item, color }: { item: ItineraryItem; color: string }) {
   const { colors } = useTheme();
-  const Icon = getIcon(item.type);
+  const Icon = itemIcon(item.type);
   const time = formatItemStartTime(item);
 
   return (
