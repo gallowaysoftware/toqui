@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, Pressable, ScrollView, ActivityIndicator, Share } from "react-native";
+import { View, StyleSheet, Pressable, ScrollView, ActivityIndicator, Share } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { alertNotice } from "@/lib/confirm";
 import { useLocalSearchParams, useRouter, Stack } from "expo-router";
 import { MessageCircle, Calendar, Settings, Play, CheckCircle, FileText, CalendarDays, Share2, X, AlertCircle, RefreshCw, Send, Users, Navigation } from "lucide-react-native";

@@ -1,5 +1,6 @@
 import { useEffect } from "react";
-import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, ScrollView, Platform } from "react-native";
+import { View, StyleSheet, Pressable, FlatList, ActivityIndicator, ScrollView, Platform } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Plus, MapPin, ChevronRight, Crown, Plane, AlertCircle, RefreshCw, Users, Calendar, Globe, MapPinned } from "lucide-react-native";

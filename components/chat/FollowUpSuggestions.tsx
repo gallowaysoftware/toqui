@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { View, Text, Pressable, StyleSheet, Animated } from "react-native";
+import { View, Pressable, StyleSheet, Animated } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/lib/theme";
 

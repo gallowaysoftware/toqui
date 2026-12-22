@@ -1,4 +1,5 @@
-import { Text, View, StyleSheet, ScrollView } from "react-native";
+import { View, StyleSheet, ScrollView } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/lib/theme";
 
 export default function PrivacyScreen() {

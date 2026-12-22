@@ -5,9 +5,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
   View,
 } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
@@ -168,7 +168,7 @@ export function AIDisclaimerGate({ children }: AIDisclaimerGateProps) {
                 testID="ai-disclaimer-acknowledge"
               >
                 <Text
-                  style={[styles.primaryButtonText, { color: colors.userBubbleText }]}
+                  style={[styles.primaryButtonText, { color: colors.onAccent }]}
                 >
                   {t("aiDisclaimer.acknowledge")}
                 </Text>

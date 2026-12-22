@@ -93,7 +93,7 @@ describe("ThemeProvider", () => {
 
     expect(captured.mode).toBe("system");
     expect(captured.isDark).toBe(true);
-    expect(captured.colors.surface).toBe("#1a1a2e");
+    expect(captured.colors.surface).toBe("#14201f");
   });
 
   // ------ Explicit mode selection ------
@@ -112,7 +112,7 @@ describe("ThemeProvider", () => {
 
     expect(captured.mode).toBe("dark");
     expect(captured.isDark).toBe(true);
-    expect(captured.colors.surface).toBe("#1a1a2e");
+    expect(captured.colors.surface).toBe("#14201f");
     unmount();
   });
 
@@ -265,71 +265,54 @@ describe("Color palette correctness", () => {
 });
 
 describe("WCAG AA color contrast", () => {
-  // WCAG AA requires 4.5:1 for normal text, 3:1 for large text
+  type Palette = ReturnType<typeof useTheme>["colors"];
 
-  it("light: textPrimary on surface meets 4.5:1", () => {
-    // #111827 on #ffffff
-    expect(contrastRatio("#111827", "#ffffff")).toBeGreaterThanOrEqual(4.5);
-  });
+  async function palette(mode: "light" | "dark"): Promise<Palette> {
+    let captured!: ReturnType<typeof useTheme>;
+    await act(async () => {
+      renderWithTheme((v) => { captured = v; });
+    });
+    await act(async () => { captured.setMode(mode); });
+    expect(captured.isDark).toBe(mode === "dark");
+    return captured.colors;
+  }
 
-  it("light: textSecondary on surface meets 4.5:1", () => {
-    // #4b5563 on #ffffff
-    expect(contrastRatio("#4b5563", "#ffffff")).toBeGreaterThanOrEqual(4.5);
-  });
+  // Pairings the app sets body-size text in: foreground, then the fill behind it.
+  const TEXT_PAIRS: [keyof Palette, keyof Palette][] = [
+    ["textPrimary", "surface"],
+    ["textPrimary", "surfaceSecondary"],
+    ["textSecondary", "surface"],
+    ["textSecondary", "surfaceSecondary"],
+    ["textTertiary", "surface"],
+    ["textTertiary", "surfaceSecondary"],
+    ["accent", "surface"],
+    ["accent", "surfaceSecondary"],
+    ["accent", "surfaceTertiary"],
+    ["accent", "accentSoft"],
+    ["onAccent", "accent"],
+    ["onInverse", "inverse"],
+    ["userBubbleText", "userBubble"],
+    ["assistantBubbleText", "assistantBubble"],
+    ["error", "errorBg"],
+    ["success", "successBg"],
+    ["info", "infoBg"],
+    ["warning", "warningBg"],
+    ["teal", "tealSoft"],
+    ["railText", "rail"],
+    ["railMuted", "rail"],
+    ["railMuted", "railActive"],
+    ["railText", "railActive"],
+  ];
 
-  it("light: userBubbleText on userBubble meets 4.5:1", () => {
-    // #ffffff on #c44a32
-    expect(contrastRatio("#ffffff", "#c44a32")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("light: assistantBubbleText on assistantBubble meets 4.5:1", () => {
-    // #1f2937 on #ffffff
-    expect(contrastRatio("#1f2937", "#ffffff")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("light: error text on errorBg meets 4.5:1", () => {
-    // #b91c1c on #fef2f2
-    expect(contrastRatio("#b91c1c", "#fef2f2")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("dark: textPrimary on surface meets 4.5:1", () => {
-    // #e8e8f0 on #1a1a2e
-    expect(contrastRatio("#e8e8f0", "#1a1a2e")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("dark: textSecondary on surface meets 4.5:1", () => {
-    // #9ca3b8 on #1a1a2e
-    expect(contrastRatio("#9ca3b8", "#1a1a2e")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("dark: userBubbleText on userBubble meets 4.5:1", () => {
-    // #ffffff on #c44a32
-    expect(contrastRatio("#ffffff", "#c44a32")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("dark: assistantBubbleText on assistantBubble meets 4.5:1", () => {
-    // #e8e8f0 on #222240
-    expect(contrastRatio("#e8e8f0", "#222240")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("dark: error text on errorBg meets 4.5:1", () => {
-    // #f87171 on #2a1f1f
-    expect(contrastRatio("#f87171", "#2a1f1f")).toBeGreaterThanOrEqual(4.5);
-  });
-
-  it("light: accent on surface meets 3:1 (large text / interactive)", () => {
-    // #e8654a on #ffffff -- accent is used for buttons/titles, large text threshold
-    expect(contrastRatio("#e8654a", "#ffffff")).toBeGreaterThanOrEqual(3);
-  });
-
-  it("dark: accent on surface meets 3:1 (large text / interactive)", () => {
-    // #f29b85 on #1a1a2e
-    expect(contrastRatio("#f29b85", "#1a1a2e")).toBeGreaterThanOrEqual(3);
-  });
-
-  // Button text contrast
-  it("light: button text (white) on accent bg meets 4.5:1", () => {
-    // Primary CTAs use color: #fff on backgroundColor: userBubble (#c44a32)
-    expect(contrastRatio("#ffffff", "#c44a32")).toBeGreaterThanOrEqual(4.5);
-  });
+  for (const mode of ["light", "dark"] as const) {
+    it(`${mode}: every text pairing meets 4.5:1`, async () => {
+      const colors = await palette(mode);
+      for (const [fg, bg] of TEXT_PAIRS) {
+        expect(
+          contrastRatio(colors[fg], colors[bg]),
+          `${mode}: ${fg} on ${bg}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
 });

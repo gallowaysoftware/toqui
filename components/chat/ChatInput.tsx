@@ -1,4 +1,5 @@
-import { View, Text, TextInput, Pressable, StyleSheet, Platform } from "react-native";
+import { View, Pressable, StyleSheet, Platform } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { useState, useCallback, useRef, useEffect } from "react";
 import { Send, Paperclip, X } from "lucide-react-native";
 import { useTheme } from "@/lib/theme";

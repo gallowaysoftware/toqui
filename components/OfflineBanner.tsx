@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, StyleSheet, Text, View, Pressable } from "react-native";
+import { Animated, StyleSheet, View, Pressable } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { WifiOff, X } from "lucide-react-native";
 import { useTheme } from "@/lib/theme";
 import { useNetworkStatus } from "@/lib/hooks/useNetworkStatus";

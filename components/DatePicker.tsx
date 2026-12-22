@@ -1,4 +1,5 @@
-import { View, Text, Pressable, StyleSheet, Platform } from "react-native";
+import { View, Pressable, StyleSheet, Platform } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useState } from "react";
 import { useTheme } from "@/lib/theme";
 

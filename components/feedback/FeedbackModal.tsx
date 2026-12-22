@@ -1,8 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   View,
-  Text,
-  TextInput,
   Pressable,
   Modal,
   StyleSheet,
@@ -11,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { usePathname } from "expo-router";
 import { useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";

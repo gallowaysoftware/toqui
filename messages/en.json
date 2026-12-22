@@ -20,6 +20,17 @@
     "retry": "Try Again",
     "dismiss": "Dismiss"
   },
+  "nav": {
+    "label": "Main navigation",
+    "trips": "Trips",
+    "companion": "Companion",
+    "settings": "Settings",
+    "yourTrips": "Your trips",
+    "newTrip": "New trip",
+    "invite": "Trip invitation",
+    "signIn": "Sign in",
+    "createAccount": "Create account"
+  },
   "home": {
     "title": "Toqui",
     "subtitle": "Plan smarter trips with AI-powered local experts. Get personalized recommendations, manage bookings, and navigate like a local.",

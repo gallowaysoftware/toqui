@@ -1,6 +1,8 @@
-import { View, Text, Image, StyleSheet } from "react-native";
+import { View, Image, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import Markdown from "react-native-markdown-display";
 import type { ChatMessage } from "@/lib/hooks/useChat";
+import { fonts } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
 import { PersonaIntroCard } from "./PersonaIntroCard";
@@ -64,19 +66,21 @@ export function MessageBubble({ message, showAvatar = true }: MessageBubbleProps
     );
   }
 
+  // The markdown renderer draws with the platform Text, so each face is spelled out here.
   const mdStyles = {
-    body: { fontSize: 15, color: colors.assistantBubbleText, lineHeight: 22 },
-    strong: { fontWeight: "700" as const },
-    em: { fontStyle: "italic" as const },
+    body: { fontSize: 15, color: colors.assistantBubbleText, lineHeight: 22, fontFamily: fonts.body },
+    strong: { fontFamily: fonts.bodyBold, fontWeight: "normal" as const },
+    em: { fontFamily: fonts.bodyItalic, fontStyle: "normal" as const },
     link: { color: colors.accent },
-    heading1: { fontSize: 20, fontWeight: "700" as const, marginBottom: 8, color: colors.textPrimary },
-    heading2: { fontSize: 18, fontWeight: "700" as const, marginBottom: 6, color: colors.textPrimary },
-    heading3: { fontSize: 16, fontWeight: "600" as const, marginBottom: 4, color: colors.textPrimary },
+    heading1: { fontSize: 20, fontFamily: fonts.bodyBold, fontWeight: "normal" as const, marginBottom: 8, color: colors.textPrimary },
+    heading2: { fontSize: 18, fontFamily: fonts.bodyBold, fontWeight: "normal" as const, marginBottom: 6, color: colors.textPrimary },
+    heading3: { fontSize: 16, fontFamily: fonts.bodySemibold, fontWeight: "normal" as const, marginBottom: 4, color: colors.textPrimary },
     bullet_list: { marginBottom: 8 },
     ordered_list: { marginBottom: 8 },
     list_item: { marginBottom: 4 },
-    code_inline: { backgroundColor: colors.surfaceTertiary, paddingHorizontal: 4, borderRadius: 3, fontFamily: "monospace" as const },
-    fence: { backgroundColor: colors.surfaceTertiary, padding: 8, borderRadius: 6, fontFamily: "monospace" as const },
+    code_inline: { backgroundColor: colors.surfaceTertiary, paddingHorizontal: 4, borderRadius: 3, fontFamily: fonts.mono },
+    fence: { backgroundColor: colors.surfaceTertiary, padding: 8, borderRadius: 6, fontFamily: fonts.mono },
+    code_block: { backgroundColor: colors.surfaceTertiary, padding: 8, borderRadius: 6, fontFamily: fonts.mono },
     blockquote: { borderLeftWidth: 3, borderLeftColor: colors.accent, paddingLeft: 12, marginVertical: 8 },
   };
 

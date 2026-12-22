@@ -1,12 +1,12 @@
 import { useState } from "react";
 import {
   Pressable,
-  Text,
   StyleSheet,
   Share,
   Platform,
   ActivityIndicator,
 } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { alertNotice } from "@/lib/confirm";
 import { Share2 } from "lucide-react-native";
 import { useTheme } from "@/lib/theme";

@@ -1,4 +1,5 @@
-import { View, Text, Pressable, StyleSheet } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useState, useEffect } from "react";
 import { MapPin, X } from "lucide-react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";

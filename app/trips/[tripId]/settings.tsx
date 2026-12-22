@@ -1,4 +1,5 @@
-import { View, Text, TextInput, StyleSheet, Pressable, Platform, ScrollView, ActivityIndicator } from "react-native";
+import { View, StyleSheet, Pressable, Platform, ScrollView, ActivityIndicator } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { alertNotice, confirmDestructive } from "@/lib/confirm";
 import { useState, useEffect } from "react";
 import * as Clipboard from "expo-clipboard";

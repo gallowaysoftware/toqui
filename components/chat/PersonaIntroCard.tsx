@@ -1,4 +1,5 @@
-import { View, Text, Image, StyleSheet } from "react-native";
+import { View, Image, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import type { PersonaIntroData } from "@/lib/hooks/useChat";
 import { useTheme } from "@/lib/theme";
 

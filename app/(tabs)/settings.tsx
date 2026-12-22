@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, ActivityIndicator, Platform } from "react-native";
+import { View, StyleSheet, Pressable, ScrollView, ActivityIndicator, Platform } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { confirmDestructive } from "@/lib/confirm";
 import { useMemo, useState } from "react";
 import { useRouter } from "expo-router";

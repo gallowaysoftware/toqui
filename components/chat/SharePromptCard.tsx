@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, Pressable, ActivityIndicator } from "react-native";
+import { View, StyleSheet, Pressable, ActivityIndicator } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { Share2 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import { useTheme } from "@/lib/theme";
