@@ -60,4 +60,18 @@ describe("Button", () => {
     expect(rgb(onPage.mock.calls[0][0])).toBe(colourOf("Plan"));
     expect(onAccent.mock.calls[0][0]).not.toBe(onPage.mock.calls[0][0]);
   });
+
+  it("draws what cannot be undone in the error colour, label and border", () => {
+    render(
+      createElement(Button, {
+        label: "Delete my account",
+        variant: "danger",
+        onPress: () => {},
+      }),
+    );
+    const button = screen.getByRole("button", { name: "Delete my account" });
+    const label = screen.getByText("Delete my account").style.color;
+    expect(label).toBe("rgb(179, 38, 30)");
+    expect(button.style.borderTopColor).toBe(label);
+  });
 });
