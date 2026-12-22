@@ -269,7 +269,7 @@ Config loads in three layers via `internal/config/`:
 | `IMAP_MAILBOX` / `IMAP_POLL_INTERVAL` / `IMAP_TLS` | `INBOX` / `60s` / `true` | Poller mailbox, cadence, and TLS toggle (`false` only for a local plaintext test server). |
 | `LLM_CACHE_ENABLED` | `true` | LLM response cache for popular destination intros |
 | `LLM_CACHE_TTL` | `1h` | Response cache TTL |
-| `RESEND_API_KEY` | (none) | Outbound transactional email (welcome, collab invites). Unset = emails skipped. Also the key the inbound webhook reads received emails with, which needs a full-access key |
+| `RESEND_API_KEY` | (none) | Outbound transactional email (welcome, collab invites). Unset = emails skipped; an invite's response then carries `accept_url`, as it does when a send fails, for the inviter to pass on. Also the key the inbound webhook reads received emails with, which needs a full-access key |
 | `RESEND_WEBHOOK_SECRET` | (none) | `whsec_…` signing secret of a Resend receiving webhook pointed at `/webhooks/resend/inbound`. With `RESEND_API_KEY`, enables webhook booking import; a malformed secret stops startup |
 | `RESEND_REQUIRE_DMARC_PASS` | `true` | Webhook import takes only mail whose DMARC verdict is `pass`, the one check that binds `From` to the sender. `false` rejects only `dmarc=fail` and `spf=fail` without a DKIM pass, so a forged `From` on a domain with no DMARC record is imported |
 | `EMAIL_FROM` | `Toqui <hello@toqui.travel>` | From address for outbound emails |

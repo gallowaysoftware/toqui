@@ -18,15 +18,33 @@ export interface AcceptInviteResult {
     id: string;
     title: string;
     description: string;
-    destinationCountry: string;
-    invitedBy: string;
   };
+}
+
+/** A refusal from the REST API, with the status that says which kind. */
+export class HttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+// http.Error ends its text with a newline.
+async function refusal(res: Response, fallback: string): Promise<HttpError> {
+  const body = (await res.text().catch(() => "")).trim();
+  return new HttpError(body || fallback, res.status);
+}
+
+function isForbidden(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 403;
 }
 
 export function useCollaborators(tripId: string) {
   const { accessToken } = useAuth();
 
-  const { data: collaborators = [], isLoading, error, isError, refetch } = useQuery<Collaborator[]>({
+  const { data, isLoading, error, isError, refetch } = useQuery<Collaborator[]>({
     queryKey: ["collaborators", tripId, accessToken],
     queryFn: async () => {
       const res = await authFetch(
@@ -34,7 +52,10 @@ export function useCollaborators(tripId: string) {
         accessToken,
       );
       if (!res.ok) {
-        throw new Error(`Failed to fetch collaborators: ${res.status}`);
+        throw new HttpError(
+          `Failed to fetch collaborators: ${res.status}`,
+          res.status,
+        );
       }
       // The server writes snake_case and leaves out what is unset.
       const json = (await res.json()) as {
@@ -57,9 +78,21 @@ export function useCollaborators(tripId: string) {
       }));
     },
     enabled: !!accessToken && !!tripId,
+    // The app's one retry, except for a viewer's refusal, which asking again will not change.
+    retry: (failures, err) => !isForbidden(err) && failures < 1,
   });
 
-  return { collaborators, isLoading, error, isError, refetch };
+  return {
+    collaborators: data ?? [],
+    /** A list has been read, even if a later refetch failed. */
+    hasData: data !== undefined,
+    isLoading,
+    error,
+    isError,
+    /** The server shows the list to the owner and editors only; a viewer is refused. */
+    isForbidden: isForbidden(error),
+    refetch,
+  };
 }
 
 export interface InviteResult {
@@ -89,8 +122,7 @@ export function useInviteCollaborator() {
         },
       );
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
-        throw new Error(body || `Failed to invite collaborator: ${res.status}`);
+        throw await refusal(res, `Failed to invite collaborator: ${res.status}`);
       }
       const json = (await res.json()) as {
         id: string;
@@ -154,12 +186,24 @@ export function useAcceptInvite() {
         },
       );
       if (!res.ok) {
-        const body = await res.text().catch(() => "");
         if (res.status === 410) throw new Error("expired");
         if (res.status === 409) throw new Error("already_accepted");
-        throw new Error(body || `Failed to accept invite: ${res.status}`);
+        if (res.status === 403) throw new Error("wrong_account");
+        if (res.status === 404) throw new Error("not_found");
+        throw await refusal(res, `Failed to accept invite: ${res.status}`);
       }
-      return (await res.json()) as AcceptInviteResult;
+      const json = (await res.json()) as {
+        trip_id: string;
+        title: string;
+        description?: string;
+      };
+      return {
+        trip: {
+          id: json.trip_id,
+          title: json.title,
+          description: json.description ?? "",
+        },
+      };
     },
     [accessToken],
   );

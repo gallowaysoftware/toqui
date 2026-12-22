@@ -22,7 +22,7 @@ vi.mock("@/lib/auth", () => ({
   useAuth: () => mockAuth,
 }));
 
-import { useCollaborators, useInviteCollaborator, useRemoveCollaborator, useAcceptInvite } from "../useCollaborators";
+import { HttpError, useCollaborators, useInviteCollaborator, useRemoveCollaborator, useAcceptInvite } from "../useCollaborators";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -127,7 +127,21 @@ describe("useCollaborators", () => {
 
     const { result } = renderHook(() => useCollaborators("trip-1"), { wrapper });
 
-    await waitFor(() => expect(result.current.isError).toBe(true));
+    // One retry, a second apart.
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 4000 });
+    expect(result.current.isForbidden).toBe(false);
+    expect(result.current.hasData).toBe(false);
+    expect(mockAuthFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a refusal to show the list (a viewer) from a failure", async () => {
+    mockAuthFetch.mockResolvedValue(mockJsonResponse("access denied", false, 403));
+    const { wrapper } = createWrapper();
+
+    const { result } = renderHook(() => useCollaborators("trip-1"), { wrapper });
+
+    await waitFor(() => expect(result.current.isForbidden).toBe(true));
+    expect(mockAuthFetch).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -276,6 +290,27 @@ describe("useRemoveCollaborator", () => {
 // useAcceptInvite
 // ---------------------------------------------------------------------------
 
+describe("a refused invite", () => {
+  it("carries the status and the server's sentence without its trailing newline", async () => {
+    mockAuth.accessToken = "test-token";
+    mockAuthFetch.mockResolvedValue({
+      ok: false,
+      status: 409,
+      text: () => Promise.resolve("this email has already been invited to this trip\n"),
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useInviteCollaborator(), { wrapper });
+
+    const refused = await result.current
+      .mutateAsync({ tripId: "trip-1", email: "bob@example.com", role: "editor" })
+      .catch((err: unknown) => err);
+
+    expect(refused).toBeInstanceOf(HttpError);
+    expect((refused as HttpError).status).toBe(409);
+    expect((refused as HttpError).message).toBe("this email has already been invited to this trip");
+  });
+});
+
 describe("useAcceptInvite", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -283,8 +318,11 @@ describe("useAcceptInvite", () => {
   });
 
   it("calls the correct endpoint and returns trip data", async () => {
-    const tripData = { trip: { id: "t1", title: "Paris Trip", description: "Fun!", destinationCountry: "FR", invitedBy: "alice@example.com" } };
-    mockAuthFetch.mockResolvedValue(mockJsonResponse(tripData));
+    // The shape HandleAcceptInvite writes.
+    mockAuthFetch.mockResolvedValue(
+      mockJsonResponse({ trip_id: "t1", title: "Paris Trip", description: "Fun!", status: "planning", role: "editor" }),
+    );
+    const tripData = { trip: { id: "t1", title: "Paris Trip", description: "Fun!" } };
 
     const { result } = renderHook(() => useAcceptInvite());
 
@@ -326,6 +364,21 @@ describe("useAcceptInvite", () => {
         await result.current.acceptInvite("used-token");
       }),
     ).rejects.toThrow("already_accepted");
+  });
+
+  it.each([
+    [403, "wrong_account"],
+    [404, "not_found"],
+  ])("names a %i refusal %s", async (status, reason) => {
+    mockAuthFetch.mockResolvedValue(mockJsonResponse("no", false, status));
+
+    const { result } = renderHook(() => useAcceptInvite());
+
+    await expect(
+      act(async () => {
+        await result.current.acceptInvite("some-token");
+      }),
+    ).rejects.toThrow(reason);
   });
 
   it("throws generic error for other failures", async () => {

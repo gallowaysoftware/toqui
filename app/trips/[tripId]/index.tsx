@@ -409,13 +409,16 @@ export default function TripDetailScreen() {
           }
           testID="trip-add-booking"
         />
-        <IconButton
-          label={t("collaborators.membersButton")}
-          outlined
-          icon={(color) => <Users color={color} size={18} />}
-          onPress={() => router.push(`/trips/${tripId}/members` as never)}
-          testID="trip-members"
-        />
+        {/* A viewer is not shown the list of people. */}
+        {membersQuery.isForbidden ? null : (
+          <IconButton
+            label={t("collaborators.membersButton")}
+            outlined
+            icon={(color) => <Users color={color} size={18} />}
+            onPress={() => router.push(`/trips/${tripId}/members` as never)}
+            testID="trip-members"
+          />
+        )}
         <IconButton
           label={t("share.button")}
           outlined

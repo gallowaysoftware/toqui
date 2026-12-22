@@ -60,13 +60,14 @@ app/                          Expo Router pages (file-based routing)
     settings.tsx              User settings
   trips/
     new.tsx                   Create new trip
-    invite.tsx                Accept collaboration invite
+    invite.tsx                Accept an invitation to a trip
     [tripId]/
       _layout.tsx             Trip detail stack navigator
       index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px
       chat.tsx                AI chat for trip planning
       bookings.tsx            Booking management
-      settings.tsx            Trip settings
+      members.tsx             People on the trip: the list (owner and editors only), and for the owner inviting and removing
+      settings.tsx            Trip settings: details and deletion for the owner, a link to the people; read-only for others
   auth/
     callback.tsx              Google OAuth callback handler
     email-login.tsx           Sign-in screen: passkey, or email + password
@@ -97,6 +98,9 @@ components/                   Shared UI components
     SuggestionChips.tsx       Quick suggestion chips in chat
     TypingIndicator.tsx       Dots while the assistant works, with what it is doing in plain words
     scrollToLatest.ts         Brings the newest message into view, by the scroll view's measure and not the list's estimate
+  collaborators/
+    InviteForm.tsx            Invite someone by email as editor or viewer; shows the link to pass on when no email went out
+    MemberAvatar.tsx          Initials on a colour picked from the email
   feedback/
     FeedbackModal.tsx         User feedback submission modal
   itinerary/
@@ -130,9 +134,11 @@ components/                   Shared UI components
     BrandMark.tsx             The mark and the name, as the rail and the signed-out screens show them
     Button.tsx                The app's button: primary (accent), inverse (ink), outline, or danger (what cannot be undone)
     Chip.tsx                  A one-tap suggestion: quieter than a button, several to a row
+    ChoiceGroup.tsx           One of a few options, as a radio group (theme, invite role)
     Field.tsx                 A labelled text input; the label is the input's accessible name
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
+    Notice.tsx                The outcome of an action (success, error, warning); its message is a live region
     Pill.tsx                  Status label
     SectionTabs.tsx           Tabs that swap what one part of a screen shows
     Text.tsx                  Text and TextInput that resolve a font weight to the right font file
@@ -339,7 +345,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
-| `useCollaborators` | ConnectRPC | Trip collaborator management (invite, remove, list) |
+| `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status |
 | `useOnboarding` | Local state | Onboarding flow state (age gate, template selection, first trip) |
 | `useNetworkStatus` | expo-network | Online/offline detection, reconnection handling |
 | `useFeedback` | REST | Submit user feedback (`POST /api/feedback`) |
