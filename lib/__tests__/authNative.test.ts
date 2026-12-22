@@ -14,10 +14,15 @@ vi.mock("react-native", async () => {
 // hands a mocked module to only the first of several imports made at once,
 // which is how the provider reads its three values at start.
 const keychain = vi.hoisted(() => new Map<string, string>());
+// Values whose write the keychain is slow to make, until the test lets it.
+const slowWrites = vi.hoisted(() => new Map<string, Promise<void>>());
 vi.mock("expo-modules-core", () => ({
   requireNativeModule: () => ({
     getValueWithKeyAsync: async (key: string) => keychain.get(key) ?? null,
-    setValueWithKeyAsync: async (value: string, key: string) => void keychain.set(key, value),
+    setValueWithKeyAsync: async (value: string, key: string) => {
+      await slowWrites.get(value);
+      keychain.set(key, value);
+    },
     deleteValueWithKeyAsync: async (key: string) => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       keychain.delete(key);
@@ -32,10 +37,11 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 }));
 
 const mockRefreshToken = vi.fn();
+const mockEmailLogin = vi.fn();
 vi.mock("@connectrpc/connect-web", () => ({ createConnectTransport: vi.fn(() => "transport") }));
 vi.mock("@connectrpc/connect", async () => ({
   ...(await vi.importActual<typeof import("@connectrpc/connect")>("@connectrpc/connect")),
-  createClient: vi.fn(() => ({ refreshToken: mockRefreshToken })),
+  createClient: vi.fn(() => ({ refreshToken: mockRefreshToken, emailLogin: mockEmailLogin })),
 }));
 vi.mock("@gen/toqui/v1/auth_pb", () => ({ AuthService: "MockAuthService" }));
 
@@ -58,8 +64,21 @@ async function signedIn() {
   return hook;
 }
 
+// Long enough for a keychain delete, and anything queued behind it, to land.
+const aMoment = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+function holdWriteOf(value: string) {
+  let release!: () => void;
+  slowWrites.set(value, new Promise((resolve) => (release = resolve)));
+  return () => {
+    slowWrites.delete(value);
+    release();
+  };
+}
+
 beforeEach(() => {
   keychain.clear();
+  slowWrites.clear();
   mockRefreshToken.mockReset();
   // Sign-out revokes nothing on the server, which goes on accepting the token.
   mockRefreshToken.mockResolvedValue({
@@ -98,5 +117,47 @@ describe("AuthProvider on a phone", () => {
     expect(result.current.accessToken).toBeNull();
     expect(result.current.user).toBeNull();
     expect([...keychain.keys()]).toEqual([]);
+  });
+
+  it("a sign-out while a renewal's tokens are being written leaves none of them", async () => {
+    const { result } = await signedIn();
+    const letItLand = holdWriteOf("rt-2");
+
+    await act(async () => {
+      const renewal = result.current.refreshTokens();
+      await waitFor(() => expect(keychain.get("toqui_access_token")).toBe("at-2"));
+      const signOut = result.current.logout();
+      await aMoment();
+      letItLand();
+      await signOut;
+      expect(await renewal).toBeNull();
+    });
+
+    expect(result.current.accessToken).toBeNull();
+    expect([...keychain.keys()]).toEqual([]);
+  });
+
+  it("a sign-in while a renewal's tokens are being written is not overwritten by them", async () => {
+    const { result } = await signedIn();
+    mockEmailLogin.mockResolvedValue({
+      accessToken: "at-9",
+      refreshToken: "rt-9",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    const letItLand = holdWriteOf("rt-2");
+
+    await act(async () => {
+      const renewal = result.current.refreshTokens();
+      await waitFor(() => expect(keychain.get("toqui_access_token")).toBe("at-2"));
+      const signIn = result.current.loginWithEmail("c@d", "pw");
+      await aMoment();
+      letItLand();
+      await signIn;
+      expect(await renewal).toBeNull();
+    });
+
+    expect(result.current.accessToken).toBe("at-9");
+    expect(keychain.get("toqui_refresh_token")).toBe("rt-9");
+    expect(JSON.parse(keychain.get("toqui_user")!).id).toBe("u-2");
   });
 });

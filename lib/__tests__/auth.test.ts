@@ -394,6 +394,38 @@ describe("AuthProvider", () => {
     expect(travelDataLeft()).toEqual(NOTHING);
   });
 
+  it("signing in as someone else swaps the token in the same step as it empties the cache", async () => {
+    signedInWithTravelData("u-1");
+    mockEmailLogin.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    let cleared!: () => void;
+    const clearing = vi
+      .spyOn(offlineStorage, "clear")
+      .mockReturnValueOnce(new Promise((resolve) => (cleared = resolve)));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let signIn!: Promise<void>;
+    await act(async () => {
+      signIn = result.current.loginWithEmail("c@d", "pw");
+      await waitFor(() => expect(clearing).toHaveBeenCalled());
+    });
+    // A read begun now, while the saved copies are still being removed, is the new person's.
+    expect(travelDataLeft().cached).toBe(0);
+    expect(result.current.accessToken).toBe("at-2");
+    expect(result.current.user?.id).toBe("u-2");
+
+    await act(async () => {
+      cleared();
+      await signIn;
+    });
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("rt-2");
+    clearing.mockRestore();
+  });
+
   it("signing in again as the same person keeps their travel data", async () => {
     signedInWithTravelData("u-1");
     mockEmailLogin.mockResolvedValueOnce({
@@ -743,7 +775,7 @@ describe("AuthProvider", () => {
 
   it("a renewal that comes back as someone else leaves them none of the last person's travel data", async () => {
     signedInWithTravelData("u-1");
-    mockRefreshToken.mockResolvedValueOnce({
+    mockRefreshToken.mockResolvedValue({
       accessToken: "at-2",
       refreshToken: "rt-2",
       user: { id: "u-2", email: "c@d", name: "C" },
@@ -754,9 +786,15 @@ describe("AuthProvider", () => {
     await act(async () => {
       await result.current.refreshTokens();
     });
-
     expect(result.current.user?.id).toBe("u-2");
     expect(travelDataLeft()).toEqual(NOTHING);
+
+    // What that person then reads is theirs, and their own next renewal keeps it.
+    queryClient.setQueryData(["trips"], [{ id: "trip-2" }]);
+    await act(async () => {
+      await result.current.refreshTokens();
+    });
+    expect(travelDataLeft().cached).toBe(1);
   });
 
   // ── Another tab of the same browser ───────────────────────────────────

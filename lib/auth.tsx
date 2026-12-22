@@ -106,6 +106,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // begun meanwhile waits for it, to read the token it leaves and not the one
   // it is replacing.
   const changeRef = useRef<Promise<unknown>>(Promise.resolve());
+  // A renewal's new tokens on their way into storage. A sign-in or sign-out
+  // waits for them: landing after its own writes, they would undo it.
+  const renewalWriteRef = useRef<Promise<unknown>>(Promise.resolve());
 
   const changeSession = useCallback((change: () => Promise<void>) => {
     sessionRef.current += 1;
@@ -130,10 +133,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setRefreshToken(null);
         setUser(null);
         await Promise.all([
-          tokenStorage.delete("toqui_access_token"),
-          tokenStorage.delete("toqui_refresh_token"),
-          tokenStorage.delete("toqui_user"),
           forgetTravelData(),
+          renewalWriteRef.current.then(() =>
+            Promise.all([
+              tokenStorage.delete("toqui_access_token"),
+              tokenStorage.delete("toqui_refresh_token"),
+              tokenStorage.delete("toqui_user"),
+            ]),
+          ),
         ]);
       }),
     [changeSession, forgetTravelData],
@@ -174,20 +181,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const applyAuthResponse = useCallback(
     (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) =>
       changeSession(async () => {
-        // Signing in over a session that was never signed out of.
-        if (res.user?.id !== userIdRef.current) await forgetTravelData();
+        // Signing in over a session that was never signed out of. The cache
+        // is emptied and the token replaced in one step: a screen that read in
+        // between would fill the emptied cache using the last person's token.
+        const forgotten =
+          res.user?.id !== userIdRef.current ? forgetTravelData() : undefined;
         userIdRef.current = res.user?.id ?? null;
         setAccessToken(res.accessToken);
         setRefreshToken(res.refreshToken);
-        if (res.user) {
-          const u: AuthUser = {
-            id: res.user.id,
-            email: res.user.email,
-            name: res.user.name,
-          };
-          setUser(u);
-          await tokenStorage.set("toqui_user", JSON.stringify(u));
-        }
+        const u: AuthUser | null = res.user
+          ? { id: res.user.id, email: res.user.email, name: res.user.name }
+          : null;
+        if (u) setUser(u);
+        await Promise.all([forgotten, renewalWriteRef.current]);
+        if (u) await tokenStorage.set("toqui_user", JSON.stringify(u));
         await tokenStorage.set("toqui_access_token", res.accessToken);
         await tokenStorage.set("toqui_refresh_token", res.refreshToken);
       }),
@@ -278,28 +285,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await client.refreshToken({ refreshToken: rt });
       // Signed out, or signed in again, while the server was answering: these tokens are nobody's now.
       if (sessionRef.current !== session) return null;
-      // On web the stored token may be one another tab put there for someone else.
-      if (res.user && res.user.id !== userIdRef.current) {
-        await forgetTravelData();
-        if (sessionRef.current !== session) return null;
-        userIdRef.current = res.user.id;
-      }
+      // On web the stored token may be one another tab put there for someone
+      // else. Forgotten and replaced in one step, as at a sign-in.
+      const forgotten =
+        res.user && res.user.id !== userIdRef.current ? forgetTravelData() : undefined;
+      if (res.user) userIdRef.current = res.user.id;
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
       // Sync the user snapshot from the refresh response so server-side
       // state propagates without requiring the user to sign back in.
-      if (res.user) {
-        const u: AuthUser = {
-          id: res.user.id,
-          email: res.user.email,
-          name: res.user.name,
-        };
-        setUser(u);
-        await tokenStorage.set("toqui_user", JSON.stringify(u));
-      }
-      await tokenStorage.set("toqui_access_token", res.accessToken);
-      await tokenStorage.set("toqui_refresh_token", res.refreshToken);
-      return res.accessToken;
+      const u: AuthUser | null = res.user
+        ? { id: res.user.id, email: res.user.email, name: res.user.name }
+        : null;
+      if (u) setUser(u);
+      await forgotten;
+      if (sessionRef.current !== session) return null;
+      const written = (async () => {
+        if (u) await tokenStorage.set("toqui_user", JSON.stringify(u));
+        await tokenStorage.set("toqui_access_token", res.accessToken);
+        await tokenStorage.set("toqui_refresh_token", res.refreshToken);
+      })();
+      renewalWriteRef.current = written.catch(() => undefined);
+      await written;
+      // A sign-in or sign-out that came during the writes has replaced them since.
+      return sessionRef.current === session ? res.accessToken : null;
     } catch (err) {
       console.error("Token refresh failed:", err);
       // Only the server refusing the token ends the session. A dropped
