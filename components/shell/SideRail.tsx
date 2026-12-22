@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { fonts, radius, RAIL_WIDTH, space } from "@/lib/design";
 import { useTrips } from "@/lib/hooks/useTrips";
 import { useTheme } from "@/lib/theme";
+import { localToday, orderTrips } from "@/lib/tripDates";
 
 const MAX_TRIPS = 8;
 
@@ -31,34 +32,6 @@ export function shortTripDate(iso: string, locale?: string): string {
     month: "short",
     timeZone: "UTC",
   });
-}
-
-type RailTrip = { startDate: string; endDate: string };
-
-/**
- * What to show when the rail has room for only some trips: those still ahead or
- * under way, soonest first; then undated ones; then past ones, latest first.
- */
-export function orderTripsForRail<T extends RailTrip>(
-  trips: T[],
-  today: string,
-): T[] {
-  const rank = (trip: T) => {
-    if (!trip.startDate) return 1;
-    return (trip.endDate || trip.startDate).slice(0, 10) >= today ? 0 : 2;
-  };
-  return [...trips].sort((a, b) => {
-    const byRank = rank(a) - rank(b);
-    if (byRank !== 0) return byRank;
-    const byDate = a.startDate.localeCompare(b.startDate);
-    return rank(a) === 2 ? -byDate : byDate;
-  });
-}
-
-function localToday(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 // `aria-current` is the link state screen readers announce on the web; React Native has no such prop.
@@ -86,7 +59,7 @@ export function SideRail() {
     { href: "/settings", label: t("nav.settings") },
   ];
 
-  const listed = orderTripsForRail(trips, localToday()).slice(0, MAX_TRIPS);
+  const listed = orderTrips(trips, localToday()).slice(0, MAX_TRIPS);
 
   return (
     <View

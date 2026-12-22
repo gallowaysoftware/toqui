@@ -18,7 +18,7 @@ export function useBookings(tripId: string) {
   const { accessToken } = useAuth();
   const client = useMemo(() => createClient(BookingService, transport), [transport]);
 
-  const { data: bookings = [], isLoading, error } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ["bookings", tripId],
     queryFn: async () => {
       const res = await client.listBookings(
@@ -32,7 +32,8 @@ export function useBookings(tripId: string) {
     enabled: !!accessToken && !!tripId,
   });
 
-  return { bookings, isLoading, error };
+  // hasData tells a trip with no bookings from one whose bookings were never read.
+  return { bookings: data ?? [], hasData: data !== undefined, isLoading, error };
 }
 
 export function useBooking(bookingId: string) {

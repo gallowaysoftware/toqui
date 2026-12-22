@@ -116,6 +116,30 @@ describe("useBookings", () => {
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useBookings("t1"), { wrapper });
     expect(result.current.bookings).toEqual([]);
+    expect(result.current.hasData).toBe(false);
+  });
+
+  it("says whether bookings were ever read, through a failed first load and a failed refresh", async () => {
+    mockListBookings.mockRejectedValueOnce(new Error("offline"));
+    const { wrapper, queryClient } = createWrapper();
+    const { result } = renderHook(() => useBookings("t1"), { wrapper });
+    const refetch = () =>
+      act(async () => {
+        await queryClient.refetchQueries({ queryKey: ["bookings", "t1"] });
+      });
+
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.hasData).toBe(false);
+
+    mockListBookings.mockResolvedValueOnce({ bookings: [] });
+    await refetch();
+    await waitFor(() => expect(result.current.hasData).toBe(true));
+
+    mockListBookings.mockRejectedValueOnce(new Error("offline"));
+    await refetch();
+    await waitFor(() => expect(result.current.error).toBeTruthy());
+    expect(result.current.hasData).toBe(true);
+    expect(result.current.bookings).toEqual([]);
   });
 });
 

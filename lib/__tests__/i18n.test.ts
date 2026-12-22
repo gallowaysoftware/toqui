@@ -30,9 +30,34 @@ const KEYS_USED_IN_APP: string[] = [
   // app/(tabs)/index.tsx
   "common.appName",
   "common.tagline",
-  "common.signIn",
-  "trips.empty",
-  "trips.newTrip",
+  "common.signInWithEmail",
+  "common.createAccount",
+  "common.retry",
+  "home.signInNote",
+  "home.welcomeTitle",
+  "home.welcomeSubtitle",
+  "nav.trips",
+  "nav.newTrip",
+  "trips.loadError",
+  "trips.loadErrorSubtitle",
+  "trips.templates.title",
+  "trips.templates.subtitle",
+
+  // components/trips
+  "tripsHome.underWay",
+  "tripsHome.dateRange",
+  "tripsHome.noDates",
+  "tripsHome.openTrip",
+  "tripsHome.openTripNamed",
+  "tripsHome.planOpenDays",
+  "tripsHome.openOfTotal",
+  "tripsHome.daysOpen",
+  "tripsHome.nothingBooked",
+  "tripsHome.whereNext",
+  "tripsHome.wherePlaceholder",
+  "tripsHome.startPlanning",
+  "tripsHome.routeLabel",
+  "trips.sharedBadge",
 
   // app/(tabs)/settings.tsx
   "settings.account",
@@ -158,4 +183,16 @@ describe("i18n - en.json has no empty or null values", () => {
       expect((value as string).trim().length).toBeGreaterThan(0);
     },
   );
+});
+
+describe("i18n - plurals", () => {
+  it("counts a template's days in the singular and the plural", () => {
+    expect(i18n.t("templates.duration", { count: 1 })).toBe("1 day");
+    expect(i18n.t("templates.duration", { count: 3 })).toBe("3 days");
+  });
+
+  it("counts down to a trip, with tomorrow for one day", () => {
+    expect(i18n.t("tripsHome.nextUp", { count: 1 })).toBe("Next up, tomorrow");
+    expect(i18n.t("tripsHome.nextUp", { count: 89 })).toBe("Next up, in 89 days");
+  });
 });
