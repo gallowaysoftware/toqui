@@ -145,8 +145,7 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 	// the inviter convinced the email had gone out.
 	acceptURL := h.appURL + "/trips/invite?token=" + token
 	emailSent := false
-	emailAttempted := h.emailSvc != nil
-	if emailAttempted {
+	if h.emailSvc != nil {
 		inviter, _ := h.queries.GetUserByID(ctx, userID)
 		trip, _ := h.queries.GetTripByID(ctx, dbgen.GetTripByIDParams{ID: tripID, UserID: userID})
 
@@ -187,7 +186,7 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 	// When the email failed (or was skipped because no email service is
 	// configured), return the accept URL so the inviter can share it
 	// manually as a fallback.
-	if emailAttempted && !emailSent {
+	if !emailSent {
 		resp["accept_url"] = acceptURL
 	}
 
@@ -251,7 +250,7 @@ func (h *CollaborateHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.R
 		UserID:      pgtype.UUID{Bytes: userID, Valid: true},
 	})
 	if err != nil {
-		slog.Error("accept invite failed", "error", err, "token", req.Token)
+		slog.Error("accept invite failed", "error", err, "trip_id", collab.TripID)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}

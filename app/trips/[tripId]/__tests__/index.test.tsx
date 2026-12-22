@@ -80,6 +80,7 @@ const state = {
   bookingsLoading: false,
   placesOnMap: 0,
   membersLoading: false,
+  membersHidden: false,
 };
 
 vi.mock("expo-router", () => ({
@@ -163,7 +164,8 @@ vi.mock("@/lib/hooks/useCollaborators", () => ({
   useCollaborators: () => ({
     collaborators: [],
     isLoading: state.membersLoading,
-    isError: false,
+    isError: state.membersHidden,
+    isForbidden: state.membersHidden,
   }),
 }));
 vi.mock("@/lib/hooks/useWeather", () => ({
@@ -216,6 +218,7 @@ beforeEach(() => {
     bookingsLoading: false,
     placesOnMap: 0,
     membersLoading: false,
+    membersHidden: false,
   });
 });
 afterEach(() => {
@@ -253,11 +256,18 @@ describe("trip page", () => {
     });
   });
 
+  it("does not offer a viewer the list of people", () => {
+    state.membersHidden = true;
+    show();
+    expect(screen.queryByTestId("trip-members")).toBeNull();
+    expect(screen.getByRole("button", { name: "Settings" })).toBeInTheDocument();
+  });
+
   it("links to the chat, adding a booking, the members and the settings", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Plan in chat" }));
     fireEvent.click(screen.getByRole("button", { name: "Add booking" }));
-    fireEvent.click(screen.getByRole("button", { name: "Members" }));
+    fireEvent.click(screen.getByRole("button", { name: "People" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(router.push.mock.calls.map(([to]) => to)).toEqual([
       "/trips/t1/chat",

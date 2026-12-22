@@ -1,9 +1,11 @@
 import { Stack } from "expo-router";
+import { useTranslation } from "react-i18next";
 import { fonts } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 
 export default function TripDetailLayout() {
   const { colors } = useTheme();
+  const { t } = useTranslation();
 
   return (
     <Stack
@@ -18,8 +20,8 @@ export default function TripDetailLayout() {
       <Stack.Screen name="index" options={{ title: "Trip" }} />
       <Stack.Screen name="chat" options={{ title: "Chat" }} />
       <Stack.Screen name="bookings" options={{ title: "Bookings" }} />
-      <Stack.Screen name="members" options={{ title: "Trip Members" }} />
-      <Stack.Screen name="settings" options={{ title: "Trip Settings" }} />
+      <Stack.Screen name="members" options={{ title: t("collaborators.title") }} />
+      <Stack.Screen name="settings" options={{ title: t("tripSettings.title") }} />
     </Stack>
   );
 }

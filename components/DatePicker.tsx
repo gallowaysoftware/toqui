@@ -2,6 +2,7 @@ import { View, Pressable, StyleSheet, Platform } from "react-native";
 import { Text } from "@/components/ui/Text";
 import { useState } from "react";
 import { useTheme } from "@/lib/theme";
+import { fonts, radius, space } from "@/lib/design";
 
 interface DatePickerProps {
   value: string; // "YYYY-MM-DD" or ""
@@ -34,13 +35,17 @@ function WebDatePicker({ value, onChange, placeholder, label }: DatePickerProps)
         value={value}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
+        aria-label={label}
         style={{
           borderWidth: 1,
           borderColor: colors.inputBorder,
           borderStyle: "solid",
-          borderRadius: 8,
-          padding: 12,
+          borderRadius: radius.control,
+          padding: space.md,
+          minHeight: 48,
           fontSize: 16,
+          // Not fonts.body: its "System" fallback only means something to react-native-web's own styles.
+          fontFamily: "Inter_400Regular, system-ui, sans-serif",
           color: colors.textPrimary,
           backgroundColor: colors.inputBg,
           width: "100%",
@@ -63,6 +68,8 @@ function NativeDatePicker({ value, onChange, placeholder, label }: DatePickerPro
       <Pressable
         style={[styles.nativeInput, { backgroundColor: colors.inputBg, borderColor: colors.inputBorder }]}
         onPress={() => setShowPicker(true)}
+        accessibilityRole="button"
+        accessibilityLabel={label ? `${label}: ${displayText}` : displayText}
       >
         <Text style={[styles.nativeInputText, { color: value ? colors.textPrimary : colors.textTertiary }]}>
           {displayText}
@@ -119,14 +126,16 @@ export function DatePicker(props: DatePickerProps) {
 
 const styles = StyleSheet.create({
   label: {
-    fontSize: 14,
-    fontWeight: "600",
+    fontFamily: fonts.bodySemibold,
+    fontSize: 13,
     marginBottom: 6,
   },
   nativeInput: {
+    minHeight: 48,
+    justifyContent: "center",
     borderWidth: 1,
-    borderRadius: 8,
-    padding: 12,
+    borderRadius: radius.control,
+    padding: space.md,
   },
   nativeInputText: {
     fontSize: 16,
