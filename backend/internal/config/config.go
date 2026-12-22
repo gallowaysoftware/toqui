@@ -83,6 +83,12 @@ type Config struct {
 	GoogleCustomSearchAPIKey string
 	GoogleCustomSearchCX     string
 	GooglePlacesAPIKey       string
+	// Geocoder picks the service that finds map positions for itinerary
+	// items: "google", "nominatim" or "off". Empty keeps the old behaviour,
+	// Google when its key is set.
+	Geocoder           string
+	NominatimURL       string
+	NominatimUserAgent string
 
 	// Web search backend for the web_search tool: "google" | "searxng" |
 	// "" (auto: SearXNG if SEARXNG_URL is set, else Google if its keys are
@@ -184,6 +190,9 @@ func Load() (*Config, error) {
 		GoogleCustomSearchAPIKey: os.Getenv("GOOGLE_CUSTOM_SEARCH_API_KEY"),
 		GoogleCustomSearchCX:     os.Getenv("GOOGLE_CUSTOM_SEARCH_CX"),
 		GooglePlacesAPIKey:       os.Getenv("GOOGLE_PLACES_API_KEY"),
+		Geocoder:                 os.Getenv("GEOCODER"),
+		NominatimURL:             os.Getenv("NOMINATIM_URL"),
+		NominatimUserAgent:       os.Getenv("NOMINATIM_USER_AGENT"),
 		SearchProvider:           strings.ToLower(strings.TrimSpace(os.Getenv("SEARCH_PROVIDER"))),
 		SearXNGURL:               strings.TrimSpace(os.Getenv("SEARXNG_URL")),
 		SearXNGToken:             strings.TrimSpace(os.Getenv("SEARXNG_TOKEN")),

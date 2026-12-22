@@ -26,6 +26,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/location"
 	"github.com/gallowaysoftware/toqui/backend/internal/persona"
+	"github.com/gallowaysoftware/toqui/backend/internal/places"
 	"github.com/gallowaysoftware/toqui/backend/internal/theme"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 
@@ -45,7 +46,7 @@ type ChatHandler struct {
 	aiProvider    ai.Provider // for companion gate LLM classifier
 	queries       *dbgen.Queries
 	pool          *pgxpool.Pool
-	placesAPIKey  string
+	locator       *places.Locator
 }
 
 func NewChatHandler(chatSvc *chat.Service, tripSvc *trip.Service, themeSvc *theme.Service, locationCache *location.Cache, locationSvc *location.Service, pool *pgxpool.Pool) *ChatHandler {
@@ -60,11 +61,10 @@ func NewChatHandler(chatSvc *chat.Service, tripSvc *trip.Service, themeSvc *them
 	}
 }
 
-// WithPlacesAPIKey configures the chat handler to geocode itinerary item
-// locations using the Google Places/Geocoding API. If the key is empty,
-// geocoding is silently skipped.
-func (h *ChatHandler) WithPlacesAPIKey(key string) *ChatHandler {
-	h.placesAPIKey = key
+// WithLocator gives the itinerary tool somewhere to send the places of the
+// items it creates.
+func (h *ChatHandler) WithLocator(locator *places.Locator) *ChatHandler {
+	h.locator = locator
 	return h
 }
 
@@ -325,7 +325,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 			itineraryItems = append(itineraryItems, items...)
 			mu.Unlock()
 		}).
-			WithGeocoding(h.pool, h.placesAPIKey).
+			WithLocator(h.locator).
 			WithDeferredTripID(func() (uuid.UUID, bool) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -702,7 +702,7 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 	var out []tools.Tool
 
 	var createTool tools.Tool = NewCreateItineraryTool(h.tripSvc, tripID, userID, onItineraryCreated).
-		WithGeocoding(h.pool, h.placesAPIKey)
+		WithLocator(h.locator)
 
 	deleteToolBase := NewDeleteItineraryTool(h.tripSvc, tripID, userID, func(deletedIDs []string) {
 		slog.Info("itinerary items deleted via chat", "count", len(deletedIDs), "trip_id", tripID)

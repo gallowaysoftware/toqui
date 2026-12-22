@@ -7,13 +7,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
+	"github.com/gallowaysoftware/toqui/backend/internal/places"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
@@ -48,8 +47,7 @@ type CreateItineraryTool struct {
 	tripIDProvider func() (uuid.UUID, bool)
 	callerID       uuid.UUID // authz subject for per-insert SQL gate (#353)
 	onCreated      func(items []dbgen.ItineraryItem)
-	pool           *pgxpool.Pool
-	placesAPIKey   string
+	locator        *places.Locator
 }
 
 type createItineraryArgs struct {
@@ -85,12 +83,11 @@ func (t *CreateItineraryTool) WithDeferredTripID(provider func() (uuid.UUID, boo
 	return &cp
 }
 
-// WithGeocoding returns a copy of the tool configured to geocode location_name
-// values for each created item in a background goroutine.
-func (t *CreateItineraryTool) WithGeocoding(pool *pgxpool.Pool, placesAPIKey string) *CreateItineraryTool {
+// WithLocator returns a copy of the tool that hands each created item's
+// location_name to the locator, which keeps it and finds its position.
+func (t *CreateItineraryTool) WithLocator(locator *places.Locator) *CreateItineraryTool {
 	cp := *t
-	cp.pool = pool
-	cp.placesAPIKey = placesAPIKey
+	cp.locator = locator
 	return &cp
 }
 
@@ -295,11 +292,11 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 
 	dbItems := make([]dbgen.ItineraryItem, len(created))
-	toGeocode := make([]itineraryItemWithLocation, 0, len(created))
+	placeNames := make(map[uuid.UUID]string, len(created))
 	for i, c := range created {
 		dbItems[i] = c.item
-		if c.locationName != "" {
-			toGeocode = append(toGeocode, c)
+		if name := strings.TrimSpace(c.locationName); name != "" {
+			placeNames[c.item.ID] = name
 		}
 	}
 
@@ -307,10 +304,8 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		t.onCreated(dbItems)
 	}
 
-	// Fire-and-forget background geocoding so it never delays the streaming response.
-	if t.pool != nil && t.placesAPIKey != "" && len(toGeocode) > 0 {
-		go t.geocodeItems(toGeocode)
-	}
+	// The items are saved; a client that hangs up now must not lose their places.
+	t.locator.NameItems(context.WithoutCancel(ctx), tripID, placeNames)
 
 	// Build summary for the AI
 	summary := make([]map[string]any, len(created))
@@ -473,51 +468,4 @@ func wordOverlapRatio(a, b map[string]bool) float64 {
 		}
 	}
 	return float64(overlap) / float64(len(a))
-}
-
-// geocodeItems resolves location names to coordinates and persists them.
-// Runs in a background goroutine — failures are logged and never surface to the user.
-// Cap at 20 items to avoid excessive API calls in a single batch.
-func (t *CreateItineraryTool) geocodeItems(items []itineraryItemWithLocation) {
-	const maxBatch = 20
-	if len(items) > maxBatch {
-		items = items[:maxBatch]
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	for _, c := range items {
-		lat, lng, err := geocodeLocation(ctx, t.placesAPIKey, c.locationName)
-		if err != nil {
-			slog.Warn("geocode itinerary item failed",
-				"item_id", c.item.ID,
-				"location_name", c.locationName,
-				"error", err,
-			)
-			continue
-		}
-		if lat == 0 && lng == 0 {
-			continue
-		}
-
-		const updateSQL = `UPDATE itinerary_items
-			SET location = ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography
-			WHERE id = $3`
-		if _, err := t.pool.Exec(ctx, updateSQL, lng, lat, c.item.ID); err != nil {
-			slog.Warn("update itinerary item location failed",
-				"item_id", c.item.ID,
-				"lat", lat,
-				"lng", lng,
-				"error", err,
-			)
-		} else {
-			slog.Debug("geocoded itinerary item",
-				"item_id", c.item.ID,
-				"location_name", c.locationName,
-				"lat", lat,
-				"lng", lng,
-			)
-		}
-	}
 }

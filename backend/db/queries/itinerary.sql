@@ -155,8 +155,8 @@ WHERE ii.trip_id = $1
   );
 
 -- name: CloneItineraryItems :exec
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency)
-SELECT sqlc.arg(new_trip_id)::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name)
+SELECT sqlc.arg(new_trip_id)::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name
 FROM itinerary_items
 WHERE trip_id = sqlc.arg(source_trip_id)::uuid;
 

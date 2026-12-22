@@ -18,6 +18,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/lifecycle"
+	"github.com/gallowaysoftware/toqui/backend/internal/places"
 	"github.com/gallowaysoftware/toqui/backend/internal/theme"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 
@@ -29,6 +30,14 @@ type TripHandler struct {
 	lifecycleSvc *lifecycle.Service
 	themeSvc     *theme.Service
 	queries      *dbgen.Queries
+	locator      *places.Locator
+}
+
+// WithLocator has the handler ask for map positions when a trip is opened
+// with items that have none.
+func (h *TripHandler) WithLocator(locator *places.Locator) *TripHandler {
+	h.locator = locator
+	return h
 }
 
 func NewTripHandler(tripSvc *trip.Service, lifecycleSvc *lifecycle.Service, themeSvc *theme.Service, queries *dbgen.Queries) *TripHandler {
@@ -331,6 +340,10 @@ func (h *TripHandler) GetItinerary(ctx context.Context, req *connect.Request[toq
 	items, err := h.tripSvc.GetItinerary(ctx, tripID)
 	if err != nil {
 		return nil, internalError(ctx, "trip operation", err)
+	}
+
+	if slices.ContainsFunc(items, places.NeedsLookup) {
+		h.locator.LocateTrip(tripID)
 	}
 
 	// Best-effort: fetch coordinates for geocoded items. Failure just means the

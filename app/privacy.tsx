@@ -191,6 +191,14 @@ export default function PrivacyScreen() {
         and the coordinates and dates the forecast is for
       </Bullet>
       <Bullet>
+        Place lookups: to put a trip's places on its map, our servers may
+        send their names and addresses (a hotel's address, an airport, a
+        sight the assistant suggested) to a lookup service, Google or
+        OpenStreetMap. Nothing about your account is sent with them. We keep
+        each answer for about 90 days, apart from your trips, so that the
+        same place is not asked for twice
+      </Bullet>
+      <Bullet>
         Shared trips: If you share a trip via a public link, the trip details
         visible on that page are accessible to anyone with the link
       </Bullet>
