@@ -82,7 +82,24 @@ const state = {
   placesOnMap: 0,
   membersLoading: false,
   membersHidden: false,
+  offline: false,
+  stored: null as unknown,
 };
+
+// The saved offline copy, as the server's bundle is kept on the device.
+const savedCopy = (savedBy: string) => ({
+  savedBy,
+  trip: {
+    id: "t1",
+    title: "Greece",
+    status: "planning",
+    start_date: "2027-06-01",
+    end_date: "2027-06-03",
+  },
+  itinerary: [
+    { day_number: 1, items: [{ id: "s1", title: "Acropolis at opening" }] },
+  ],
+});
 
 vi.mock("expo-router", () => ({
   Stack: { Screen: () => null },
@@ -175,14 +192,19 @@ vi.mock("@/lib/hooks/useWeather", () => ({
 vi.mock("@/lib/hooks/useDestinationGuide", () => ({
   useDestinationGuide: () => ({ guide: null }),
 }));
-vi.mock("@/lib/offline", () => ({
-  useOfflineTrip: () => ({
-    isOffline: false,
-    bundle: null,
-    hasCachedData: false,
-  }),
-  useOfflineSync: () => ({ lastSyncedAt: null }),
-}));
+vi.mock("@/lib/offline", async () => {
+  const { readSavedTrip } = await vi.importActual<
+    typeof import("@/lib/offline/savedTrip")
+  >("@/lib/offline/savedTrip");
+  return {
+    // As the hook does it: what the device holds, read for whoever is signed in.
+    useOfflineTrip: () => ({
+      isOffline: state.offline,
+      saved: readSavedTrip(state.stored, "me"),
+    }),
+    useOfflineSync: () => ({ lastSyncedAt: null }),
+  };
+});
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ accessToken: "token" }) }));
 vi.mock("@/lib/authFetch", () => ({ authFetch: vi.fn() }));
 vi.mock("@/lib/export/pdf-export", () => ({ exportItineraryPDF: vi.fn() }));
@@ -221,6 +243,8 @@ beforeEach(() => {
     placesOnMap: 0,
     membersLoading: false,
     membersHidden: false,
+    offline: false,
+    stored: null,
   });
 });
 afterEach(() => {
@@ -634,6 +658,46 @@ describe("trip page", () => {
     fireEvent.click(screen.getByTestId("trip-back"));
     expect(router.replace).toHaveBeenCalledWith("/");
     expect(router.back).not.toHaveBeenCalled();
+  });
+
+  describe("with nothing read from the server", () => {
+    beforeEach(() => {
+      state.trip = undefined;
+      state.itinerary = undefined;
+      state.bookingsRead = false;
+    });
+
+    it("shows the copy this person saved while offline, though the read failed", () => {
+      state.offline = true;
+      state.tripError = new Error("Failed to fetch");
+      state.stored = savedCopy("me");
+      show();
+      expect(
+        screen.getByRole("heading", { level: 1, name: "Greece" }),
+      ).toBeTruthy();
+      expect(screen.getByText(/2027 · 3 days$/)).toBeTruthy();
+      expect(screen.getByText("Acropolis at opening")).toBeTruthy();
+      expect(screen.getByText("2 open days")).toBeTruthy();
+      expect(screen.queryByText("Couldn't load this trip")).toBeNull();
+    });
+
+    it("shows nothing of a copy someone else saved on the device", () => {
+      state.offline = true;
+      state.tripError = new Error("Failed to fetch");
+      state.stored = savedCopy("them");
+      show();
+      expect(screen.getByText("Couldn't load this trip")).toBeTruthy();
+      expect(screen.queryByText("Greece")).toBeNull();
+      expect(screen.queryByText("Acropolis at opening")).toBeNull();
+    });
+
+    it("does not fall back to the saved copy while online", () => {
+      state.tripError = new Error("503");
+      state.stored = savedCopy("me");
+      show();
+      expect(screen.getByText("Couldn't load this trip")).toBeTruthy();
+      expect(screen.queryByText("Greece")).toBeNull();
+    });
   });
 
   it("offers a retry when the trip itself cannot be loaded", () => {

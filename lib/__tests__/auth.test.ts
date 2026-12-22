@@ -24,7 +24,8 @@ vi.mock("@connectrpc/connect-web", () => ({
   createConnectTransport: vi.fn(() => "mock-transport"),
 }));
 
-vi.mock("@connectrpc/connect", () => ({
+vi.mock("@connectrpc/connect", async () => ({
+  ...(await vi.importActual<typeof import("@connectrpc/connect")>("@connectrpc/connect")),
   createClient: vi.fn(() => ({
     googleLogin: mockGoogleLogin,
     oIDCLogin: mockOIDCLogin,
@@ -62,15 +63,45 @@ vi.mock("expo-secure-store", () => ({
 }));
 
 // Now import the module under test
+import { Code, ConnectError } from "@connectrpc/connect";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthProvider, useAuth } from "../auth";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
+let queryClient = new QueryClient();
+
 function wrapper({ children }: { children: React.ReactNode }) {
-  return React.createElement(AuthProvider, null, children);
+  return React.createElement(
+    QueryClientProvider,
+    { client: queryClient },
+    React.createElement(AuthProvider, null, children),
+  );
 }
+
+const BUNDLE = "toqui_offline_bundle_trip-1";
+const SYNC_META = "toqui_offline_sync_meta_trip-1";
+
+// One person's session with their travel data on the device, as mid-trip.
+function signedInWithTravelData(id = "u-1") {
+  localStorage.setItem("toqui_access_token", "at");
+  localStorage.setItem("toqui_refresh_token", "rt");
+  localStorage.setItem("toqui_user", JSON.stringify({ id, email: "a@b", name: "A" }));
+  localStorage.setItem(BUNDLE, JSON.stringify({ savedBy: id, bookings: [{ confirmation_code: "ABC123" }] }));
+  localStorage.setItem(SYNC_META, JSON.stringify({ lastSyncedAt: "x" }));
+  localStorage.setItem("toqui_theme", "dark");
+  queryClient.setQueryData(["trips"], [{ id: "trip-1" }]);
+  queryClient.setQueryData(["bookings", "trip-1"], [{ confirmationCode: "ABC123" }]);
+}
+
+const travelDataLeft = () => ({
+  saved: [BUNDLE, SYNC_META].filter((key) => localStorage.getItem(key) !== null),
+  cached: queryClient.getQueryCache().getAll().length,
+});
+const NOTHING = { saved: [], cached: 0 };
+const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2 };
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -80,6 +111,7 @@ describe("AuthProvider", () => {
   beforeEach(() => {
     localStorage.clear();
     vi.clearAllMocks();
+    queryClient = new QueryClient();
   });
 
   afterEach(() => {
@@ -303,6 +335,80 @@ describe("AuthProvider", () => {
     expect(localStorage.getItem("toqui_user")).toBeNull();
   });
 
+  it("logout leaves no saved trip and nothing read this session for the next person", async () => {
+    signedInWithTravelData();
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(travelDataLeft()).toEqual(EVERYTHING);
+
+    await act(async () => {
+      await result.current.logout();
+    });
+
+    expect(travelDataLeft()).toEqual(NOTHING);
+    // What is not one person's stays.
+    expect(localStorage.getItem("toqui_theme")).toBe("dark");
+  });
+
+  it("logout drops a read that was still on its way", async () => {
+    signedInWithTravelData();
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    let answer!: (rows: unknown[]) => void;
+    void queryClient
+      .fetchQuery({
+        queryKey: ["bookings", "trip-2"],
+        queryFn: () => new Promise<unknown[]>((resolve) => (answer = resolve)),
+      })
+      .catch(() => {});
+    await waitFor(() => expect(answer).toBeDefined());
+
+    await act(async () => {
+      await result.current.logout();
+      answer([{ confirmationCode: "LATE99" }]);
+    });
+
+    expect(travelDataLeft()).toEqual(NOTHING);
+  });
+
+  // ── Signing in over a session ─────────────────────────────────────────
+
+  it("signing in as someone else without signing out first leaves them none of the last person's travel data", async () => {
+    signedInWithTravelData("u-1");
+    mockEmailLogin.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.loginWithEmail("c@d", "pw");
+    });
+
+    expect(result.current.user?.id).toBe("u-2");
+    expect(travelDataLeft()).toEqual(NOTHING);
+  });
+
+  it("signing in again as the same person keeps their travel data", async () => {
+    signedInWithTravelData("u-1");
+    mockEmailLogin.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-1", email: "a@b", name: "A" },
+    });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await result.current.loginWithEmail("a@b", "pw");
+    });
+
+    expect(result.current.accessToken).toBe("at-2");
+    expect(travelDataLeft()).toEqual(EVERYTHING);
+  });
+
   // ── Token refresh ─────────────────────────────────────────────────────
 
   it("refreshTokens exchanges refresh token and updates both state and storage", async () => {
@@ -398,12 +504,11 @@ describe("AuthProvider", () => {
     expect(stored.name).toBe("Eve Renamed");
   });
 
-  it("refreshTokens clears all tokens on RPC failure", async () => {
-    localStorage.setItem("toqui_access_token", "stale-at");
-    localStorage.setItem("toqui_refresh_token", "bad-rt");
-
-    mockRefreshToken.mockRejectedValueOnce(new Error("token revoked"));
-
+  it("refreshTokens ends the session, and clears the device, when the server refuses the token", async () => {
+    signedInWithTravelData();
+    mockRefreshToken.mockRejectedValueOnce(
+      new ConnectError("invalid refresh token", Code.Unauthenticated),
+    );
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
 
     const { result } = renderHook(() => useAuth(), { wrapper });
@@ -417,8 +522,43 @@ describe("AuthProvider", () => {
     expect(newToken).toBeNull();
     expect(result.current.accessToken).toBeNull();
     expect(result.current.refreshToken).toBeNull();
+    expect(result.current.user).toBeNull();
     expect(localStorage.getItem("toqui_access_token")).toBeNull();
     expect(localStorage.getItem("toqui_refresh_token")).toBeNull();
+    expect(localStorage.getItem("toqui_user")).toBeNull();
+    expect(travelDataLeft()).toEqual(NOTHING);
+
+    spy.mockRestore();
+  });
+
+  it.each([
+    // What connect-web makes of a fetch that never reached the server.
+    ["the network is down", ConnectError.from(new TypeError("Failed to fetch"))],
+    ["the request is cut off", new TypeError("Network request failed")],
+    ["the server is failing", new ConnectError("internal", Code.Internal)],
+    ["a gateway cannot reach the server", new ConnectError("bad gateway", Code.Unavailable)],
+    ["the server is limiting attempts", new ConnectError("too many", Code.ResourceExhausted)],
+  ])("refreshTokens keeps the session when %s", async (_, failure) => {
+    signedInWithTravelData();
+    mockRefreshToken.mockRejectedValueOnce(failure);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    let newToken: string | null = "should-be-null";
+    await act(async () => {
+      newToken = await result.current.refreshTokens();
+    });
+
+    expect(newToken).toBeNull();
+    expect(result.current.accessToken).toBe("at");
+    expect(result.current.refreshToken).toBe("rt");
+    expect(result.current.user?.id).toBe("u-1");
+    expect(localStorage.getItem("toqui_access_token")).toBe("at");
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("rt");
+    expect(localStorage.getItem("toqui_user")).not.toBeNull();
+    expect(travelDataLeft()).toEqual(EVERYTHING);
 
     spy.mockRestore();
   });

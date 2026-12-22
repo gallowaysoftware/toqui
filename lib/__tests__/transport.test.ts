@@ -53,6 +53,7 @@ vi.mock("expo-secure-store", () => ({
 // Import modules under test AFTER mocks
 import { AuthProvider, useAuth } from "../auth";
 import { TransportProvider, useTransport } from "../transport";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const { ConnectError, Code } = REAL_CONNECT;
 
 // ---------------------------------------------------------------------------
@@ -81,15 +82,21 @@ function getInterceptor() {
   return capturedInterceptors[0];
 }
 
+const queryClient = new QueryClient();
+
 // Combined provider wrapper for transport tests
 function makeWrapper(overrides?: { accessToken?: string | null }) {
   // We render AuthProvider + TransportProvider in the correct nesting.
   // To control the accessToken we prime localStorage before render.
   return function Wrapper({ children }: { children: React.ReactNode }) {
     return React.createElement(
-      AuthProvider,
-      null,
-      React.createElement(TransportProvider, null, children),
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(TransportProvider, null, children),
+      ),
     );
   };
 }

@@ -1,7 +1,10 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"flag"
+	"os"
 	"testing"
 	"time"
 
@@ -566,5 +569,101 @@ func TestBundleResponseJSON(t *testing.T) {
 	}
 	if decoded["trip"] == nil {
 		t.Error("trip should not be nil")
+	}
+}
+
+var updateFixtures = flag.Bool("update", false, "rewrite testdata fixtures from the current code")
+
+// The app keeps this answer on the device and reads it back offline
+// (lib/offline/savedTrip.ts). Its test reads the same file, so a field renamed
+// or reshaped here fails there until the reader follows.
+func TestBundleResponseMatchesAppFixture(t *testing.T) {
+	budget := int64(250000)
+	dayOne, _ := json.Marshal(map[string]string{"day_summary": "Arrive in Athens", "day_date": "2026-06-01"})
+	acropolis := uuid.MustParse("00000000-0000-4000-8000-000000000011")
+
+	resp := bundleResponse{
+		BundleVersion: "2026-05-20T08:00:00Z",
+		Modified:      true,
+		Trip: buildBundleTripInfo(&dbgen.Trip{
+			ID:                   uuid.MustParse("00000000-0000-4000-8000-000000000001"),
+			Title:                "Greece Adventure",
+			Status:               "active",
+			Description:          pgtype.Text{String: "Island hopping in the Aegean", Valid: true},
+			StartDate:            pgtype.Date{Time: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), Valid: true},
+			EndDate:              pgtype.Date{Time: time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC), Valid: true},
+			DestinationCountry:   pgtype.Text{String: "GR", Valid: true},
+			DestinationCountries: []string{"GR", "TR"},
+			BudgetCents:          pgtype.Int8{Int64: budget, Valid: true},
+			Currency:             pgtype.Text{String: "EUR", Valid: true},
+		}, []string{"romance", "food"}),
+		Itinerary: buildBundleItinerary([]dbgen.ItineraryItem{
+			{
+				ID:                 acropolis,
+				DayNumber:          pgtype.Int4{Int32: 1, Valid: true},
+				OrderInDay:         pgtype.Int4{Int32: 2, Valid: true},
+				Type:               pgtype.Text{String: "activity", Valid: true},
+				Title:              pgtype.Text{String: "Visit Acropolis", Valid: true},
+				Description:        pgtype.Text{String: "Ancient ruins tour", Valid: true},
+				StartTime:          pgtype.Timestamptz{Time: time.Date(2026, 6, 1, 6, 0, 0, 0, time.UTC), Valid: true},
+				EndTime:            pgtype.Timestamptz{Time: time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC), Valid: true},
+				Timezone:           pgtype.Text{String: "Europe/Athens", Valid: true},
+				Metadata:           dayOne,
+				EstimatedCostCents: pgtype.Int8{Int64: 2000, Valid: true},
+				CostCurrency:       pgtype.Text{String: "EUR", Valid: true},
+			},
+			{
+				ID:        uuid.MustParse("00000000-0000-4000-8000-000000000012"),
+				DayNumber: pgtype.Int4{Int32: 3, Valid: true},
+				Title:     pgtype.Text{String: "Ferry to Santorini", Valid: true},
+			},
+		}, map[uuid.UUID]trip.ItineraryItemCoords{
+			acropolis: {ID: acropolis, Latitude: 37.9715, Longitude: 23.7267},
+		}),
+		Bookings: buildBundleBookings([]dbgen.Booking{
+			{
+				ID:               uuid.MustParse("00000000-0000-4000-8000-000000000021"),
+				Type:             "flight",
+				Title:            "Athens to Santorini",
+				Provider:         pgtype.Text{String: "Aegean Airlines", Valid: true},
+				ConfirmationCode: pgtype.Text{String: "ABC123", Valid: true},
+				StartTime:        pgtype.Timestamptz{Time: time.Date(2026, 6, 3, 14, 30, 0, 0, time.UTC), Valid: true},
+				EndTime:          pgtype.Timestamptz{Time: time.Date(2026, 6, 3, 15, 20, 0, 0, time.UTC), Valid: true},
+				Address:          pgtype.Text{String: "Athens International Airport", Valid: true},
+				DetailsJson:      []byte(`{"flight_number":"A3 354"}`),
+			},
+			{
+				ID:    uuid.MustParse("00000000-0000-4000-8000-000000000022"),
+				Type:  "vacation_rental",
+				Title: "Oia cave house",
+			},
+		}),
+		ChatMessages: []bundleChatMessage{
+			{ID: "00000000-0000-4000-8000-000000000031", Role: "user", Content: "What should we do in Santorini?", CreatedAt: "2026-05-19T10:00:00Z"},
+			{ID: "00000000-0000-4000-8000-000000000032", Role: "assistant", Content: "Walk the caldera path from Fira to Oia.", CreatedAt: "2026-05-19T10:00:05Z"},
+		},
+		Guides: []bundleGuide{
+			{Slug: "greek-islands", Title: "Greek Islands", PersonaName: "Eleni", Destination: "Santorini", Country: "GR", Theme: "romance", Content: "Ferries sell out in June."},
+		},
+	}
+
+	got, err := json.MarshalIndent(resp, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	got = append(got, '\n')
+
+	const path = "testdata/bundle.json"
+	if *updateFixtures {
+		if err := os.WriteFile(path, got, 0o644); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("the bundle no longer matches %s; if the change is meant, rerun with -update and bring lib/offline/savedTrip.ts and its test along\ngot:\n%s", path, got)
 	}
 }

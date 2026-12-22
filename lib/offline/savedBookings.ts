@@ -25,10 +25,10 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
  *
  * The copy is the server's bundle as it arrived (snake_case, the kind as a
  * word, fields left out when empty, no `bookings` at all for a trip without
- * any), not the shape `OfflineTripBundle` declares, so nothing here is trusted
- * to be present. The bundle has no time zones: rows carry no start rather than
- * a day that may be the wrong one. It holds one person's confirmation codes:
- * the caller checks whose copy it is.
+ * any), so nothing here is trusted to be present. A booking in the bundle has
+ * no time zone: rows carry no start rather than a day that may be the wrong
+ * one. It holds one person's confirmation codes: `readSavedTrip` checks whose
+ * copy it is before calling this.
  */
 export function savedBookings(bundle: unknown): ListedBooking[] | null {
   if (!bundle || typeof bundle !== "object") return null;

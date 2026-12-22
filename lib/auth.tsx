@@ -5,13 +5,16 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
 } from "react";
 import { Platform } from "react-native";
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
+import { useQueryClient } from "@tanstack/react-query";
 import { AuthService } from "@gen/toqui/v1/auth_pb";
 
 import { getConfig } from "./config";
+import { offlineStorage } from "./offline/offlineStorage";
 import { PasskeyError, createPasskey, describeThisDevice, getPasskey } from "./passkeys";
 
 // Token storage: SecureStore on native (Keychain/Keystore), localStorage on web.
@@ -83,6 +86,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const queryClient = useQueryClient();
+  // Who the device's cached and saved travel data belongs to.
+  const userIdRef = useRef<string | null>(null);
+
+  // What the device holds of one person's travel: everything read this
+  // session and every saved offline copy. Runs whenever that person stops
+  // being the one signed in.
+  const forgetTravelData = useCallback(async () => {
+    queryClient.clear();
+    await offlineStorage.clear();
+  }, [queryClient]);
+
+  const endSession = useCallback(async () => {
+    userIdRef.current = null;
+    setAccessToken(null);
+    setRefreshToken(null);
+    setUser(null);
+    await Promise.all([
+      tokenStorage.delete("toqui_access_token"),
+      tokenStorage.delete("toqui_refresh_token"),
+      tokenStorage.delete("toqui_user"),
+      forgetTravelData(),
+    ]);
+  }, [forgetTravelData]);
 
   // Load persisted tokens on mount
   useEffect(() => {
@@ -97,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (userJson) {
         try {
           const parsed = JSON.parse(userJson);
+          userIdRef.current = parsed.id;
           setUser({
             id: parsed.id,
             email: parsed.email,
@@ -123,6 +151,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // (googleLogin, emailLogin, emailRegister) all share this shape.
   const applyAuthResponse = useCallback(
     async (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) => {
+      // Signing in over a session that was never signed out of.
+      if (res.user?.id !== userIdRef.current) await forgetTravelData();
+      userIdRef.current = res.user?.id ?? null;
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
       if (res.user) {
@@ -137,7 +168,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await tokenStorage.set("toqui_access_token", res.accessToken);
       await tokenStorage.set("toqui_refresh_token", res.refreshToken);
     },
-    [],
+    [forgetTravelData],
   );
 
   const login = useCallback(async (googleAuthCode: string, redirectUri?: string) => {
@@ -237,27 +268,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return res.accessToken;
     } catch (err) {
       console.error("Token refresh failed:", err);
-      // Clear all stale auth state — tokens AND user
-      setAccessToken(null);
-      setRefreshToken(null);
-      setUser(null);
-      await tokenStorage.delete("toqui_access_token");
-      await tokenStorage.delete("toqui_refresh_token");
-      await tokenStorage.delete("toqui_user");
+      // Only the server refusing the token ends the session. A dropped
+      // connection or a server fault says nothing about it, and signing out
+      // would cost a traveller with patchy signal their saved trips.
+      if (err instanceof ConnectError && err.code === Code.Unauthenticated) {
+        await endSession();
+      }
       return null;
     }
-  }, []);
+  }, [endSession]);
 
-  const logout = useCallback(async () => {
-    setAccessToken(null);
-    setRefreshToken(null);
-    setUser(null);
-    await Promise.all([
-      tokenStorage.delete("toqui_access_token"),
-      tokenStorage.delete("toqui_refresh_token"),
-      tokenStorage.delete("toqui_user"),
-    ]);
-  }, []);
+  const logout = endSession;
 
   const value = useMemo(
     () => ({

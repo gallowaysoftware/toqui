@@ -1,0 +1,99 @@
+{
+  "bundle_version": "2026-05-20T08:00:00Z",
+  "modified": true,
+  "trip": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "title": "Greece Adventure",
+    "description": "Island hopping in the Aegean",
+    "status": "active",
+    "start_date": "2026-06-01",
+    "end_date": "2026-06-14",
+    "destination_country": "GR",
+    "destination_countries": [
+      "GR",
+      "TR"
+    ],
+    "themes": [
+      "romance",
+      "food"
+    ],
+    "budget_cents": 250000,
+    "currency": "EUR"
+  },
+  "itinerary": [
+    {
+      "day_number": 1,
+      "date": "2026-06-01",
+      "summary": "Arrive in Athens",
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000011",
+          "order_in_day": 2,
+          "type": "activity",
+          "title": "Visit Acropolis",
+          "description": "Ancient ruins tour",
+          "start_time": "2026-06-01T06:00:00Z",
+          "end_time": "2026-06-01T09:00:00Z",
+          "timezone": "Europe/Athens",
+          "latitude": 37.9715,
+          "longitude": 23.7267,
+          "estimated_cost_cents": 2000,
+          "cost_currency": "EUR"
+        }
+      ]
+    },
+    {
+      "day_number": 3,
+      "items": [
+        {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "order_in_day": 0,
+          "title": "Ferry to Santorini"
+        }
+      ]
+    }
+  ],
+  "bookings": [
+    {
+      "id": "00000000-0000-4000-8000-000000000021",
+      "type": "flight",
+      "title": "Athens to Santorini",
+      "provider": "Aegean Airlines",
+      "confirmation_code": "ABC123",
+      "start_time": "2026-06-03T14:30:00Z",
+      "end_time": "2026-06-03T15:20:00Z",
+      "address": "Athens International Airport",
+      "details_json": "{\"flight_number\":\"A3 354\"}"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000022",
+      "type": "vacation_rental",
+      "title": "Oia cave house"
+    }
+  ],
+  "chat_messages": [
+    {
+      "id": "00000000-0000-4000-8000-000000000031",
+      "role": "user",
+      "content": "What should we do in Santorini?",
+      "created_at": "2026-05-19T10:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000032",
+      "role": "assistant",
+      "content": "Walk the caldera path from Fira to Oia.",
+      "created_at": "2026-05-19T10:00:05Z"
+    }
+  ],
+  "destination_guides": [
+    {
+      "slug": "greek-islands",
+      "title": "Greek Islands",
+      "persona_name": "Eleni",
+      "destination": "Santorini",
+      "country": "GR",
+      "theme": "romance",
+      "content": "Ferries sell out in June."
+    }
+  ]
+}

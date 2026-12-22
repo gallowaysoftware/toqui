@@ -17,7 +17,6 @@ import {
   offlineStorage,
   bundleKey,
   syncMetaKey,
-  type OfflineTripBundle,
   type OfflineSyncMeta,
 } from "./offlineStorage";
 
@@ -62,10 +61,11 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
     setSyncError(null);
 
     try {
+      const epoch = offlineStorage.epoch();
       // Read existing sync metadata for conditional fetch
       const existingMeta = await offlineStorage.get<OfflineSyncMeta>(syncMetaKey(tripId));
       // Someone else's copy is replaced whole, never kept as "not modified".
-      const stored = await offlineStorage.get<OfflineTripBundle>(bundleKey(tripId));
+      const stored = await offlineStorage.get<{ savedBy?: unknown }>(bundleKey(tripId));
       const mine = !!userId && stored?.savedBy === userId;
       const lastModified = (mine && existingMeta?.lastModified) || "";
 
@@ -77,6 +77,9 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
       // The address is the same for everyone on the trip and the answer is not:
       // a cache that revalidates by address would hand over the last person's bundle.
       const res = await authFetch(url.toString(), accessToken, { cache: "no-store" });
+
+      // A sign-out while the answer was on its way has emptied the device: leave it empty.
+      if (offlineStorage.epoch() !== epoch) return;
 
       if (res.status === 304) {
         // Not modified — update sync timestamp only
@@ -99,15 +102,16 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
         throw new Error(`Bundle fetch failed (${res.status})`);
       }
 
-      const bundle: OfflineTripBundle = await res.json();
-      await offlineStorage.set(bundleKey(tripId), { ...bundle, savedBy: userId });
+      const bundle: Record<string, unknown> = await res.json();
+      if (offlineStorage.epoch() !== epoch) return;
 
       const now = new Date().toISOString();
-      const meta: OfflineSyncMeta = {
-        lastSyncedAt: now,
-        lastModified: bundle.lastModified ?? now,
-      };
-      await offlineStorage.set(syncMetaKey(tripId), meta);
+      const meta: OfflineSyncMeta = { lastSyncedAt: now, lastModified: now };
+      // Both writes start before either is awaited, so a sign-out cannot fall between them.
+      await Promise.all([
+        offlineStorage.set(bundleKey(tripId), { ...bundle, savedBy: userId }),
+        offlineStorage.set(syncMetaKey(tripId), meta),
+      ]);
       if (mountedRef.current) setLastSyncedAt(now);
     } catch (err) {
       if (mountedRef.current) {

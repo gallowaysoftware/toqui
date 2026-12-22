@@ -21,7 +21,6 @@ import {
   offlineStorage,
   bundleKey,
   syncMetaKey,
-  type OfflineTripBundle,
   type OfflineSyncMeta,
 } from "../offlineStorage";
 
@@ -76,25 +75,26 @@ describe("key helpers", () => {
   });
 });
 
-describe("type shapes", () => {
-  it("OfflineTripBundle is assignable with expected fields", () => {
-    const bundle: OfflineTripBundle = {
-      trip: {
-        id: "t1",
-        title: "Test",
-        description: "A trip",
-        startDate: "2024-01-01",
-        endDate: "2024-01-07",
-        status: 1,
-      },
-      itinerary: null,
-      bookings: [],
-      messages: [],
-      lastModified: "2024-01-01T00:00:00Z",
-    };
-    expect(bundle.trip.id).toBe("t1");
+describe("clear", () => {
+  it("removes every saved copy and nothing else", async () => {
+    await offlineStorage.set(bundleKey("trip-1"), { savedBy: "a" });
+    await offlineStorage.set(syncMetaKey("trip-1"), { lastSyncedAt: "x" });
+    await offlineStorage.set(bundleKey("trip-2"), { savedBy: "b" });
+    localStorage.setItem("toqui_theme", "dark");
+
+    await offlineStorage.clear();
+
+    expect(Object.keys(localStorage)).toEqual(["toqui_theme"]);
   });
 
+  it("moves the epoch on, so a write begun before it can tell", async () => {
+    const before = offlineStorage.epoch();
+    await offlineStorage.clear();
+    expect(offlineStorage.epoch()).not.toBe(before);
+  });
+});
+
+describe("type shapes", () => {
   it("OfflineSyncMeta tracks sync timestamps", () => {
     const meta: OfflineSyncMeta = {
       lastSyncedAt: "2024-01-01T12:00:00Z",

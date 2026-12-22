@@ -107,25 +107,13 @@ export default function TripDetailScreen() {
   const bookingsQuery = useBookings(tripId!);
   const membersQuery = useCollaborators(tripId!);
 
-  const {
-    isOffline,
-    bundle: offlineBundle,
-    hasCachedData,
-  } = useOfflineTrip(tripId);
+  const { isOffline, saved } = useOfflineTrip(tripId);
   useOfflineSync(tripId);
-  const trip =
-    networkTrip ??
-    (isOffline && offlineBundle
-      ? (offlineBundle.trip as unknown as typeof networkTrip)
-      : undefined);
-  const isLoading = isNetworkLoading && !(isOffline && hasCachedData);
-  const itinerary =
-    networkItinerary ??
-    (isOffline && offlineBundle?.itinerary
-      ? (offlineBundle.itinerary as unknown as typeof networkItinerary)
-      : undefined);
-  const isItineraryLoading =
-    isNetworkItineraryLoading && !(isOffline && hasCachedData);
+  const offlineCopy = isOffline ? saved : null;
+  const trip = networkTrip ?? offlineCopy?.trip;
+  const isLoading = isNetworkLoading && !offlineCopy;
+  const itinerary = networkItinerary ?? offlineCopy?.itinerary;
+  const isItineraryLoading = isNetworkItineraryLoading && !offlineCopy;
 
   const updateTrip = useUpdateTrip();
   const { guide } = useDestinationGuide(trip?.destinationCountry || undefined);
@@ -164,7 +152,8 @@ export default function TripDetailScreen() {
     );
   }
 
-  if (tripError || !trip) {
+  // Offline the read fails by itself; the saved copy is still worth showing.
+  if (!trip || (tripError && !offlineCopy)) {
     return (
       <View style={[styles.center, pageStyle]}>
         <Stack.Screen options={{ headerShown: true, title: "" }} />

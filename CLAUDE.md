@@ -180,10 +180,11 @@ lib/                          Shared utilities
   data/
     tripTemplates.ts          Trip template data for onboarding
   offline/
-    offlineStorage.ts         Saved trip copies: AsyncStorage on the phone, localStorage on web
+    offlineStorage.ts         Saved trip copies: AsyncStorage on the phone, localStorage on web; clear() removes them all
     useOfflineSync.ts         Fetches a trip's bundle while online and saves it with who saved it, in one write
-    useOfflineTrip.ts         The saved bundle for a trip, whose it is, and whether the device is offline
-    savedBookings.ts          Reads the bookings out of a trip's saved offline copy as the server wrote it (snake_case, kind as a word)
+    useOfflineTrip.ts         A trip's saved copy for the person signed in (none if someone else saved it), and whether the device is offline
+    savedTrip.ts              readSavedTrip(): the one reader of a saved copy. Turns the server's bundle (snake_case) into the app's trip, plan, bookings and messages, and reads another person's copy as none
+    savedBookings.ts          The bookings part of that reader (kind as a word, no time zones)
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
     calendar-export.ts        ICS calendar export, and whether a plan has days to export onto
@@ -307,8 +308,9 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 **Shared (all flows):**
 
 - `TransportProvider` interceptor attaches `Authorization: Bearer <token>` to every ConnectRPC request.
-- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries.
-- Logout clears stored tokens.
+- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries. Only the server refusing the refresh token (`Unauthenticated`) ends the session; a network failure or a server fault leaves it as it was.
+- Logout clears stored tokens, the TanStack Query cache and every saved offline trip copy, and so does a refused refresh, or a sign-in as a different person over a session that was never signed out of. Per-person data read through TanStack Query needs no user in its key for that reason.
+- The offline bundle's JSON is pinned by `backend/internal/handlers/testdata/bundle.json`: the Go test checks the server still writes it, and `lib/offline/__tests__/savedTrip.test.ts` checks the app still reads it. Change the bundle with `go test ./internal/handlers -run Bundle -update`, then bring `savedTrip.ts` along.
 - Password reset and email verification are deliberately out of scope for the OSS auth surface — operators manage their own user database directly when needed.
 
 **No cookies are used.** The backend's `cookieAuth` middleware is bypassed — the auth interceptor reads the Bearer header directly.
