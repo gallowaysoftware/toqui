@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/places"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
@@ -21,7 +24,13 @@ import (
 type itineraryItemWithLocation struct {
 	item         dbgen.ItineraryItem
 	locationName string
+	dayChosen    bool
 }
+
+// maxDaylessRun is the longest run of items with no day that the tool will
+// put on one day. A longer one reads as a multi-day plan, which it cannot
+// lay out.
+const maxDaylessRun = 8
 
 // CreateItineraryTool is a chat tool that lets the AI add structured itinerary items
 // to the current trip. It's injected into planning mode chat so the AI can say
@@ -48,6 +57,9 @@ type CreateItineraryTool struct {
 	callerID       uuid.UUID // authz subject for per-insert SQL gate (#353)
 	onCreated      func(items []dbgen.ItineraryItem)
 	locator        *places.Locator
+	// savedThisTurn holds the items this tool has saved. The tool lives for
+	// one chat turn; a pointer, so the With… copies share it.
+	savedThisTurn *[]dbgen.ItineraryItem
 }
 
 type createItineraryArgs struct {
@@ -63,6 +75,8 @@ type createItineraryItemArg struct {
 	LocationName       string `json:"location_name"`
 	EstimatedCostCents *int64 `json:"estimated_cost_cents,omitempty"`
 	CostCurrency       string `json:"cost_currency,omitempty"`
+
+	dayChosen bool
 }
 
 // NewCreateItineraryTool constructs the chat tool. callerID MUST be the
@@ -70,7 +84,7 @@ type createItineraryItemArg struct {
 // subject for the SQL-gated INSERT and cannot be spoofed by AI tool
 // args or untrusted request fields (#353).
 func NewCreateItineraryTool(tripSvc *trip.Service, tripID, callerID uuid.UUID, onCreated func(items []dbgen.ItineraryItem)) *CreateItineraryTool {
-	return &CreateItineraryTool{tripSvc: tripSvc, tripID: tripID, callerID: callerID, onCreated: onCreated}
+	return &CreateItineraryTool{tripSvc: tripSvc, tripID: tripID, callerID: callerID, onCreated: onCreated, savedThisTurn: new([]dbgen.ItineraryItem)}
 }
 
 // WithDeferredTripID returns a copy of the tool that resolves the target trip
@@ -174,15 +188,18 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		})
 	}
 
-	// Models drop day_number despite the schema requiring it. An item
-	// without a day lands in "Unscheduled" and defeats the per-day
-	// duplicate check, so nothing from such a call is saved.
-	if n := countMissingDay(params.Items); n > 0 {
+	// Models drop day_number despite the schema requiring it, and no prompt
+	// wording stops them. An item saved without a day lands in "Unscheduled"
+	// and defeats the per-day duplicate check, and a rejection costs a full
+	// regeneration, so a day's worth of items is given a day below. Only a
+	// run too long for one day is sent back.
+	dayless := countMissingDay(params.Items)
+	if longestDaylessRun(params.Items) > maxDaylessRun {
 		return json.Marshal(map[string]any{
 			"error":               "missing_day_number",
 			"newly_created_count": 0,
 			"persisted":           false,
-			"message":             fmt.Sprintf("NOTHING WAS ADDED. %d of the items have no day_number of 1 or more. Every item needs day_number (1 = the first day of the trip) and should have order_in_day. Call this tool again with ALL the items, each with its day_number. If the user named no day, choose the day that fits best. Do NOT tell the user you added anything.", n),
+			"message":             fmt.Sprintf("NOTHING WAS ADDED. %d of the items have no day_number of 1 or more. Every item needs day_number (1 = the first day of the trip) and should have order_in_day. Call this tool again with ALL the items, each with its day_number. If the user named no day, choose the day that fits best. Do NOT tell the user you added anything.", dayless),
 		})
 	}
 
@@ -202,11 +219,17 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		existing = nil
 	}
 
+	if dayless > 0 {
+		assignMissingDays(params.Items, existing, t.savedOn(tripID), func() int { return t.defaultDay(ctx, tripID, existing) })
+	}
+
 	fillMissingOrder(params.Items, existing)
 
 	var created []itineraryItemWithLocation
 	var failed []string
 	var skipped int
+	chosenAdded, chosenPresent := make(map[int]bool), make(map[int]bool)
+	chosenSkipped := 0
 	for _, item := range params.Items {
 		if item.Title == "" {
 			continue
@@ -217,6 +240,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			// See toqui-backend#369 P1 #11.
 			slog.Info("skipped duplicate itinerary item", "trip_id", tripID, "day", item.DayNumber)
 			skipped++
+			if item.dayChosen {
+				chosenPresent[item.DayNumber] = true
+				chosenSkipped++
+			}
 			continue
 		}
 		dbItem, err := t.tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, t.callerID, tripID, item.DayNumber, item.OrderInDay, item.Type, item.Title, item.Description, item.EstimatedCostCents, item.CostCurrency)
@@ -244,7 +271,13 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			failed = append(failed, item.Title)
 			continue
 		}
-		created = append(created, itineraryItemWithLocation{item: dbItem, locationName: item.LocationName})
+		created = append(created, itineraryItemWithLocation{item: dbItem, locationName: item.LocationName, dayChosen: item.dayChosen})
+		if item.dayChosen {
+			chosenAdded[item.DayNumber] = true
+		}
+		if t.savedThisTurn != nil {
+			*t.savedThisTurn = append(*t.savedThisTurn, dbItem)
+		}
 	}
 
 	if len(created) == 0 {
@@ -266,12 +299,19 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		// to disallow any "added" narration.
 		switch {
 		case skipped > 0 && len(failed) == 0:
+			where := "on the specified days"
+			switch {
+			case chosenSkipped == skipped:
+				where = "on " + describeDays(chosenPresent)
+			case chosenSkipped > 0:
+				where += ", those sent with no day_number on " + describeDays(chosenPresent)
+			}
 			return json.Marshal(map[string]any{
 				"status":                "nothing_added_already_present",
 				"newly_created_count":   0,
 				"already_present_count": skipped,
 				"persisted":             false,
-				"message":               fmt.Sprintf("NOTHING WAS ADDED. All %d requested items are ALREADY in the user's itinerary on the specified days. Do NOT tell the user you added, created, scheduled, or saved anything. Instead, tell them the items are already on their plan. Do NOT call this tool again with the same items.", skipped),
+				"message":               fmt.Sprintf("NOTHING WAS ADDED. All %d requested items are ALREADY in the user's itinerary %s. Do NOT tell the user you added, created, scheduled, or saved anything. Instead, tell them the items are already on their plan. Do NOT call this tool again with the same items.", skipped, where),
 			})
 		case len(failed) > 0:
 			return json.Marshal(map[string]any{
@@ -309,6 +349,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 
 	// Build summary for the AI
 	summary := make([]map[string]any, len(created))
+	chosenCreated := 0
 	for i, c := range created {
 		entry := map[string]any{
 			"id":    c.item.ID.String(),
@@ -319,6 +360,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		}
 		if c.item.Type.Valid {
 			entry["type"] = c.item.Type.String
+		}
+		if c.dayChosen {
+			entry["day_chosen_by_tool"] = true
+			chosenCreated++
 		}
 		summary[i] = entry
 	}
@@ -356,7 +401,93 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		result["failed_count"] = len(failed)
 		result["failed_items"] = failed
 	}
+	if chosenCreated > 0 {
+		result["day_chosen_by_tool_count"] = chosenCreated
+		result["message"] = msg + fmt.Sprintf(" %d of the added items came with no day_number, so the tool put them on %s. Tell the user which day they are on, and that they can ask to move them.", chosenCreated, describeDays(chosenAdded))
+	}
 	return json.Marshal(result)
+}
+
+func (t *CreateItineraryTool) savedOn(tripID uuid.UUID) []dbgen.ItineraryItem {
+	if t.savedThisTurn == nil {
+		return nil
+	}
+	var saved []dbgen.ItineraryItem
+	for _, it := range *t.savedThisTurn {
+		if it.TripID == tripID {
+			saved = append(saved, it)
+		}
+	}
+	return saved
+}
+
+// defaultDay is the day for a call whose items name none.
+func (t *CreateItineraryTool) defaultDay(ctx context.Context, tripID uuid.UUID, existing []dbgen.ItineraryItem) int {
+	tr, err := t.tripSvc.GetByIDOrCollaborator(ctx, t.callerID, tripID)
+	if err != nil {
+		return openDay(existing, 0)
+	}
+	return defaultDayFor(*tr, existing, time.Now())
+}
+
+// defaultDayFor returns today's day of a dated trip that is under way, read
+// on the trip's own clock and held within the trip. Otherwise the first day
+// with nothing planned, or, on a dated trip with none, the emptiest.
+func defaultDayFor(tr dbgen.Trip, existing []dbgen.ItineraryItem, now time.Time) int {
+	last := 0
+	if tr.StartDate.Valid && tr.EndDate.Valid && !tr.EndDate.Time.Before(tr.StartDate.Time) {
+		last = int(dayNumberForDate(tr, tr.EndDate.Time))
+	}
+	if tr.StartDate.Valid && strings.EqualFold(tr.Status, "active") {
+		loc := time.UTC
+		if l, ok := booking.LoadZone(tr.Timezone.String); ok {
+			loc = l
+		}
+		today := int(dayNumberForDate(tr, now.In(loc)))
+		if last > 0 && today > last {
+			today = last
+		}
+		return today
+	}
+	return openDay(existing, last)
+}
+
+// openDay returns the first day with nothing planned. last is the trip's
+// final day, or 0 when unknown; when every day up to it is taken, the one
+// with the least planned wins.
+func openDay(existing []dbgen.ItineraryItem, last int) int {
+	planned := make(map[int]int)
+	for _, e := range existing {
+		if e.DayNumber.Valid {
+			planned[int(e.DayNumber.Int32)]++
+		}
+	}
+	// Terminates without a last day: only len(existing) days can be taken.
+	for day := 1; last == 0 || day <= last; day++ {
+		if planned[day] == 0 {
+			return day
+		}
+	}
+	emptiest := 1
+	for day := 2; day <= last; day++ {
+		if planned[day] < planned[emptiest] {
+			emptiest = day
+		}
+	}
+	return emptiest
+}
+
+func describeDays(days map[int]bool) string {
+	sorted := make([]int, 0, len(days))
+	for d := range days {
+		sorted = append(sorted, d)
+	}
+	sort.Ints(sorted)
+	parts := make([]string, len(sorted))
+	for i, d := range sorted {
+		parts[i] = fmt.Sprintf("Day %d", d)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func countMissingDay(items []createItineraryItemArg) int {
@@ -367,6 +498,100 @@ func countMissingDay(items []createItineraryItemArg) int {
 		}
 	}
 	return n
+}
+
+// longestDaylessRun is the most items with no day that assignMissingDays
+// would put on one day beside a single dated item, or on the default day.
+func longestDaylessRun(items []createItineraryItemArg) int {
+	longest, run, dated := 0, 0, false
+	for _, item := range items {
+		switch {
+		case item.Title == "":
+		case item.DayNumber < 1:
+			run++
+			longest = max(longest, run)
+		case !dated:
+			// The items ahead of the first dated one share its day with
+			// those after it.
+			dated = true
+		default:
+			run = 0
+		}
+	}
+	return longest
+}
+
+// assignMissingDays gives every titled item without a day_number a day and
+// marks it. Beside items that have one, it takes the day of the dated item
+// before it, or of the first dated item for those ahead of it. When no item
+// has a day they all go on one: the day an earlier call left them on, if
+// this call repeats it, so the duplicate check catches the repeat;
+// otherwise fallback's.
+func assignMissingDays(items []createItineraryItemArg, existing, savedThisTurn []dbgen.ItineraryItem, fallback func() int) {
+	day := 0
+	for _, it := range items {
+		if it.Title != "" && it.DayNumber >= 1 {
+			day = it.DayNumber
+			break
+		}
+	}
+	if day == 0 {
+		day = repeatedDay(items, existing, savedThisTurn)
+	}
+	if day == 0 {
+		day = fallback()
+	}
+	for i := range items {
+		switch {
+		case items[i].Title == "":
+		case items[i].DayNumber < 1:
+			items[i].DayNumber = day
+			items[i].dayChosen = true
+		default:
+			day = items[i].DayNumber
+		}
+	}
+}
+
+// repeatedDay returns the earliest day that already holds every titled
+// item, by the duplicate check's own matching, or 0. One title matching
+// says too little to go by the whole itinerary, where a second "Dinner"
+// asked for on another turn would be swallowed, so a call with a single
+// title is a repeat only of what the tool saved earlier this turn.
+func repeatedDay(items []createItineraryItemArg, existing, savedThisTurn []dbgen.ItineraryItem) int {
+	titles := make(map[string]bool)
+	for _, it := range items {
+		if it.Title != "" {
+			titles[normalizeTitle(it.Title)] = true
+		}
+	}
+	held := existing
+	if len(titles) < 2 {
+		held = savedThisTurn
+	}
+	days := make(map[int]bool)
+	for _, e := range held {
+		if e.DayNumber.Valid && e.DayNumber.Int32 >= 1 {
+			days[int(e.DayNumber.Int32)] = true
+		}
+	}
+	best := 0
+	for day := range days {
+		if best != 0 && day > best {
+			continue
+		}
+		all := true
+		for _, it := range items {
+			if it.Title != "" && !isDuplicateItem(held, day, it.Title) {
+				all = false
+				break
+			}
+		}
+		if all {
+			best = day
+		}
+	}
+	return best
 }
 
 // fillMissingOrder gives items without order_in_day the next position in

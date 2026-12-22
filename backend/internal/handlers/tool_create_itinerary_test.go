@@ -3,8 +3,10 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -293,12 +295,14 @@ func TestCreateItinerary_AlreadyPresentResponseShape(t *testing.T) {
 	}
 }
 
-func TestCreateItineraryTool_Execute_RejectsItemsWithoutDay(t *testing.T) {
+func TestCreateItineraryTool_Execute_RejectsALongRunWithNoDays(t *testing.T) {
+	var items []string
+	for i := 0; i <= maxDaylessRun; i++ {
+		items = append(items, fmt.Sprintf(`{"title":"Stop %d","type":"activity"}`, i))
+	}
 	// A nil tripSvc proves nothing is read or written before the rejection.
 	tool := NewCreateItineraryTool(nil, uuid.New(), uuid.New(), nil)
-	out, err := tool.Execute(context.Background(), json.RawMessage(`{"items":[
-		{"title":"Ride Tram 28","type":"activity","location_name":"Martim Moniz, Lisbon"},
-		{"day_number":1,"title":"Lunch at Tasca do Chico","type":"meal"}]}`))
+	out, err := tool.Execute(context.Background(), json.RawMessage(`{"items":[`+strings.Join(items, ",")+`]}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -313,8 +317,215 @@ func TestCreateItineraryTool_Execute_RejectsItemsWithoutDay(t *testing.T) {
 	if got.Error != "missing_day_number" || got.Persisted {
 		t.Errorf("got %+v, want error missing_day_number and persisted=false", got)
 	}
-	if !strings.Contains(got.Message, "1 of the items") {
+	if !strings.Contains(got.Message, fmt.Sprintf("%d of the items", maxDaylessRun+1)) {
 		t.Errorf("message does not count the offending items: %q", got.Message)
+	}
+}
+
+func TestLongestDaylessRun(t *testing.T) {
+	run := func(days ...int) []createItineraryItemArg {
+		items := make([]createItineraryItemArg, len(days))
+		for i, d := range days {
+			items[i] = createItineraryItemArg{DayNumber: d, Title: fmt.Sprintf("Stop %d", i)}
+		}
+		return items
+	}
+	untitled := createItineraryItemArg{}
+	tests := []struct {
+		name  string
+		items []createItineraryItemArg
+		want  int
+	}{
+		{"every item has a day", run(1, 1, 2), 0},
+		{"a day's worth with no day", run(0, 0, 0, 0, 0, 0, 0, 0), 8},
+		{"one more than a day's worth", run(0, 0, 0, 0, 0, 0, 0, 0, 0), 9},
+		{"only the first of each day is dated", run(1, 0, 0, 0, 2, 0, 0, 0, 0), 4},
+		{"only the first of a long plan is dated", run(1, 0, 0, 0, 0, 0, 0, 0, 0, 0), 9},
+		{"items on both sides of the first dated one share its day", run(0, 0, 0, 3, 0, 0, 4, 0), 5},
+		{"zero and negative days count as none", run(2, 0, -1, 3, 0), 2},
+		{"untitled items neither count nor break a run", append(run(0, 0), untitled, createItineraryItemArg{Title: "Stop 9"}), 3},
+	}
+	for _, tt := range tests {
+		if got := longestDaylessRun(tt.items); got != tt.want {
+			t.Errorf("%s: longestDaylessRun = %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
+func plannedItem(day int32, title string) dbgen.ItineraryItem {
+	return dbgen.ItineraryItem{
+		DayNumber: pgtype.Int4{Int32: day, Valid: true},
+		Title:     pgtype.Text{String: title, Valid: true},
+	}
+}
+
+func TestAssignMissingDays(t *testing.T) {
+	item := func(day int, title string) createItineraryItemArg {
+		return createItineraryItemArg{DayNumber: day, Title: title}
+	}
+	dayFour := []dbgen.ItineraryItem{plannedItem(1, "Arrive"), plannedItem(4, "Ride Tram 28"), plannedItem(4, "Lunch in Alfama")}
+	tests := []struct {
+		name       string
+		items      []createItineraryItemArg
+		existing   []dbgen.ItineraryItem
+		thisTurn   []dbgen.ItineraryItem
+		wantDays   []int
+		wantChosen []bool
+	}{
+		{
+			name:       "no item has a day: the fallback day",
+			items:      []createItineraryItemArg{item(0, "Glacier walk"), item(-1, "Soup at the hut")},
+			wantDays:   []int{7, 7},
+			wantChosen: []bool{true, true},
+		},
+		{
+			name: "beside items with a day: the day of the one before, or of the first for those ahead of it",
+			items: []createItineraryItemArg{
+				item(0, "Coffee"), item(2, "Museum"), item(0, "Lunch"), item(3, "Hike"), item(0, "Dinner"), item(0, ""),
+			},
+			existing:   dayFour,
+			wantDays:   []int{2, 2, 2, 3, 3, 0},
+			wantChosen: []bool{true, false, true, false, true, false},
+		},
+		{
+			name:       "a reworded repeat goes back to the day that holds it all",
+			items:      []createItineraryItemArg{item(0, "Ride the Tram 28 through Alfama"), item(0, "Lunch in Alfama")},
+			existing:   dayFour,
+			wantDays:   []int{4, 4},
+			wantChosen: []bool{true, true},
+		},
+		{
+			name:       "sharing one title with a planned day is not a repeat",
+			items:      []createItineraryItemArg{item(0, "Pena Palace"), item(0, "Lunch in Alfama")},
+			existing:   dayFour,
+			wantDays:   []int{7, 7},
+			wantChosen: []bool{true, true},
+		},
+		{
+			name: "another day's plan sharing most titles is not a repeat",
+			items: []createItineraryItemArg{
+				item(0, "Breakfast at the hotel"), item(0, "Sintra hike"), item(0, "Lunch"), item(0, "Dinner"),
+			},
+			existing: []dbgen.ItineraryItem{
+				plannedItem(1, "Breakfast at the hotel"), plannedItem(1, "National Museum"), plannedItem(1, "Lunch"), plannedItem(1, "Dinner"),
+			},
+			wantDays:   []int{7, 7, 7, 7},
+			wantChosen: []bool{true, true, true, true},
+		},
+		{
+			name:       "a lone item already planned on another turn is a new item",
+			items:      []createItineraryItemArg{item(0, "Dinner")},
+			existing:   []dbgen.ItineraryItem{plannedItem(1, "Dinner")},
+			wantDays:   []int{7},
+			wantChosen: []bool{true},
+		},
+		{
+			name:       "a lone item saved earlier this turn goes back to its day",
+			items:      []createItineraryItemArg{item(0, "Fado in Bairro Alto")},
+			existing:   []dbgen.ItineraryItem{plannedItem(1, "Arrive"), plannedItem(2, "Fado in Bairro Alto")},
+			thisTurn:   []dbgen.ItineraryItem{plannedItem(2, "Fado in Bairro Alto")},
+			wantDays:   []int{2},
+			wantChosen: []bool{true},
+		},
+		{
+			name:       "the same title twice is one title",
+			items:      []createItineraryItemArg{item(0, "Dinner"), item(0, "dinner")},
+			existing:   []dbgen.ItineraryItem{plannedItem(1, "Dinner")},
+			wantDays:   []int{7, 7},
+			wantChosen: []bool{true, true},
+		},
+		{
+			name:       "items held together on an unscheduled day are not a repeat",
+			items:      []createItineraryItemArg{item(0, "Ride Tram 28"), item(0, "Lunch in Alfama")},
+			existing:   []dbgen.ItineraryItem{plannedItem(0, "Ride Tram 28"), plannedItem(0, "Lunch in Alfama")},
+			wantDays:   []int{7, 7},
+			wantChosen: []bool{true, true},
+		},
+		{
+			name:  "held on two days: the earlier",
+			items: []createItineraryItemArg{item(0, "Ride Tram 28"), item(0, "Lunch in Alfama")},
+			existing: []dbgen.ItineraryItem{
+				plannedItem(5, "Ride Tram 28"), plannedItem(5, "Lunch in Alfama"), plannedItem(2, "Ride Tram 28"), plannedItem(2, "Lunch in Alfama"),
+			},
+			wantDays:   []int{2, 2},
+			wantChosen: []bool{true, true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assignMissingDays(tt.items, tt.existing, tt.thisTurn, func() int { return 7 })
+			for i, want := range tt.wantDays {
+				if tt.items[i].DayNumber != want || tt.items[i].dayChosen != tt.wantChosen[i] {
+					t.Errorf("item %d (%q): day %d chosen=%v, want day %d chosen=%v",
+						i, tt.items[i].Title, tt.items[i].DayNumber, tt.items[i].dayChosen, want, tt.wantChosen[i])
+				}
+			}
+		})
+	}
+}
+
+func TestOpenDay(t *testing.T) {
+	tests := []struct {
+		name     string
+		existing []dbgen.ItineraryItem
+		last     int
+		want     int
+	}{
+		{"nothing planned", nil, 10, 1},
+		{"the first day with nothing planned", []dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b"), plannedItem(4, "c")}, 10, 3},
+		{"unscheduled and out-of-range days do not count", []dbgen.ItineraryItem{plannedItem(0, "a"), plannedItem(-3, "b")}, 10, 1},
+		{
+			"every day taken: the least planned, not past the trip's end",
+			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(1, "b"), plannedItem(2, "c"), plannedItem(3, "d"), plannedItem(3, "e")},
+			3, 2,
+		},
+		{"every day equally taken: the first", []dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b")}, 2, 1},
+		{"length unknown: past the last planned day", []dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b")}, 0, 3},
+	}
+	for _, tt := range tests {
+		if got := openDay(tt.existing, tt.last); got != tt.want {
+			t.Errorf("%s: openDay = %d, want %d", tt.name, got, tt.want)
+		}
+	}
+}
+
+func TestDefaultDayFor(t *testing.T) {
+	date := func(y int, m time.Month, d int) pgtype.Date {
+		return pgtype.Date{Time: time.Date(y, m, d, 0, 0, 0, 0, time.UTC), Valid: true}
+	}
+	trip := func(status, tz string, start, end pgtype.Date) dbgen.Trip {
+		return dbgen.Trip{Status: status, StartDate: start, EndDate: end, Timezone: pgtype.Text{String: tz, Valid: tz != ""}}
+	}
+	july2, july11 := date(2027, 7, 2), date(2027, 7, 11)
+	dayOneTaken := []dbgen.ItineraryItem{plannedItem(1, "Arrive")}
+	tests := []struct {
+		name     string
+		trip     dbgen.Trip
+		existing []dbgen.ItineraryItem
+		now      time.Time
+		want     int
+	}{
+		{"planning: the first open day", trip("planning", "", july2, july11), dayOneTaken, time.Date(2027, 7, 5, 12, 0, 0, 0, time.UTC), 2},
+		{"planning, two-day trip fully planned: stays inside it", trip("planning", "", july2, date(2027, 7, 3)),
+			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(1, "b"), plannedItem(2, "c")}, time.Time{}, 2},
+		{"planning, end before start: length unknown", trip("planning", "", july11, july2),
+			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b")}, time.Time{}, 3},
+		{"active: today, even with items on it", trip("active", "", july2, july11),
+			[]dbgen.ItineraryItem{plannedItem(4, "Whale watching")}, time.Date(2027, 7, 5, 12, 0, 0, 0, time.UTC), 4},
+		{"active in Tokyo, morning of day 3 while UTC is still day 2", trip("active", "Asia/Tokyo", july2, july11),
+			nil, time.Date(2027, 7, 3, 22, 30, 0, 0, time.UTC), 3},
+		{"active in Vancouver, evening of day 4 while UTC is already day 5", trip("active", "America/Vancouver", july2, july11),
+			nil, time.Date(2027, 7, 6, 1, 0, 0, 0, time.UTC), 4},
+		{"active, no zone: UTC", trip("active", "", july2, july11), nil, time.Date(2027, 7, 3, 22, 30, 0, 0, time.UTC), 2},
+		{"active past its end: the last day", trip("active", "", july2, july11), nil, time.Date(2027, 8, 1, 0, 0, 0, 0, time.UTC), 10},
+		{"active before its start: day 1", trip("active", "", july2, july11), dayOneTaken, time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC), 1},
+		{"active with no end date: today", trip("active", "", july2, pgtype.Date{}), nil, time.Date(2027, 7, 20, 12, 0, 0, 0, time.UTC), 19},
+		{"active with no dates: the first open day", trip("active", "", pgtype.Date{}, pgtype.Date{}), dayOneTaken, time.Date(2027, 7, 5, 0, 0, 0, 0, time.UTC), 2},
+	}
+	for _, tt := range tests {
+		if got := defaultDayFor(tt.trip, tt.existing, tt.now); got != tt.want {
+			t.Errorf("%s: defaultDayFor = %d, want %d", tt.name, got, tt.want)
+		}
 	}
 }
 
