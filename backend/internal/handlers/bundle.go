@@ -238,7 +238,9 @@ func (h *BundleHandler) HandleBundle(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Last-Modified", bundleVersion.UTC().Format(http.TimeFormat))
-	w.Header().Set("Cache-Control", "private, no-cache")
+	// One address serves each person on the trip their own bookings: a cache
+	// that kept the answer would hand it to the next person to ask.
+	w.Header().Set("Cache-Control", "private, no-store")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		slog.Error("bundle: failed to encode response", "error", err)
 	}

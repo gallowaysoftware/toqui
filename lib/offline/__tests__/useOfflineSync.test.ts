@@ -22,8 +22,9 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 }));
 
 const mockAccessToken = "test-token";
+let mockUser: { id: string } | null = { id: "me" };
 vi.mock("@/lib/auth", () => ({
-  useAuth: () => ({ accessToken: mockAccessToken }),
+  useAuth: () => ({ accessToken: mockAccessToken, user: mockUser }),
 }));
 
 let mockIsConnected = true;
@@ -51,6 +52,7 @@ import { useOfflineSync } from "../useOfflineSync";
 
 beforeEach(() => {
   mockIsConnected = true;
+  mockUser = { id: "me" };
   localStorage.clear();
   mockFetch.mockReset();
 });
@@ -121,6 +123,63 @@ describe("useOfflineSync", () => {
     expect(stored).not.toBeNull();
     const parsed = JSON.parse(stored!);
     expect(parsed.trip.title).toBe("Test Trip");
+    expect(parsed.savedBy).toBe("me");
+    expect(mockFetch.mock.calls[0][2]).toEqual({ cache: "no-store" });
+  });
+
+  const requested = () => new URL(mockFetch.mock.calls[0][0] as string);
+  const copy = () => JSON.parse(localStorage.getItem("toqui_offline_bundle_trip-1")!);
+  const leaveCopy = (savedBy?: string) => {
+    localStorage.setItem("toqui_offline_bundle_trip-1", JSON.stringify({ old: true, savedBy }));
+    localStorage.setItem(
+      "toqui_offline_sync_meta_trip-1",
+      JSON.stringify({ lastSyncedAt: "x", lastModified: "2024-06-01T12:00:00Z" }),
+    );
+  };
+  // A server could not name the saver even if it sent the field.
+  const answerWithBundle = () =>
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ fresh: true, savedBy: "the-server" }),
+    });
+
+  it("asks only for changes when the saved copy is this person's", async () => {
+    leaveCopy("me");
+    answerWithBundle();
+    renderHook(() => useOfflineSync("trip-1"));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    expect(requested().searchParams.get("last_modified")).toBe("2024-06-01T12:00:00Z");
+  });
+
+  it.each([
+    ["someone else's", "them"],
+    ["nobody's on record", undefined],
+  ])("fetches the whole bundle over a saved copy that is %s, and takes it over", async (_, savedBy) => {
+    leaveCopy(savedBy);
+    answerWithBundle();
+    renderHook(() => useOfflineSync("trip-1"));
+    await waitFor(() => expect(copy().fresh).toBe(true));
+    expect(requested().searchParams.has("last_modified")).toBe(false);
+    expect(copy()).toEqual({ fresh: true, savedBy: "me" });
+  });
+
+  it("leaves the copy and whose it is alone when the server says nothing changed", async () => {
+    leaveCopy("them");
+    mockFetch.mockResolvedValue({ ok: false, status: 304 });
+    const { result } = renderHook(() => useOfflineSync("trip-1"));
+    await waitFor(() => expect(result.current.lastSyncedAt).not.toBeNull());
+    expect(copy()).toEqual({ old: true, savedBy: "them" });
+  });
+
+  it("does not treat an unrecorded copy as its own when the session has no person", async () => {
+    mockUser = null;
+    leaveCopy(undefined);
+    answerWithBundle();
+    renderHook(() => useOfflineSync("trip-1"));
+    await waitFor(() => expect(copy().fresh).toBe(true));
+    expect(requested().searchParams.has("last_modified")).toBe(false);
+    expect(copy()).toEqual({ fresh: true });
   });
 
   it("sets syncError on fetch failure", async () => {

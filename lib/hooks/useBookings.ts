@@ -18,7 +18,7 @@ export function useBookings(tripId: string) {
   const { accessToken } = useAuth();
   const client = useMemo(() => createClient(BookingService, transport), [transport]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["bookings", tripId],
     queryFn: async () => {
       const res = await client.listBookings(
@@ -33,7 +33,7 @@ export function useBookings(tripId: string) {
   });
 
   // hasData tells a trip with no bookings from one whose bookings were never read.
-  return { bookings: data ?? [], hasData: data !== undefined, isLoading, error };
+  return { bookings: data ?? [], hasData: data !== undefined, isLoading, error, refetch };
 }
 
 export function useBooking(bookingId: string) {
@@ -61,10 +61,18 @@ export function useIngestBooking() {
   return useMutation({
     mutationFn: async (params: { tripId: string; type: BookingType; rawText: string }) => {
       const res = await client.ingestBooking(create(IngestBookingRequestSchema, params));
-      return res.booking;
+      return {
+        booking: res.booking,
+        wasUpdated: res.wasUpdated,
+        // Set without wasUpdated when the text matched a booking the server would not overwrite.
+        matchedExisting: !!res.previousBookingId,
+        conflicts: res.conflicts,
+      };
     },
-    onSuccess: (_booking, variables) => {
+    onSuccess: (_result, variables) => {
       void queryClient.invalidateQueries({ queryKey: ["bookings", variables.tripId] });
+      // The server also puts a new booking on the plan.
+      void queryClient.invalidateQueries({ queryKey: ["itinerary", variables.tripId] });
     },
   });
 }

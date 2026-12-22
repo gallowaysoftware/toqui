@@ -104,6 +104,20 @@ describe("useOfflineTrip", () => {
     expect(result.current.bundle).not.toBeNull();
     expect(result.current.bundle?.trip.title).toBe("Cached Trip");
     expect(result.current.hasCachedData).toBe(true);
+    expect(result.current.savedBy).toBeNull();
+  });
+
+  it("says whose the saved copy is", async () => {
+    localStorage.setItem("toqui_offline_bundle_trip-1", JSON.stringify({ savedBy: "u-1" }));
+    // The record beside the bundle is not where this is kept.
+    localStorage.setItem(
+      "toqui_offline_sync_meta_trip-1",
+      JSON.stringify({ lastSyncedAt: "x", lastModified: "y", savedBy: "u-2" }),
+    );
+    const { result } = renderHook(() => useOfflineTrip("trip-1"));
+    await waitFor(() => {
+      expect(result.current.savedBy).toBe("u-1");
+    });
   });
 
   it("reports isOffline based on network status", async () => {

@@ -26,6 +26,8 @@ export interface OfflineTripData {
   isLoadingCache: boolean;
   /** ISO timestamp of when data was last synced */
   lastSyncedAt: string | null;
+  /** The id of the person whose sign-in saved the bundle, when recorded */
+  savedBy: string | null;
 }
 
 export function useOfflineTrip(tripId: string | undefined): OfflineTripData {
@@ -33,10 +35,12 @@ export function useOfflineTrip(tripId: string | undefined): OfflineTripData {
   const [bundle, setBundle] = useState<OfflineTripBundle | null>(null);
   const [isLoadingCache, setIsLoadingCache] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [savedBy, setSavedBy] = useState<string | null>(null);
 
   useEffect(() => {
     if (!tripId) {
       setBundle(null);
+      setSavedBy(null);
       setIsLoadingCache(false);
       return;
     }
@@ -52,6 +56,7 @@ export function useOfflineTrip(tripId: string | undefined): OfflineTripData {
       if (!cancelled) {
         setBundle(cached);
         setLastSyncedAt(meta?.lastSyncedAt ?? null);
+        setSavedBy(cached?.savedBy ?? null);
         setIsLoadingCache(false);
       }
     })();
@@ -67,5 +72,6 @@ export function useOfflineTrip(tripId: string | undefined): OfflineTripData {
     hasCachedData: bundle !== null,
     isLoadingCache,
     lastSyncedAt,
+    savedBy,
   };
 }

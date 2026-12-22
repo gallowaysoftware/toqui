@@ -58,6 +58,38 @@ describe("BookingList", () => {
     ]);
   });
 
+  it("puts a control on each row when given one, with the code once", () => {
+    render(
+      createElement(BookingList, {
+        bookings: [hotel, flight],
+        action: (b) =>
+          createElement("button", { type: "button" }, `Delete ${b.id}`),
+      }),
+    );
+    expect(rows()).toEqual([
+      "Air CanadaFlight · Sat, Mar 20Delete f",
+      "Hyatt Regency Mexico CityHotel · Sat, Mar 2040023BDelete h",
+    ]);
+  });
+
+  it("puts the code under the title beside a control, and at the row's end without one", () => {
+    const column = () =>
+      screen.getByText("Hyatt Regency Mexico City").parentElement!;
+    const { unmount } = render(
+      createElement(BookingList, { bookings: [hotel] }),
+    );
+    expect(column()).not.toContainElement(screen.getByText("40023B"));
+    unmount();
+
+    render(
+      createElement(BookingList, {
+        bookings: [hotel],
+        action: () => createElement("button", { type: "button" }, "x"),
+      }),
+    );
+    expect(column()).toContainElement(screen.getByText("40023B"));
+  });
+
   it("shows only the first few when given a limit", () => {
     render(
       createElement(BookingList, {

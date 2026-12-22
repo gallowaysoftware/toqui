@@ -190,7 +190,13 @@ describe("useIngestBooking", () => {
 
   it("calls ingestBooking and invalidates bookings for the correct trip", async () => {
     const newBooking = { id: "b-new", tripId: "t1", title: "New Hotel" };
-    mockIngestBooking.mockResolvedValue({ booking: newBooking });
+    const conflicts = [{ message: "Check-in is before the flight lands." }];
+    mockIngestBooking.mockResolvedValue({
+      booking: newBooking,
+      wasUpdated: true,
+      previousBookingId: "b-new",
+      conflicts,
+    });
 
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -203,11 +209,41 @@ describe("useIngestBooking", () => {
         type: 2, // HOTEL
         rawText: "Hilton confirmation...",
       });
-      expect(returned).toEqual(newBooking);
+      expect(returned).toEqual({
+        booking: newBooking,
+        wasUpdated: true,
+        matchedExisting: true,
+        conflicts,
+      });
     });
 
     // Must invalidate bookings for the specific trip from the variables, not the response
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["bookings", "t1"] });
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["itinerary", "t1"] });
+  });
+
+  it.each([
+    ["a booking the server matched and left alone", "b-1", true],
+    ["a new booking", "", false],
+    ["an answer from a server without the field", undefined, false],
+  ])("reports %s", async (_, previousBookingId, matchedExisting) => {
+    mockIngestBooking.mockResolvedValue({
+      booking: { id: "b-1" },
+      wasUpdated: false,
+      previousBookingId,
+      conflicts: [],
+    });
+    const { wrapper } = createWrapper();
+    const { result } = renderHook(() => useIngestBooking(), { wrapper });
+    await act(async () => {
+      const returned = await result.current.mutateAsync({
+        tripId: "t1",
+        type: 0,
+        rawText: "text",
+      });
+      expect(returned.wasUpdated).toBe(false);
+      expect(returned.matchedExisting).toBe(matchedExisting);
+    });
   });
 
   it("invalidates using variables.tripId, not the returned booking (correct behavior)", async () => {

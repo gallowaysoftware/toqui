@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { Booking } from "@gen/toqui/v1/booking_pb";
@@ -7,7 +8,7 @@ import { fonts, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 import { formatTripDay } from "@/lib/tripDates";
 
-type Listed = Pick<
+export type ListedBooking = Pick<
   Booking,
   | "id"
   | "type"
@@ -18,7 +19,7 @@ type Listed = Pick<
   | "timezone"
 >;
 
-const startSeconds = (booking: Listed) =>
+const startSeconds = (booking: ListedBooking) =>
   booking.startTime
     ? Number(booking.startTime.seconds)
     : Number.POSITIVE_INFINITY;
@@ -49,13 +50,18 @@ export function bookingDay(
   return formatTripDay(iso, locale, { weekday: true }) || null;
 }
 
-/** Bookings in the order they happen, undated ones last. `limit` shows only the first few. */
+/**
+ * Bookings in the order they happen, undated ones last. `limit` shows only the
+ * first few; `action` puts a control at the end of each row.
+ */
 export function BookingList({
   bookings,
   limit,
+  action,
 }: {
-  bookings: Listed[];
+  bookings: ListedBooking[];
   limit?: number;
+  action?: (booking: ListedBooking) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
   const { colors } = useTheme();
@@ -89,15 +95,29 @@ export function BookingList({
               <Text style={[styles.detail, { color: colors.textSecondary }]}>
                 {[t(labelKey), day].filter(Boolean).join(" · ")}
               </Text>
+              {/* Beside a row's control the code would squeeze the title on a phone, so it goes under it. */}
+              {code && action ? (
+                <Text
+                  style={[styles.code, { color: colors.textSecondary }]}
+                  selectable
+                >
+                  {code}
+                </Text>
+              ) : null}
             </View>
-            {code ? (
+            {code && !action ? (
               <Text
-                style={[styles.code, { color: colors.textSecondary }]}
+                style={[
+                  styles.code,
+                  styles.codeAside,
+                  { color: colors.textSecondary },
+                ]}
                 selectable
               >
                 {code}
               </Text>
             ) : null}
+            {action?.(booking)}
           </View>
         );
       })}
@@ -118,10 +138,6 @@ const styles = StyleSheet.create({
   text: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontFamily: fonts.bodySemibold, fontSize: 15, lineHeight: 20 },
   detail: { fontSize: 13, lineHeight: 18 },
-  code: {
-    fontFamily: fonts.mono,
-    fontSize: 12,
-    flexShrink: 0,
-    maxWidth: "40%",
-  },
+  code: { fontFamily: fonts.mono, fontSize: 12 },
+  codeAside: { flexShrink: 0, maxWidth: "40%" },
 });

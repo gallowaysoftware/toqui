@@ -62,6 +62,9 @@ export const offlineStorage = {
 // ---------------------------------------------------------------------------
 
 export interface OfflineTripBundle {
+  // Whose copy this is: a bundle holds one person's bookings and their codes.
+  // Kept in the bundle itself so the two can never be written apart.
+  savedBy?: string;
   trip: {
     id: string;
     title: string;
