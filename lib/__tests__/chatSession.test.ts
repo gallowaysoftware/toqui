@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { forgetChatSessions, getPersistedSessionId, persistSessionId } from "../chatSession";
+import { getPersistedSessionId, persistSessionId } from "../chatSession";
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -7,20 +7,23 @@ beforeEach(() => {
 
 describe("chat session ids (web)", () => {
   it("keeps one per trip, and one for the companion", async () => {
-    await persistSessionId("trip-1", "s-1");
-    await persistSessionId(undefined, "s-c");
-    expect(await getPersistedSessionId("trip-1")).toBe("s-1");
-    expect(await getPersistedSessionId(undefined)).toBe("s-c");
-    expect(await getPersistedSessionId("trip-2")).toBe("");
+    await persistSessionId("u-1", "trip-1", "s-1");
+    await persistSessionId("u-1", undefined, "s-c");
+    expect(await getPersistedSessionId("u-1", "trip-1")).toBe("s-1");
+    expect(await getPersistedSessionId("u-1", undefined)).toBe("s-c");
+    expect(await getPersistedSessionId("u-1", "trip-2")).toBe("");
   });
 
-  it("forgets them all and nothing else", async () => {
-    await persistSessionId("trip-1", "s-1");
-    await persistSessionId(undefined, "s-c");
-    sessionStorage.setItem("toqui_post_login_redirect", "/shared/x");
+  it("gives nobody another person's, and the first person theirs again", async () => {
+    await persistSessionId("u-1", "trip-1", "s-1");
+    expect(await getPersistedSessionId("u-2", "trip-1")).toBe("");
+    await persistSessionId("u-2", "trip-1", "s-2");
+    expect(await getPersistedSessionId("u-1", "trip-1")).toBe("s-1");
+  });
 
-    await forgetChatSessions();
-
-    expect(Object.keys(sessionStorage)).toEqual(["toqui_post_login_redirect"]);
+  it("keeps none while nobody is signed in", async () => {
+    await persistSessionId(undefined, "trip-1", "s-1");
+    expect(sessionStorage.length).toBe(0);
+    expect(await getPersistedSessionId(undefined, "trip-1")).toBe("");
   });
 });

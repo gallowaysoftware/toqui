@@ -33,7 +33,7 @@ vi.mock("@/lib/transport", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  useAuth: vi.fn(() => ({ isLoading: false, accessToken: "test-token" })),
+  useAuth: vi.fn(() => ({ isLoading: false, accessToken: "test-token", user: { id: "u-1" } })),
 }));
 
 vi.mock("react-native", () => ({
@@ -767,7 +767,7 @@ describe("useChat", () => {
       (useTransport as Mock).mockReturnValue({});
     });
     afterEach(() => {
-      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: "test-token" });
+      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: "test-token", user: { id: "u-1" } });
       (useTransport as Mock).mockImplementation(() => ({}));
     });
 
@@ -831,19 +831,83 @@ describe("useChat", () => {
     });
 
     it("keeps the tab's chat session when the stored sign-in is read at start", async () => {
-      sessionStorage.setItem("toqui_session_trip-1", "s-before-reload");
+      sessionStorage.setItem("toqui_session_a_trip-1", "s-before-reload");
       (useAuth as Mock).mockReturnValue({ isLoading: true, accessToken: null, user: null });
-      mockSendMessage.mockReturnValue(streamEvents([]));
+      mockSendMessage.mockReturnValue(streamEvents([evt("sessionCreated", { sessionId: "s-next" })]));
       const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
       await act(async () => {});
 
       signedInAs("a");
       rerender();
+      await act(async () => {});
       await act(async () => {
         await result.current.sendMessage("And the day after?");
       });
 
       expect(mockSendMessage.mock.calls[0][0].sessionId).toBe("s-before-reload");
+      expect(sessionStorage.getItem("toqui_session_a_trip-1")).toBe("s-next");
+    });
+
+    it("sends under each person's own chat session, on a screen that stays mounted between them", async () => {
+      sessionStorage.setItem("toqui_session_a_companion", "s-a");
+      mockSendMessage.mockImplementation(() => streamEvents([]));
+      const sessionSentBy = async (id: string) => {
+        signedInAs(id);
+        rerender();
+        await act(async () => {});
+        await act(async () => {
+          await result.current.sendMessage("Where next?");
+        });
+        return mockSendMessage.mock.calls.at(-1)![0].sessionId;
+      };
+      signedInAs(null);
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+
+      expect(await sessionSentBy("a")).toBe("s-a");
+      signedInAs(null);
+      rerender();
+      expect(await sessionSentBy("b")).toBe("");
+      signedInAs(null);
+      rerender();
+      expect(await sessionSentBy("a")).toBe("s-a");
+    });
+
+    it("leaves the next person nothing that was typed after the last session ended", async () => {
+      signedInAs("a");
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      signedInAs(null);
+      rerender();
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("no token");
+      });
+      await act(async () => {
+        await result.current.sendMessage("Is the hotel refundable?");
+      });
+      expect(result.current.messages).not.toEqual([]);
+      expect(result.current.lastFailedMessage).not.toBeNull();
+
+      signedInAs("b");
+      rerender();
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.lastFailedMessage).toBeNull();
+      spy.mockRestore();
+    });
+
+    it("reads the history once the person's token follows them, as from another tab", async () => {
+      signedInAs("a");
+      const { rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(1));
+
+      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: null, user: { id: "b" } });
+      rerender();
+      await act(async () => {});
+      expect(mockGetChatHistory).toHaveBeenCalledTimes(1);
+
+      signedInAs("b");
+      rerender();
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(2));
     });
 
     it("lets the next person page back while the last person's page is still on its way", async () => {
@@ -1606,12 +1670,12 @@ describe("useChat", () => {
         await result.current.sendMessage("hello");
       });
 
-      expect(sessionStorage.getItem("toqui_session_trip-1")).toBe("persistent-session-id");
+      expect(sessionStorage.getItem("toqui_session_u-1_trip-1")).toBe("persistent-session-id");
     });
 
     it("reads persisted sessionId from sessionStorage on second send after simulated remount", async () => {
       // Pre-populate sessionStorage as if a previous session had persisted it
-      sessionStorage.setItem("toqui_session_trip-1", "pre-persisted-session");
+      sessionStorage.setItem("toqui_session_u-1_trip-1", "pre-persisted-session");
 
       mockSendMessage.mockReturnValue(streamEvents([]));
 

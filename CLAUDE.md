@@ -161,7 +161,7 @@ lib/                          Shared utilities
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery
   passkeys.ts                 Browser half of the WebAuthn ceremonies (web only)
   authFetch.ts                Bearer-auth fetch wrapper for REST endpoints (checkout, referral)
-  chatSession.ts              The stored id of each chat session, so a remount resumes it; forgotten at sign-out
+  chatSession.ts              The stored id of each chat session, kept per person and trip so a remount resumes it
   config.ts                   Runtime config (EXPO_PUBLIC_* env vars)
   hooks/
     useTrips.ts               Trip CRUD via ConnectRPC TripService
@@ -309,8 +309,8 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 **Shared (all flows):**
 
 - `TransportProvider` interceptor attaches `Authorization: Bearer <token>` to every ConnectRPC request.
-- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries. Only the server refusing the refresh token (`Unauthenticated`) ends the session; a network failure or a server fault leaves it as it was (though if the server did rotate the token and only its answer was lost, the next attempt presents a spent token and is refused). `refreshTokens()` shares one request among callers that ask at the same moment (the server takes a refresh token once), and drops an answer that arrives after a sign-out or another sign-in.
-- Logout clears stored tokens, the TanStack Query cache, every saved offline trip copy and the stored chat session ids (`lib/chatSession.ts`). So does every other way the person signed in can change: a refused refresh, a sign-in or a refresh that comes back as someone else, and on web a sign-out or sign-in in another tab (a `storage` listener in `AuthProvider`). Per-person data read through TanStack Query needs no user in its key for that reason.
+- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries. Only the server refusing the refresh token (`Unauthenticated`) ends the session; a network failure or a server fault leaves it as it was (though if the server did rotate the token and only its answer was lost, the next attempt presents a spent token and is refused). `refreshTokens()` shares one request among callers that ask at the same moment (the server takes a refresh token once), and drops an answer that arrives after a sign-out or another sign-in; one asked for while a sign-in or sign-out is still writing to the device waits for it.
+- Logout clears stored tokens, the TanStack Query cache and every saved offline trip copy. So does every other way the person signed in can change: a refused refresh, a sign-in or a refresh that comes back as someone else, and on web a sign-out or sign-in in another tab (a `storage` listener in `AuthProvider`). Per-person data read through TanStack Query needs no user in its key for that reason.
 - State a screen keeps for itself is not covered by that: a tab screen stays mounted through a sign-out. `useChat` drops its conversation when the person signed in changes or signs out; anything else holding one person's data in component state must do the same.
 - `TransportProvider` updates the token its interceptor reads in a layout effect, so it is current before any screen's effect starts a request.
 - The offline bundle's JSON is pinned by `backend/internal/handlers/testdata/bundle.json`: the Go test checks the server still writes it, and `lib/offline/__tests__/savedTrip.test.ts` checks the app still reads it. Change the bundle with `go test ./internal/handlers -run Bundle -update`, then bring `savedTrip.ts` along.

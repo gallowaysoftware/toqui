@@ -13,7 +13,6 @@ import { createConnectTransport } from "@connectrpc/connect-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { AuthService } from "@gen/toqui/v1/auth_pb";
 
-import { forgetChatSessions } from "./chatSession";
 import { getConfig } from "./config";
 import { offlineStorage } from "./offline/offlineStorage";
 import { PasskeyError, createPasskey, describeThisDevice, getPasskey } from "./passkeys";
@@ -103,28 +102,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Moves on at every sign-in and sign-out: a renewal answered after one belongs to a session that is over.
   const sessionRef = useRef(0);
   const renewalRef = useRef<Promise<string | null> | null>(null);
+  // The sign-in or sign-out still writing to the device, if any. A renewal
+  // begun meanwhile waits for it, to read the token it leaves and not the one
+  // it is replacing.
+  const changeRef = useRef<Promise<unknown>>(Promise.resolve());
+
+  const changeSession = useCallback((change: () => Promise<void>) => {
+    sessionRef.current += 1;
+    const done = change();
+    changeRef.current = done.catch(() => undefined);
+    return done;
+  }, []);
 
   // What the device holds of one person's travel: everything read this
-  // session, every saved offline copy, and which chat sessions were theirs.
-  // Runs whenever that person stops being the one signed in.
+  // session and every saved offline copy. Runs whenever that person stops
+  // being the one signed in.
   const forgetTravelData = useCallback(async () => {
     queryClient.clear();
-    await Promise.all([offlineStorage.clear(), forgetChatSessions()]);
+    await offlineStorage.clear();
   }, [queryClient]);
 
-  const endSession = useCallback(async () => {
-    sessionRef.current += 1;
-    userIdRef.current = null;
-    setAccessToken(null);
-    setRefreshToken(null);
-    setUser(null);
-    await Promise.all([
-      tokenStorage.delete("toqui_access_token"),
-      tokenStorage.delete("toqui_refresh_token"),
-      tokenStorage.delete("toqui_user"),
-      forgetTravelData(),
-    ]);
-  }, [forgetTravelData]);
+  const endSession = useCallback(
+    () =>
+      changeSession(async () => {
+        userIdRef.current = null;
+        setAccessToken(null);
+        setRefreshToken(null);
+        setUser(null);
+        await Promise.all([
+          tokenStorage.delete("toqui_access_token"),
+          tokenStorage.delete("toqui_refresh_token"),
+          tokenStorage.delete("toqui_user"),
+          forgetTravelData(),
+        ]);
+      }),
+    [changeSession, forgetTravelData],
+  );
 
   // Load persisted tokens on mount
   useEffect(() => {
@@ -159,27 +172,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // returns { accessToken, refreshToken, user? }. The three auth RPCs
   // (googleLogin, emailLogin, emailRegister) all share this shape.
   const applyAuthResponse = useCallback(
-    async (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) => {
-      // Before anything is awaited: a renewal answered while the device is being cleared must find its session over.
-      sessionRef.current += 1;
-      // Signing in over a session that was never signed out of.
-      if (res.user?.id !== userIdRef.current) await forgetTravelData();
-      userIdRef.current = res.user?.id ?? null;
-      setAccessToken(res.accessToken);
-      setRefreshToken(res.refreshToken);
-      if (res.user) {
-        const u: AuthUser = {
-          id: res.user.id,
-          email: res.user.email,
-          name: res.user.name,
-        };
-        setUser(u);
-        await tokenStorage.set("toqui_user", JSON.stringify(u));
-      }
-      await tokenStorage.set("toqui_access_token", res.accessToken);
-      await tokenStorage.set("toqui_refresh_token", res.refreshToken);
-    },
-    [forgetTravelData],
+    (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) =>
+      changeSession(async () => {
+        // Signing in over a session that was never signed out of.
+        if (res.user?.id !== userIdRef.current) await forgetTravelData();
+        userIdRef.current = res.user?.id ?? null;
+        setAccessToken(res.accessToken);
+        setRefreshToken(res.refreshToken);
+        if (res.user) {
+          const u: AuthUser = {
+            id: res.user.id,
+            email: res.user.email,
+            name: res.user.name,
+          };
+          setUser(u);
+          await tokenStorage.set("toqui_user", JSON.stringify(u));
+        }
+        await tokenStorage.set("toqui_access_token", res.accessToken);
+        await tokenStorage.set("toqui_refresh_token", res.refreshToken);
+      }),
+    [changeSession, forgetTravelData],
   );
 
   const login = useCallback(async (googleAuthCode: string, redirectUri?: string) => {
@@ -255,10 +267,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const renew = useCallback(async (): Promise<string | null> => {
-    // Before the token is read: a sign-out can land while it is, and on a phone that read is slow.
+    // Before anything is awaited: a sign-out can land in any of the waits below.
     const session = sessionRef.current;
+    await changeRef.current;
     const rt = await tokenStorage.get("toqui_refresh_token");
-    if (!rt) return null;
+    if (!rt || sessionRef.current !== session) return null;
     try {
       const transport = createConnectTransport({ baseUrl: getConfig().apiUrl });
       const client = createClient(AuthService, transport);
@@ -268,6 +281,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // On web the stored token may be one another tab put there for someone else.
       if (res.user && res.user.id !== userIdRef.current) {
         await forgetTravelData();
+        if (sessionRef.current !== session) return null;
         userIdRef.current = res.user.id;
       }
       setAccessToken(res.accessToken);

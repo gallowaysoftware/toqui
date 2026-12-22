@@ -84,7 +84,6 @@ function wrapper({ children }: { children: React.ReactNode }) {
 
 const BUNDLE = "toqui_offline_bundle_trip-1";
 const SYNC_META = "toqui_offline_sync_meta_trip-1";
-const CHAT = "toqui_session_trip-1";
 
 // One person's session with their travel data on the device, as mid-trip.
 function signedInWithTravelData(id = "u-1") {
@@ -94,7 +93,6 @@ function signedInWithTravelData(id = "u-1") {
   localStorage.setItem(BUNDLE, JSON.stringify({ savedBy: id, bookings: [{ confirmation_code: "ABC123" }] }));
   localStorage.setItem(SYNC_META, JSON.stringify({ lastSyncedAt: "x" }));
   localStorage.setItem("toqui_theme", "dark");
-  sessionStorage.setItem(CHAT, "s-1");
   queryClient.setQueryData(["trips"], [{ id: "trip-1" }]);
   queryClient.setQueryData(["bookings", "trip-1"], [{ confirmationCode: "ABC123" }]);
 }
@@ -102,10 +100,9 @@ function signedInWithTravelData(id = "u-1") {
 const travelDataLeft = () => ({
   saved: [BUNDLE, SYNC_META].filter((key) => localStorage.getItem(key) !== null),
   cached: queryClient.getQueryCache().getAll().length,
-  chats: Object.keys(sessionStorage).filter((key) => key.startsWith("toqui_session_")),
 });
-const NOTHING = { saved: [], cached: 0, chats: [] };
-const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2, chats: [CHAT] };
+const NOTHING = { saved: [], cached: 0 };
+const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2 };
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -114,8 +111,9 @@ const EVERYTHING = { saved: [BUNDLE, SYNC_META], cached: 2, chats: [CHAT] };
 describe("AuthProvider", () => {
   beforeEach(() => {
     localStorage.clear();
-    sessionStorage.clear();
     vi.clearAllMocks();
+    // Answers queued by a test that never asked for them would go to the next one.
+    mockRefreshToken.mockReset();
     queryClient = new QueryClient();
   });
 
@@ -593,29 +591,6 @@ describe("AuthProvider", () => {
     expect(localStorage.getItem("toqui_user")).toBeNull();
   });
 
-  it("a sign-out right behind the start of a renewal is not undone by it", async () => {
-    signedInWithTravelData();
-    // Sign-out revokes nothing on the server, which goes on accepting the token.
-    mockRefreshToken.mockResolvedValueOnce({
-      accessToken: "at-2",
-      refreshToken: "rt-2",
-      user: { id: "u-1", email: "a@b", name: "A" },
-    });
-    const { result } = renderHook(() => useAuth(), { wrapper });
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-
-    await act(async () => {
-      const renewal = result.current.refreshTokens();
-      await result.current.logout();
-      expect(await renewal).toBeNull();
-    });
-
-    expect(mockRefreshToken).toHaveBeenCalledWith({ refreshToken: "rt" });
-    expect(result.current.accessToken).toBeNull();
-    expect(localStorage.getItem("toqui_access_token")).toBeNull();
-    expect(localStorage.getItem("toqui_refresh_token")).toBeNull();
-  });
-
   it("a renewal answered while a sign-in as someone else is clearing the device hands back no token", async () => {
     signedInWithTravelData("u-1");
     let answer!: (res: unknown) => void;
@@ -650,6 +625,70 @@ describe("AuthProvider", () => {
     expect(result.current.accessToken).toBe("at-2");
     expect(result.current.user?.id).toBe("u-2");
     expect(localStorage.getItem("toqui_refresh_token")).toBe("rt-2");
+    clearing.mockRestore();
+  });
+
+  it("a renewal asked for while a sign-in is clearing the device renews for the person signing in", async () => {
+    signedInWithTravelData("u-1");
+    mockEmailLogin.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    // What the server would answer for either token, each for its own person.
+    mockRefreshToken.mockImplementation(async ({ refreshToken }: { refreshToken: string }) =>
+      refreshToken === "rt-2"
+        ? { accessToken: "at-3", refreshToken: "rt-3", user: { id: "u-2", email: "c@d", name: "C" } }
+        : { accessToken: "at-1b", refreshToken: "rt-1b", user: { id: "u-1", email: "a@b", name: "A" } },
+    );
+    let cleared!: () => void;
+    const clearing = vi
+      .spyOn(offlineStorage, "clear")
+      .mockReturnValueOnce(new Promise((resolve) => (cleared = resolve)));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      const signIn = result.current.loginWithEmail("c@d", "pw");
+      await waitFor(() => expect(clearing).toHaveBeenCalled());
+      const renewal = result.current.refreshTokens();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      cleared();
+      await signIn;
+      expect(await renewal).toBe("at-3");
+    });
+
+    expect(mockRefreshToken.mock.calls).toEqual([[{ refreshToken: "rt-2" }]]);
+    expect(result.current.user?.id).toBe("u-2");
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("rt-3");
+    clearing.mockRestore();
+  });
+
+  it("a sign-out while a renewal that came back as someone else is clearing the device stands", async () => {
+    signedInWithTravelData("u-1");
+    mockRefreshToken.mockResolvedValueOnce({
+      accessToken: "at-2",
+      refreshToken: "rt-2",
+      user: { id: "u-2", email: "c@d", name: "C" },
+    });
+    let cleared!: () => void;
+    const clearing = vi
+      .spyOn(offlineStorage, "clear")
+      .mockReturnValueOnce(new Promise((resolve) => (cleared = resolve)));
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      const renewal = result.current.refreshTokens();
+      await waitFor(() => expect(clearing).toHaveBeenCalled());
+      await result.current.logout();
+      cleared();
+      expect(await renewal).toBeNull();
+    });
+
+    expect(result.current.accessToken).toBeNull();
+    expect(result.current.user).toBeNull();
+    expect(localStorage.getItem("toqui_refresh_token")).toBeNull();
     clearing.mockRestore();
   });
 

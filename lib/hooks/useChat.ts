@@ -142,6 +142,8 @@ export function useChat(
   const sessionIdRef = useRef("");
   // Moves on at each reset: a send or a page begun for one conversation must not write into the next.
   const conversationRef = useRef(0);
+  // Whose conversation it is: a session id it is given is stored under them.
+  const conversationUserRef = useRef(userId);
   const activePersonaRef = useRef<ActivePersona | null>(null);
   const historyLoadedRef = useRef<string | null>(null);
   // Last historyKey value for which we started a load — prevents double-loads on re-renders.
@@ -159,15 +161,9 @@ export function useChat(
 
   // Reset state when tripId changes, and when the person signed in does: a
   // tab screen stays mounted through a sign-out, with the conversation in it.
-  const resetForRef = useRef({ tripId, userId });
   useEffect(() => {
-    const before = resetForRef.current;
-    resetForRef.current = { tripId, userId };
-    // A person appearing where there was none (the stored session being read
-    // at start, a sign-in after a sign-out) leaves nothing of anyone's to
-    // drop, and a reset here would lose the session id read for this tab.
-    if (before.tripId === tripId && before.userId === undefined) return;
     conversationRef.current += 1;
+    conversationUserRef.current = userId;
     abortControllerRef.current?.abort();
     setMessages([]);
     setStreamingText("");
@@ -213,14 +209,15 @@ export function useChat(
     };
   }, []);
 
-  // Hydrate sessionIdRef from persistent storage so remounts resume the same session.
+  // Hydrate sessionIdRef from persistent storage so remounts resume the same
+  // session. After the reset above, which empties it for every new trip or person.
   useEffect(() => {
     let cancelled = false;
-    void getPersistedSessionId(tripId).then((id) => {
+    void getPersistedSessionId(userId, tripId).then((id) => {
       if (!cancelled) sessionIdRef.current = id;
     });
     return () => { cancelled = true; };
-  }, [tripId]);
+  }, [tripId, userId]);
 
   // Load chat history — wait for auth to finish loading so the transport has a
   // valid Bearer token. Without this guard, direct navigation (page reload) fires
@@ -426,7 +423,7 @@ export function useChat(
             case "sessionCreated":
               sessionIdRef.current = resp.event.value.sessionId;
               // Persist so remounts resume this session rather than starting a new one.
-              void persistSessionId(tripId, resp.event.value.sessionId);
+              void persistSessionId(conversationUserRef.current, tripId, resp.event.value.sessionId);
               break;
             case "toolCall":
               setToolActivity({ toolName: resp.event.value.toolName, status: "calling" });
