@@ -9,10 +9,13 @@ const mockPush = vi.fn();
 
 // Mock createTrip mutation
 const mockMutateAsync = vi.fn();
+const creating = { pending: false };
 vi.mock("@/lib/hooks/useTrips", () => ({
   useCreateTrip: () => ({
     mutateAsync: mockMutateAsync,
-    isPending: false,
+    get isPending() {
+      return creating.pending;
+    },
     isError: false,
     error: null,
   }),
@@ -47,6 +50,13 @@ vi.mock("expo-router", () => ({
     back: vi.fn(),
   }),
   useLocalSearchParams: () => ({}),
+  Link: ({ children }: { children: React.ReactNode }) => children,
+}));
+
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Path: () => null,
 }));
 
 // Mock react-i18next to use actual English translations
@@ -114,6 +124,7 @@ beforeEach(() => {
   mockReplace.mockClear();
   mockPush.mockClear();
   mockMutateAsync.mockClear();
+  creating.pending = false;
   mockOpenBrowserAsync.mockClear();
 });
 
@@ -148,7 +159,7 @@ describe("OnboardingScreen", () => {
     expect(screen.getByTestId("onboarding-destination-input")).toBeInTheDocument();
   });
 
-  it("renders Start Planning and Browse trip ideas buttons", async () => {
+  it("renders the Start planning and View my trips buttons", async () => {
     await act(async () => {
       renderOnboarding();
     });
@@ -177,7 +188,7 @@ describe("OnboardingScreen", () => {
     expect(screen.queryByTestId("onboarding-terms-checkbox")).not.toBeInTheDocument();
   });
 
-  it("Start Planning is disabled when no destination is entered (no checkbox required)", async () => {
+  it("Start planning is disabled when no destination is entered (no checkbox required)", async () => {
     await act(async () => {
       renderOnboarding();
     });
@@ -186,7 +197,49 @@ describe("OnboardingScreen", () => {
     expect(startButton).toBeDisabled();
   });
 
-  it("Start Planning creates trip and navigates to chat (implicit terms acceptance)", async () => {
+  it("shows the terms notice before the buttons that accept it", async () => {
+    await act(async () => {
+      renderOnboarding();
+    });
+    const notice = screen.getByTestId("onboarding-terms-notice");
+    for (const id of ["onboarding-start-planning", "onboarding-browse-ideas"]) {
+      expect(
+        notice.compareDocumentPosition(screen.getByTestId(id)) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+  });
+
+  it("Enter in the destination field starts planning, but not while a trip is being created", async () => {
+    mockMutateAsync.mockResolvedValueOnce({ id: "trip-123" });
+    await act(async () => {
+      renderOnboarding();
+    });
+    const input = screen.getByTestId("onboarding-destination-input");
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "Tokyo" } });
+    });
+
+    creating.pending = true;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "Tokyo!" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(mockMutateAsync).not.toHaveBeenCalled();
+
+    creating.pending = false;
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "Tokyo" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("Start planning creates trip and navigates to chat (implicit terms acceptance)", async () => {
     mockMutateAsync.mockResolvedValueOnce({ id: "trip-123" });
 
     await act(async () => {
@@ -207,7 +260,11 @@ describe("OnboardingScreen", () => {
     expect(mockMutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Tokyo" }),
     );
-    expect(mockReplace).toHaveBeenCalledWith("/trips/trip-123/chat");
+    expect(mockReplace).toHaveBeenCalledWith({
+      pathname: "/trips/trip-123/chat",
+      // Not the destination: this travels in the chat's URL.
+      params: { suggestedPrompt: "Help me plan this trip." },
+    });
   });
 
   it("Browse trip ideas sets completion flag and navigates to home (implicit terms acceptance)", async () => {

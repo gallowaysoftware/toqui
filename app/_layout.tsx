@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { View, StyleSheet } from "react-native";
-import { Stack } from "expo-router";
+import { Stack, usePathname } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { StatusBar } from "expo-status-bar";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,7 +17,7 @@ import { loadConfig, onConfigChange } from "@/lib/config";
 import { CONTENT_MAX_WIDTH, fonts } from "@/lib/design";
 import { useAppFonts } from "@/lib/fonts";
 import { useIsWide } from "@/lib/hooks/useIsWide";
-import { useShowRail } from "@/lib/hooks/useShowRail";
+import { isEdgeToEdge, useShowRail } from "@/lib/hooks/useShowRail";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -34,6 +34,7 @@ function Shell() {
   const isWide = useIsWide();
   const showRail = useShowRail();
   const insets = useSafeAreaInsets();
+  const fullBleed = isEdgeToEdge(usePathname());
 
   return (
     <View
@@ -49,7 +50,12 @@ function Shell() {
       {/* The limit sits outside the navigator so the gutters take the page colour, not the navigator's own. */}
       <View style={layoutStyles.stage}>
         <View
-          style={[layoutStyles.content, isWide && layoutStyles.wideContent]}
+          style={[
+            layoutStyles.content,
+            isWide && !fullBleed && layoutStyles.wideContent,
+            // No header here on a wide screen, and a dark panel that would hide the clock under the status bar.
+            isWide && fullBleed && { paddingTop: insets.top },
+          ]}
         >
           <Stack
             screenOptions={{
@@ -79,11 +85,11 @@ function Shell() {
             />
             <Stack.Screen
               name="auth/email-login"
-              options={{ title: t("nav.signIn") }}
+              options={{ title: t("nav.signIn"), headerShown: !isWide }}
             />
             <Stack.Screen
               name="auth/email-register"
-              options={{ title: t("nav.createAccount") }}
+              options={{ title: t("nav.createAccount"), headerShown: !isWide }}
             />
             <Stack.Screen
               name="shared/[token]"

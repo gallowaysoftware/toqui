@@ -20,7 +20,7 @@ vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ accessToken: state.accessToken }),
 }));
 
-import { useShowRail } from "@/lib/hooks/useShowRail";
+import { isEdgeToEdge, useShowRail } from "@/lib/hooks/useShowRail";
 import { WIDE_BREAKPOINT } from "@/lib/design";
 
 const showRail = () => renderHook(() => useShowRail()).result.current;
@@ -56,5 +56,26 @@ describe("useShowRail", () => {
     }
     state.pathname = "/trips/abc";
     expect(showRail()).toBe(true);
+  });
+});
+
+describe("isEdgeToEdge", () => {
+  it("is true only for the screens that bring their own panel", () => {
+    for (const pathname of [
+      "/auth/email-login",
+      "/auth/email-register",
+      "/onboarding",
+      "/server-setup",
+    ]) {
+      expect(isEdgeToEdge(pathname), pathname).toBe(true);
+    }
+    for (const pathname of [
+      "/",
+      "/auth/callback",
+      "/trips/abc",
+      "/shared/abc",
+    ]) {
+      expect(isEdgeToEdge(pathname), pathname).toBe(false);
+    }
   });
 });

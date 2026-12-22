@@ -26,6 +26,12 @@ vi.mock("lucide-react-native", () => ({
   KeyRound: () => createElement("span", { "data-testid": "key-icon" }),
 }));
 
+vi.mock("react-native-svg", () => ({
+  default: () => null,
+  Circle: () => null,
+  Path: () => null,
+}));
+
 vi.mock("expo-router", () => ({
   useRouter: () => ({ replace: mockReplace, push: vi.fn(), back: vi.fn() }),
   Link: ({ children, href, testID }: { children: React.ReactNode; href: string; testID?: string }) =>
@@ -83,6 +89,38 @@ describe("EmailRegisterScreen", () => {
     expect(screen.getByTestId("email-register-email")).toBeInTheDocument();
     expect(screen.getByTestId("email-register-password")).toBeInTheDocument();
     expect(screen.getByTestId("email-register-submit")).toBeInTheDocument();
+  });
+
+  it("creates the account when Enter is pressed in the password field", async () => {
+    mockRegisterWithEmail.mockResolvedValueOnce(undefined);
+    await act(async () => { renderScreen(); });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-register-name"), { target: { value: "Ada" } });
+      fireEvent.change(screen.getByTestId("email-register-email"), { target: { value: "ada@x.com" } });
+      fireEvent.change(screen.getByTestId("email-register-password"), { target: { value: "supersecret123" } });
+    });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId("email-register-password"), { key: "Enter" });
+    });
+    await waitFor(() => {
+      expect(mockRegisterWithEmail).toHaveBeenCalledWith("ada@x.com", "supersecret123", "Ada");
+    });
+  });
+
+  it("creates one account however often Enter is pressed while the request is out", async () => {
+    mockRegisterWithEmail.mockReturnValueOnce(new Promise(() => {}));
+    await act(async () => { renderScreen(); });
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("email-register-name"), { target: { value: "Ada" } });
+      fireEvent.change(screen.getByTestId("email-register-email"), { target: { value: "ada@x.com" } });
+      fireEvent.change(screen.getByTestId("email-register-password"), { target: { value: "supersecret123" } });
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        fireEvent.keyDown(screen.getByTestId("email-register-password"), { key: "Enter" });
+      });
+    }
+    expect(mockRegisterWithEmail).toHaveBeenCalledTimes(1);
   });
 
   it("registers successfully and redirects to /(tabs)", async () => {

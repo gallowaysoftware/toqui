@@ -1,8 +1,12 @@
-import { View, StyleSheet, ActivityIndicator, Pressable } from "react-native";
+import { View, StyleSheet, ActivityIndicator } from "react-native";
 import { Text } from "@/components/ui/Text";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { useRouter } from "expo-router";
+import { useTranslation } from "react-i18next";
+import { Button } from "@/components/ui/Button";
+import { space } from "@/lib/design";
+import { useTheme } from "@/lib/theme";
 import * as WebBrowser from "expo-web-browser";
 import { useAuth } from "@/lib/auth";
 import { OIDC_PENDING_KEY } from "@/lib/oidc-auth";
@@ -15,7 +19,9 @@ WebBrowser.maybeCompleteAuthSession();
 export default function AuthCallbackScreen() {
   const { login, loginWithOIDC } = useAuth();
   const router = useRouter();
-  const [error, setError] = useState<string | null>(null);
+  const { t } = useTranslation();
+  const { colors } = useTheme();
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     // Fallback for when the popup flow fails (e.g. Google's COOP headers
@@ -66,38 +72,45 @@ export default function AuthCallbackScreen() {
       })
       .catch((err) => {
         console.error("OAuth callback login failed:", err);
-        setError("Sign-in failed. Please try again.");
+        setFailed(true);
       });
   }, [login, loginWithOIDC, router]);
 
-  if (error) {
+  if (failed) {
     return (
       <View style={styles.container}>
-        <Text style={styles.errorText}>{error}</Text>
-        <Pressable style={styles.retryButton} onPress={() => router.replace("/")}>
-          <Text style={styles.retryText}>Back to home</Text>
-        </Pressable>
+        <Text
+          style={[styles.text, { color: colors.error }]}
+          accessibilityLiveRegion="assertive"
+        >
+          {t("auth.callback.failed")}
+        </Text>
+        <Button
+          variant="outline"
+          label={t("auth.callback.home")}
+          onPress={() => router.replace("/")}
+        />
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      <ActivityIndicator size="large" color="#BF4028" />
-      <Text style={styles.text}>Signing you in...</Text>
+      <ActivityIndicator size="large" color={colors.accent} />
+      <Text style={[styles.text, { color: colors.textSecondary }]}>
+        {t("auth.callback.signingIn")}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: "center", alignItems: "center", gap: 16 },
-  text: { fontSize: 16, color: "#666" },
-  errorText: { fontSize: 16, color: "#c00", textAlign: "center", paddingHorizontal: 24 },
-  retryButton: {
-    backgroundColor: "#BF4028",
-    borderRadius: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
+  container: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    gap: space.lg,
+    padding: space.xl,
   },
-  retryText: { color: "#fff", fontSize: 16, fontWeight: "600" },
+  text: { fontSize: 16, textAlign: "center" },
 });
