@@ -1,5 +1,5 @@
 // CLAIMED BY AGENT 2
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ChatMode } from "@gen/toqui/v1/chat_pb";
@@ -108,6 +108,7 @@ function historyResponse(
 // ---------------------------------------------------------------------------
 
 import { useChat } from "@/lib/hooks/useChat";
+import { useAuth } from "@/lib/auth";
 import { useTransport } from "@/lib/transport";
 
 beforeEach(() => {
@@ -753,6 +754,207 @@ describe("useChat", () => {
   // =========================================================================
   // Chat mode mapping
   // =========================================================================
+
+  describe("a change of the person signed in", () => {
+    const signedInAs = (id: string | null) =>
+      (useAuth as Mock).mockReturnValue({
+        isLoading: false,
+        accessToken: id && "test-token",
+        user: id ? { id } : null,
+      });
+    afterEach(() => {
+      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: "test-token" });
+    });
+
+    it("empties the companion's conversation, which stays mounted through a sign-out", async () => {
+      signedInAs("a");
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Try the night market.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      await act(async () => {
+        await result.current.sendMessage("Where to eat near the hotel?");
+      });
+      expect(result.current.messages).toHaveLength(2);
+
+      signedInAs(null);
+      rerender();
+      expect(result.current.messages).toEqual([]);
+
+      signedInAs("b");
+      rerender();
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.isStreaming).toBe(false);
+    });
+
+    it("reads the trip's history again for the next person", async () => {
+      signedInAs("a");
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([{ id: "h1", role: "user", content: "A's question" }]),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["A's question"]),
+      );
+
+      signedInAs("b");
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([{ id: "h2", role: "user", content: "B's question" }]),
+      );
+      rerender();
+      expect(result.current.messages).toEqual([]);
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's question"]),
+      );
+    });
+
+    it("drops a reply that was still arriving, and says nothing of it", async () => {
+      signedInAs("a");
+      let rest!: () => void;
+      const held = new Promise<void>((resolve) => (rest = resolve));
+      const signals: AbortSignal[] = [];
+      mockSendMessage.mockImplementation((_req: unknown, opts: { signal: AbortSignal }) => {
+        signals.push(opts.signal);
+        return (async function* () {
+          yield evt("textDelta", { text: "Your flight " });
+          await held;
+          yield evt("textDelta", { text: "leaves at nine." });
+          yield evt("messageComplete", { fullContent: "Your flight leaves at nine.", messageId: "m1", sessionId: "s1" });
+        })();
+      });
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = result.current.sendMessage("When do I fly?");
+      });
+      expect(result.current.messages.map((m) => m.content)).toEqual(["When do I fly?", "Your flight "]);
+
+      signedInAs("b");
+      rerender();
+      expect(signals[0].aborted).toBe(true);
+      await act(async () => {
+        rest();
+        await sending;
+      });
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.isStreaming).toBe(false);
+      expect(result.current.lastFailedMessage).toBeNull();
+    });
+
+    it("keeps an older page asked for by the last person out of the next person's conversation", async () => {
+      signedInAs("a");
+      let answerOlder!: (res: unknown) => void;
+      const older = new Promise((resolve) => (answerOlder = resolve));
+      const latest = { a: "A's latest", b: "B's latest" };
+      let whose: keyof typeof latest = "a";
+      mockGetChatHistory.mockImplementation((req: { pagination: { pageToken: string } }) =>
+        req.pagination.pageToken
+          ? older
+          : Promise.resolve(historyResponse([{ id: `h-${whose}`, role: "user", content: latest[whose] }], whose === "a" ? "p2" : "")),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(result.current.hasMoreHistory).toBe(true));
+      let loading!: Promise<void>;
+      await act(async () => {
+        loading = result.current.loadMoreHistory();
+      });
+
+      whose = "b";
+      signedInAs("b");
+      rerender();
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]),
+      );
+      await act(async () => {
+        answerOlder(historyResponse([{ id: "h0", role: "user", content: "A's older" }], "p3"));
+        await loading;
+      });
+
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]);
+      expect(result.current.hasMoreHistory).toBe(false);
+    });
+
+    it("shows the next person no error for a reply the change cut off", async () => {
+      signedInAs("a");
+      mockSendMessage.mockImplementation((_req: unknown, opts: { signal: AbortSignal }) =>
+        (async function* () {
+          yield evt("textDelta", { text: "Your flight " });
+          // As the real stream does when its request is aborted.
+          await new Promise((_, reject) =>
+            opts.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+          );
+        })(),
+      );
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = result.current.sendMessage("When do I fly?");
+      });
+
+      signedInAs("b");
+      rerender();
+      await act(async () => {
+        await sending;
+      });
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.lastFailedMessage).toBeNull();
+      spy.mockRestore();
+    });
+
+    it("leaves the next person's send alone when the last person's ends late", async () => {
+      signedInAs("a");
+      let endFirst!: () => void;
+      const firstHeld = new Promise<void>((resolve) => (endFirst = resolve));
+      mockSendMessage.mockImplementationOnce(() =>
+        (async function* () {
+          yield evt("textDelta", { text: "A's reply" });
+          await firstHeld;
+        })(),
+      );
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let first!: Promise<void>;
+      await act(async () => {
+        first = result.current.sendMessage("A asks");
+      });
+
+      signedInAs("b");
+      rerender();
+      let endSecond!: () => void;
+      const secondHeld = new Promise<void>((resolve) => (endSecond = resolve));
+      let secondSignal!: AbortSignal;
+      mockSendMessage.mockImplementationOnce((_req: unknown, opts: { signal: AbortSignal }) => {
+        secondSignal = opts.signal;
+        return (async function* () {
+          yield evt("textDelta", { text: "B's reply" });
+          await secondHeld;
+        })();
+      });
+      let second!: Promise<void>;
+      await act(async () => {
+        second = result.current.sendMessage("B asks");
+      });
+      await act(async () => {
+        endFirst();
+        await first;
+      });
+
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B asks", "B's reply"]);
+      expect(result.current.isStreaming).toBe(true);
+      act(() => result.current.abortStream());
+      expect(secondSignal.aborted).toBe(true);
+
+      await act(async () => {
+        endSecond();
+        await second;
+      });
+      expect(result.current.isStreaming).toBe(false);
+    });
+  });
 
   describe("mode mapping", () => {
     it("sends correct ChatMode proto enum for planning", async () => {

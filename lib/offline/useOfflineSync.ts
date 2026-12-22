@@ -2,11 +2,10 @@
  * Hook that periodically fetches the trip bundle from the backend and caches
  * it locally for offline access.
  *
- * Uses a `last_modified` timestamp for conditional fetches so we only
- * re-download when data has actually changed.
- *
- * The backend endpoint is `GET /api/trips/{tripId}/bundle`. If this endpoint
- * returns 404 (not yet deployed), the hook gracefully no-ops.
+ * The backend endpoint is `GET /api/trips/{tripId}/bundle`. The request names
+ * the last fetch as `last_modified`, but the server reads only an
+ * `If-Modified-Since` header, so today every sync downloads the whole bundle
+ * and the 304 branch below never runs against it.
  */
 import { useEffect, useRef, useCallback, useState } from "react";
 import { useAuth } from "@/lib/auth";

@@ -80,7 +80,7 @@ export const offlineStorage = {
 
 export interface OfflineSyncMeta {
   lastSyncedAt: string; // ISO timestamp
-  lastModified: string; // Server-provided last_modified
+  lastModified: string; // When this copy was fetched, by the device's clock
 }
 
 /** Storage keys for a given trip */

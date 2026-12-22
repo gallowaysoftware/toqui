@@ -1,7 +1,7 @@
 import {
   createContext,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
 } from "react";
@@ -26,13 +26,16 @@ export function TransportProvider({ children }: { children: React.ReactNode }) {
 
   // Use refs so the interceptor always reads the latest token
   // without recreating the transport (which would tear active streams).
+  // Layout effects, because a screen below starts its requests in a plain
+  // effect, and those run before this provider's: the first requests after a
+  // sign-in would go out with the previous token, or with none.
   const tokenRef = useRef(accessToken);
-  useEffect(() => {
+  useLayoutEffect(() => {
     tokenRef.current = accessToken;
   }, [accessToken]);
 
   const refreshRef = useRef(refreshTokens);
-  useEffect(() => {
+  useLayoutEffect(() => {
     refreshRef.current = refreshTokens;
   }, [refreshTokens]);
 

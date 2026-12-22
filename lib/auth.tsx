@@ -75,6 +75,16 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+function parseUser(json: string | null): AuthUser | null {
+  if (!json) return null;
+  try {
+    const parsed = JSON.parse(json);
+    return { id: parsed.id, email: parsed.email, name: parsed.name };
+  } catch {
+    return null;
+  }
+}
+
 export function useAuth(): AuthState {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used within AuthProvider");
@@ -89,6 +99,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   // Who the device's cached and saved travel data belongs to.
   const userIdRef = useRef<string | null>(null);
+  // Moves on at every sign-in and sign-out: a renewal answered after one belongs to a session that is over.
+  const sessionRef = useRef(0);
+  const renewalRef = useRef<Promise<string | null> | null>(null);
 
   // What the device holds of one person's travel: everything read this
   // session and every saved offline copy. Runs whenever that person stops
@@ -99,6 +112,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [queryClient]);
 
   const endSession = useCallback(async () => {
+    sessionRef.current += 1;
     userIdRef.current = null;
     setAccessToken(null);
     setRefreshToken(null);
@@ -121,16 +135,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       ]);
       if (at) setAccessToken(at);
       if (rt) setRefreshToken(rt);
-      if (userJson) {
-        try {
-          const parsed = JSON.parse(userJson);
-          userIdRef.current = parsed.id;
-          setUser({
-            id: parsed.id,
-            email: parsed.email,
-            name: parsed.name,
-          });
-        } catch { /* ignore corrupt data */ }
+      const stored = parseUser(userJson);
+      if (stored) {
+        userIdRef.current = stored.id;
+        setUser(stored);
       }
       setIsLoading(false);
     })();
@@ -153,6 +161,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async (res: { accessToken: string; refreshToken: string; user?: { id: string; email: string; name: string } | undefined }) => {
       // Signing in over a session that was never signed out of.
       if (res.user?.id !== userIdRef.current) await forgetTravelData();
+      sessionRef.current += 1;
       userIdRef.current = res.user?.id ?? null;
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
@@ -243,13 +252,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse],
   );
 
-  const refreshTokens = useCallback(async (): Promise<string | null> => {
+  const renew = useCallback(async (): Promise<string | null> => {
     const rt = await tokenStorage.get("toqui_refresh_token");
     if (!rt) return null;
+    const session = sessionRef.current;
     try {
       const transport = createConnectTransport({ baseUrl: getConfig().apiUrl });
       const client = createClient(AuthService, transport);
       const res = await client.refreshToken({ refreshToken: rt });
+      // Signed out, or signed in again, while the server was answering: these tokens are nobody's now.
+      if (sessionRef.current !== session) return null;
+      // On web the stored token may be one another tab put there for someone else.
+      if (res.user && res.user.id !== userIdRef.current) {
+        await forgetTravelData();
+        userIdRef.current = res.user.id;
+      }
       setAccessToken(res.accessToken);
       setRefreshToken(res.refreshToken);
       // Sync the user snapshot from the refresh response so server-side
@@ -271,12 +288,50 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Only the server refusing the token ends the session. A dropped
       // connection or a server fault says nothing about it, and signing out
       // would cost a traveller with patchy signal their saved trips.
-      if (err instanceof ConnectError && err.code === Code.Unauthenticated) {
+      if (
+        sessionRef.current === session &&
+        err instanceof ConnectError &&
+        err.code === Code.Unauthenticated
+      ) {
         await endSession();
       }
       return null;
     }
-  }, [endSession]);
+  }, [endSession, forgetTravelData]);
+
+  // The server takes each refresh token once and treats a second use as theft,
+  // so callers that renew at the same moment share one request.
+  const refreshTokens = useCallback((): Promise<string | null> => {
+    renewalRef.current ??= renew().finally(() => {
+      renewalRef.current = null;
+    });
+    return renewalRef.current;
+  }, [renew]);
+
+  // Web only: every tab of the browser shares this storage, so a sign-out or
+  // a sign-in in another tab changes who this one is signed in as.
+  useEffect(() => {
+    if (Platform.OS !== "web") return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea !== localStorage) return;
+      if (event.key === "toqui_access_token") setAccessToken(event.newValue);
+      if (event.key === "toqui_refresh_token") setRefreshToken(event.newValue);
+      // A null key is the whole storage being cleared.
+      if (event.key !== "toqui_user" && event.key !== null) return;
+      const next = event.key ? parseUser(event.newValue) : null;
+      if ((next?.id ?? null) !== userIdRef.current) {
+        sessionRef.current += 1;
+        userIdRef.current = next?.id ?? null;
+        // The tokens held here are the last person's; the new ones follow in their own events.
+        setAccessToken(null);
+        setRefreshToken(null);
+        void forgetTravelData();
+      }
+      setUser(next);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [forgetTravelData]);
 
   const logout = endSession;
 

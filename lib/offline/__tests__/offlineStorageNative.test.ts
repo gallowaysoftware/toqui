@@ -22,11 +22,11 @@ describe("offlineStorage.clear on a phone", () => {
   it("removes every saved copy and leaves the app's other keys", async () => {
     phone.set("toqui_offline_bundle_trip-1", "{}");
     phone.set("toqui_offline_sync_meta_trip-1", "{}");
-    phone.set("toqui_session_trip-1", "s-1");
+    phone.set("toqui_temp_unit", "C");
     phone.set("toqui_server_url", "https://example.test");
 
     await offlineStorage.clear();
 
-    expect([...phone.keys()]).toEqual(["toqui_session_trip-1", "toqui_server_url"]);
+    expect([...phone.keys()]).toEqual(["toqui_temp_unit", "toqui_server_url"]);
   });
 });

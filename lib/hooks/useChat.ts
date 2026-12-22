@@ -133,7 +133,8 @@ export function useChat(
   options?: UseChatOptions,
 ) {
   const transport = useTransport();
-  const { isLoading: isAuthLoading } = useAuth();
+  const { isLoading: isAuthLoading, user } = useAuth();
+  const userId = user?.id;
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamingText, setStreamingText] = useState("");
@@ -155,6 +156,8 @@ export function useChat(
   const isLoadingMoreRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef("");
+  // Moves on at each reset: a send or a page begun for one conversation must not write into the next.
+  const conversationRef = useRef(0);
   const activePersonaRef = useRef<ActivePersona | null>(null);
   const historyLoadedRef = useRef<string | null>(null);
   // Last historyKey value for which we started a load — prevents double-loads on re-renders.
@@ -170,8 +173,11 @@ export function useChat(
     onResourceExhaustedRef.current = options?.onResourceExhausted;
   }, [options?.onResourceExhausted]);
 
-  // Reset state when tripId changes
+  // Reset state when tripId changes, and when the person signed in does: a
+  // tab screen stays mounted through a sign-out, with the conversation in it.
   useEffect(() => {
+    conversationRef.current += 1;
+    abortControllerRef.current?.abort();
     setMessages([]);
     setStreamingText("");
     setIsStreaming(false);
@@ -195,7 +201,7 @@ export function useChat(
     geocodeTimersRef.current = [];
     if (toolActivityTimerRef.current) clearTimeout(toolActivityTimerRef.current);
     toolActivityTimerRef.current = null;
-  }, [tripId]);
+  }, [tripId, userId]);
 
   // Clear pending work on UNMOUNT too. The tripId effect above only fires on a
   // tripId change, so without this a lingering geocode / tool-activity
@@ -291,12 +297,13 @@ export function useChat(
     };
     void loadHistory();
     return () => { cancelled = true; };
-  }, [tripId, transport, historyKey, isAuthLoading]);
+  }, [tripId, userId, transport, historyKey, isAuthLoading]);
 
   const loadMoreHistory = useCallback(async () => {
     if (!tripId || !nextPageTokenRef.current || isLoadingMoreRef.current) return;
     isLoadingMoreRef.current = true;
     setIsLoadingMore(true);
+    const conversation = conversationRef.current;
     try {
       const client = createClient(ChatService, transport);
       const res = await client.getChatHistory({
@@ -304,6 +311,7 @@ export function useChat(
         sessionId: "",
         pagination: { pageSize: 100, pageToken: nextPageTokenRef.current },
       });
+      if (conversationRef.current !== conversation) return;
       const loaded: ChatMessage[] = [];
       for (const msg of res.messages) {
         const converted = protoToFrontendMessage(msg);
@@ -343,6 +351,7 @@ export function useChat(
       if (isSendingRef.current) return;
       isSendingRef.current = true;
 
+      const conversation = conversationRef.current;
       const controller = new AbortController();
       abortControllerRef.current = controller;
       // 90s ceiling. Selection-mode first messages routinely chain
@@ -386,6 +395,8 @@ export function useChat(
           mode: modeToProto[mode] ?? ChatMode.SELECTION,
           attachments: protoAttachments,
         }, { signal: controller.signal })) {
+          // What still arrives after a reset belongs to the conversation before it.
+          if (conversationRef.current !== conversation) return;
           const resp = event;
           switch (resp.event.case) {
             case "textDelta": {
@@ -552,6 +563,9 @@ export function useChat(
           }
         }
 
+        // The message in progress by now is the next conversation's.
+        if (conversationRef.current !== conversation) return;
+
         // Stream ended without messageComplete (no error): finalize the in-progress message.
         if (streamingMessageIdRef.current && fullText) {
           const id = streamingMessageIdRef.current;
@@ -581,6 +595,7 @@ export function useChat(
         }
 
         console.error("Chat error:", error);
+        if (conversationRef.current !== conversation) return;
         const isAbort =
           (error instanceof DOMException && error.name === "AbortError") ||
           (error instanceof Error && error.name === "AbortError");
@@ -621,12 +636,15 @@ export function useChat(
         }
       } finally {
         clearTimeout(timeout);
-        abortControllerRef.current = null;
-        setStreamingText("");
-        setIsStreaming(false);
-        setToolActivity(null);
-        streamingMessageIdRef.current = null;
-        isSendingRef.current = false;
+        // After a reset these belong to the next conversation, which may already be sending.
+        if (conversationRef.current === conversation) {
+          abortControllerRef.current = null;
+          setStreamingText("");
+          setIsStreaming(false);
+          setToolActivity(null);
+          streamingMessageIdRef.current = null;
+          isSendingRef.current = false;
+        }
       }
     },
     [tripId, mode, transport, queryClient],
