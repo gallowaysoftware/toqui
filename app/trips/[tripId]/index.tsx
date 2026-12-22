@@ -53,7 +53,7 @@ import { authFetch } from "@/lib/authFetch";
 import { getConfig, getPublicUrl } from "@/lib/config";
 import { alertNotice } from "@/lib/confirm";
 import { fonts, radius, space } from "@/lib/design";
-import { exportItineraryICal } from "@/lib/export/calendar-export";
+import { exportItineraryICal, hasCalendarDays } from "@/lib/export/calendar-export";
 import { exportItineraryPDF } from "@/lib/export/pdf-export";
 import { useBookings } from "@/lib/hooks/useBookings";
 import { useCollaborators } from "@/lib/hooks/useCollaborators";
@@ -755,12 +755,14 @@ export default function TripDetailScreen() {
               icon={(color) => <FileText color={color} size={16} />}
               onPress={() => void exportItineraryPDF(trip, itinerary)}
             />
-            <Button
-              label={t("tripDetail.exportCalendar")}
-              variant="outline"
-              icon={(color) => <CalendarDays color={color} size={16} />}
-              onPress={() => void exportItineraryICal(trip, itinerary)}
-            />
+            {hasCalendarDays(trip, itinerary) ? (
+              <Button
+                label={t("tripDetail.exportCalendar")}
+                variant="outline"
+                icon={(color) => <CalendarDays color={color} size={16} />}
+                onPress={() => void exportItineraryICal(trip, itinerary)}
+              />
+            ) : null}
           </>
         )}
         {trip.status === TripStatus.PLANNING && (

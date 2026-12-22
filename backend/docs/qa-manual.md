@@ -360,9 +360,9 @@ Walk through these flows after injecting the token:
 
 ### Trip creation
 
-- [ ] Quick create: type destination, tap "Start Planning" → navigates to chat
-- [ ] Advanced form: expand via "Advanced Options", fill title + dates → creates trip
-- [ ] Date validation: end date before start date shows error
+- [ ] Name only: type a trip name, tap "Start planning" (or press Enter) → navigates to chat; the trip shows "No dates yet"
+- [ ] With dates and notes: fill them in too → creates the trip with those dates
+- [ ] Date validation: end date before start date shows an error and holds the button
 - [ ] New trip appears in trip list
 
 ### Chat (planning mode)

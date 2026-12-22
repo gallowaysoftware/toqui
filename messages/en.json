@@ -251,22 +251,20 @@
   },
   "tripCreate": {
     "title": "New Trip",
-    "whereLabel": "Name your trip",
-    "wherePlaceholder": "e.g. Two weeks in Japan, NYC weekend",
+    "heading": "Where to?",
+    "lede": "Name the trip and Toqui opens a chat to start planning it.",
+    "whereLabel": "Trip name",
+    "wherePlaceholder": "e.g. Two weeks in Japan",
     "descriptionLabel": "Tell us more (optional)",
     "descriptionPlaceholder": "e.g. First time visiting, interested in food and temples, traveling as a couple",
-    "startDate": "Start date (optional)",
-    "endDate": "End date (optional)",
-    "submit": "Start Planning",
-    "submitting": "Creating...",
+    "startDate": "Start date",
+    "endDate": "End date",
+    "datesHint": "Leave the dates empty if they aren't settled. You can set them later in trip settings.",
+    "dateUnfinished": "Finish each date, with a four-digit year, or clear it.",
+    "submit": "Start planning",
+    "submitting": "Creating…",
     "dateRangeError": "End date must be on or after start date",
-    "createError": "Failed to create trip. Please try again.",
-    "quickCreate": {
-      "destinationPlaceholder": "Where do you want to go?",
-      "startPlanning": "Start Planning",
-      "advancedOptions": "Advanced options",
-      "hideAdvanced": "Hide advanced options"
-    }
+    "createError": "The trip couldn't be created. Please try again."
   },
   "bookings": {
     "untitled": "Untitled booking",

@@ -10,7 +10,10 @@ function formatICSDate(date: Date): string {
 
 function formatICSDateTime(date: Date): string {
   return (
-    formatICSDate(date) + "T" +
+    // The day in UTC, like the clock beside it: the local day differs for part of every day.
+    String(date.getUTCFullYear()) +
+    String(date.getUTCMonth() + 1).padStart(2, "0") +
+    String(date.getUTCDate()).padStart(2, "0") + "T" +
     String(date.getUTCHours()).padStart(2, "0") +
     String(date.getUTCMinutes()).padStart(2, "0") +
     String(date.getUTCSeconds()).padStart(2, "0") + "Z"
@@ -101,6 +104,18 @@ export function buildICSContent(trip: Trip, itinerary: Itinerary): string {
     "CALSCALE:GREGORIAN", "METHOD:PUBLISH", foldLine(`X-WR-CALNAME:${calName}`),
     ...events, "END:VCALENDAR",
   ].join("\r\n") + "\r\n";
+}
+
+/**
+ * Whether everything in the plan has a day to go on: the trip's start date,
+ * or a start and end time of its own. Without either, buildICSContent has only
+ * a stand-in in 2099 to put an item on.
+ */
+export function hasCalendarDays(trip: Trip, itinerary: Itinerary): boolean {
+  return (
+    !!trip.startDate ||
+    itinerary.days.every((day) => day.items.every((item) => !!item.startTime && !!item.endTime))
+  );
 }
 
 export async function exportItineraryICal(trip: Trip, itinerary: Itinerary): Promise<void> {

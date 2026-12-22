@@ -59,7 +59,7 @@ app/                          Expo Router pages (file-based routing)
     companion.tsx             Travel companion chat
     settings.tsx              User settings
   trips/
-    new.tsx                   Create new trip
+    new.tsx                   New trip: one form (name, optional dates, notes) that opens the trip's chat; a template is made into a trip on arrival
     invite.tsx                Accept an invitation to a trip
     [tripId]/
       _layout.tsx             Trip detail stack navigator
@@ -185,7 +185,7 @@ lib/                          Shared utilities
     savedBookings.ts          Reads the bookings out of a trip's saved offline copy as the server wrote it (snake_case, kind as a word)
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
-    calendar-export.ts        ICS calendar export
+    calendar-export.ts        ICS calendar export, and whether a plan has days to export onto
     account-export.ts         Downloads the account's data export (GET /api/export/, refreshing the sign-in once on a 401)
     saveTextFile.ts           Hands a text file to the user: blob download on web, cache file + share sheet in the apps
 src/gen/                      Generated protobuf TypeScript bindings (committed)
