@@ -63,7 +63,7 @@ app/                          Expo Router pages (file-based routing)
     invite.tsx                Accept collaboration invite
     [tripId]/
       _layout.tsx             Trip detail stack navigator
-      index.tsx               Trip page: header, route, the plan day by day
+      index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px
       chat.tsx                AI chat for trip planning
       bookings.tsx            Booking management
       settings.tsx            Trip settings
@@ -85,6 +85,8 @@ components/                   Shared UI components
   auth/
     AIDisclaimerGate.tsx      One-time AI disclaimer acknowledgement modal
     OIDCSignInButton.tsx      "Sign in with {provider}" SSO button (mounted only when OIDC enabled)
+  bookings/
+    bookingKind.ts            The name and icon for a kind of booking
   chat/
     ChatInput.tsx             Message input with send button and typing state
     FollowUpSuggestions.tsx   AI-generated follow-up question chips
@@ -105,6 +107,8 @@ components/                   Shared UI components
   shell/
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
+    AskCard.tsx               Trip page, beside the plan: questions worth asking next and the way into the chat
+    BookingList.tsx           A trip's bookings in the order they happen: kind, day and confirmation code
     DayTimeline.tsx           Trip page: the plan day by day, with one slot per run of open days
     NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
     RouteCard.tsx             Trip page: the stops in a row, with nights at each and the flight between
@@ -119,6 +123,7 @@ components/                   Shared UI components
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
     Pill.tsx                  Status label
+    SectionTabs.tsx           Tabs that swap what one part of a screen shows
     Text.tsx                  Text and TextInput that resolve a font weight to the right font file
   weather/
     WeatherCard.tsx           Current weather for trip destination (Open-Meteo)
@@ -150,7 +155,7 @@ lib/                          Shared utilities
     useCollaborators.ts       Trip collaborator management
     useOnboarding.ts          Onboarding flow state
     useNetworkStatus.ts       Online/offline detection, reconnection handling
-    useIsWide.ts              True from the wide breakpoint up
+    useIsWide.ts              True from the wide breakpoint up, or from a breakpoint given
     useShowRail.ts            Whether the side rail, not the bottom tabs, is the navigation
     useAuthProviders.ts       Fetch server's enabled auth providers (email+password always; passkeys, Google and OIDC/SSO as configured)
   data/
@@ -325,7 +330,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useNetworkStatus` | expo-network | Online/offline detection, reconnection handling |
 | `useFeedback` | REST | Submit user feedback (`POST /api/feedback`) |
 | `useDestinationGuide` | REST | Fetch destination guides (`GET /api/guides`) |
-| `useIsWide` | Local state | True from `WIDE_BREAKPOINT` up |
+| `useIsWide` | Local state | True from `WIDE_BREAKPOINT` up, or from the breakpoint passed in |
 | `useShowRail` | Local state | Whether the side rail, not the bottom tabs, is the navigation |
 | `useAuthProviders` | ConnectRPC | Fetch server's enabled auth providers (`AuthService.GetAuthProviders`) — `emailPassword` always true; `googleOauth` and `oidc { enabled, issuer, clientId, name }` env-gated. Cached for the session (`staleTime: Infinity`). |
 
