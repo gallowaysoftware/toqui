@@ -1,4 +1,5 @@
-import { Text, Pressable, StyleSheet, ScrollView } from "react-native";
+import { Pressable, StyleSheet, ScrollView } from "react-native";
+import { Text } from "@/components/ui/Text";
 import type { LucideIcon } from "lucide-react-native";
 import { useTheme } from "@/lib/theme";
 

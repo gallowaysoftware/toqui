@@ -101,8 +101,12 @@ components/                   Shared UI components
     ItineraryMap.tsx          Interactive map showing itinerary locations
   share/
     ShareNudgeBanner.tsx      Contextual nudge to share trip
+  shell/
+    SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
     TemplateBrowser.tsx       Browse and select trip templates
+  ui/
+    Text.tsx                  Text and TextInput that resolve a font weight to the right font file
   weather/
     WeatherCard.tsx           Current weather for trip destination (Open-Meteo)
 lib/                          Shared utilities
@@ -110,6 +114,8 @@ lib/                          Shared utilities
   transport.tsx               ConnectRPC transport with Bearer auth interceptor
   i18n.tsx                    i18next configuration
   theme.tsx                   Light/dark/system theme with ThemeColors interface
+  design.ts                   Font families, spacing, radii, the wide-screen breakpoint and content width
+  fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   google-auth.ts              useGoogleAuth() hook — expo-auth-session PKCE wrapper
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery
   passkeys.ts                 Browser half of the WebAuthn ceremonies (web only)
@@ -127,6 +133,8 @@ lib/                          Shared utilities
     useCollaborators.ts       Trip collaborator management
     useOnboarding.ts          Onboarding flow state
     useNetworkStatus.ts       Online/offline detection, reconnection handling
+    useIsWide.ts              True from the wide breakpoint up
+    useShowRail.ts            Whether the side rail, not the bottom tabs, is the navigation
     useAuthProviders.ts       Fetch server's enabled auth providers (email+password always; passkeys, Google and OIDC/SSO as configured)
   data/
     tripTemplates.ts          Trip template data for onboarding
@@ -263,7 +271,9 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 - **State management**: React Context for auth/transport, TanStack Query for server state
 - **Proto types**: Import from `@gen/toqui/v1/*_pb` (committed, regenerate with `pnpm generate`)
 - **Components**: Functional components with TypeScript, React Native primitives
-- **Styling**: `StyleSheet.create` (NativeWind planned for Tailwind-like classes)
+- **Styling**: `StyleSheet.create`, with colours from `useTheme()` and the rest from `lib/design.ts`. New code adds no colour literals other than the fixed fill of the logo mark; the ones already in screens go as each screen is reworked.
+- **Text**: import `Text` and `TextInput` from `@/components/ui/Text`, never from `react-native`. Each font weight is a separate file (Inter for body, Space Grotesk for headings via `fonts.display`, IBM Plex Mono for times and codes via `fonts.mono`), and the wrapper turns a `fontWeight` or an italic `fontStyle` into the matching family. The platform `Text` falls back to the system font. One italic is loaded, so text asking for bold and italic gets one of them, never both.
+- **Layout**: `useShowRail()` decides the navigation: from `WIDE_BREAKPOINT` up, a signed-in user outside the sign-in, onboarding, server-setup and shared pages gets `SideRail`, and the bottom tabs hide whenever it shows. From the same width `app/_layout.tsx` caps the content at `CONTENT_MAX_WIDTH`. Use `useIsWide()` for anything else that changes at that width.
 
 ## Provider Stack
 
@@ -297,6 +307,8 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useNetworkStatus` | expo-network | Online/offline detection, reconnection handling |
 | `useFeedback` | REST | Submit user feedback (`POST /api/feedback`) |
 | `useDestinationGuide` | REST | Fetch destination guides (`GET /api/guides`) |
+| `useIsWide` | Local state | True from `WIDE_BREAKPOINT` up |
+| `useShowRail` | Local state | Whether the side rail, not the bottom tabs, is the navigation |
 | `useAuthProviders` | ConnectRPC | Fetch server's enabled auth providers (`AuthService.GetAuthProviders`) — `emailPassword` always true; `googleOauth` and `oidc { enabled, issuer, clientId, name }` env-gated. Cached for the session (`staleTime: Infinity`). |
 
 ## Security

@@ -1,14 +1,13 @@
 import { useCallback, useState } from "react";
 import {
   View,
-  Text,
-  TextInput,
   Pressable,
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { Redirect, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Server } from "lucide-react-native";

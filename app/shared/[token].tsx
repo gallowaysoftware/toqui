@@ -14,7 +14,6 @@
 import { useEffect, useMemo } from "react";
 import {
   View,
-  Text,
   StyleSheet,
   ScrollView,
   Pressable,
@@ -22,6 +21,7 @@ import {
   useWindowDimensions,
   Image,
 } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import Head from "expo-router/head";
 import { useQuery } from "@tanstack/react-query";

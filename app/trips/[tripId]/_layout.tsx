@@ -1,4 +1,5 @@
 import { Stack } from "expo-router";
+import { fonts } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 
 export default function TripDetailLayout() {
@@ -7,10 +8,11 @@ export default function TripDetailLayout() {
   return (
     <Stack
       screenOptions={{
-        headerStyle: { backgroundColor: colors.surface },
+        headerStyle: { backgroundColor: colors.surfaceSecondary },
         headerTintColor: colors.textPrimary,
-        headerTitleStyle: { fontWeight: "bold" },
+        headerTitleStyle: { fontFamily: fonts.display, fontSize: 20 },
         headerShadowVisible: false,
+        contentStyle: { backgroundColor: colors.surfaceSecondary },
       }}
     >
       <Stack.Screen name="index" options={{ title: "Trip" }} />

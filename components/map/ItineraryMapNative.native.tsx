@@ -11,7 +11,8 @@
  * (a noop stub), so the maplibre package never reaches the web bundle.
  */
 
-import { View, Text, StyleSheet } from "react-native";
+import { View, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/lib/theme";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const MapLibre = require("@maplibre/maplibre-react-native");

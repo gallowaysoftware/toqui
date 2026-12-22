@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, Pressable, FlatList, ActivityIndicator, TextInput } from "react-native";
+import { View, StyleSheet, Pressable, FlatList, ActivityIndicator } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { confirmDestructive } from "@/lib/confirm";
 import { useState, useCallback } from "react";
 import { useLocalSearchParams } from "expo-router";

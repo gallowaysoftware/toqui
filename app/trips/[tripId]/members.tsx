@@ -5,10 +5,9 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   View,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { confirmDestructive } from "@/lib/confirm";
 import * as Clipboard from "expo-clipboard";
 import { useLocalSearchParams } from "expo-router";

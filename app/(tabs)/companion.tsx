@@ -1,6 +1,5 @@
 import {
   View,
-  Text,
   FlatList,
   StyleSheet,
   KeyboardAvoidingView,
@@ -8,6 +7,7 @@ import {
   Pressable,
   ActivityIndicator,
 } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { MapPin, Utensils, Compass, Globe, Navigation } from "lucide-react-native";

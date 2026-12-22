@@ -18,7 +18,8 @@
  */
 
 import { lazy, Suspense, useMemo } from "react";
-import { View, Text, StyleSheet, Platform, ActivityIndicator } from "react-native";
+import { View, StyleSheet, Platform, ActivityIndicator } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/lib/theme";
 import { getDayColor } from "./colors";
 import type { Itinerary } from "@gen/toqui/v1/trip_pb";

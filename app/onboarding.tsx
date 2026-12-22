@@ -1,8 +1,6 @@
 import { useState, useCallback } from "react";
 import {
   View,
-  Text,
-  TextInput,
   Pressable,
   StyleSheet,
   ActivityIndicator,
@@ -10,6 +8,7 @@ import {
   Platform,
   ScrollView,
 } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Plane } from "lucide-react-native";

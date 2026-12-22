@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet, ActivityIndicator, Pressable } from "react-native";
+import { View, StyleSheet, ActivityIndicator, Pressable } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { useRouter } from "expo-router";

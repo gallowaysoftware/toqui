@@ -1,4 +1,5 @@
-import { View, Text, StyleSheet } from "react-native";
+import { View, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { MapPin, Clock, Utensils, Ticket, Hotel, Plane, Camera } from "lucide-react-native";
 import { useTheme } from "@/lib/theme";
 import { formatItemStartTime } from "@/lib/itineraryTime";

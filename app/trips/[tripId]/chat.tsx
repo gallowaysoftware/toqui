@@ -1,6 +1,5 @@
 import {
   View,
-  Text,
   FlatList,
   StyleSheet,
   KeyboardAvoidingView,
@@ -9,6 +8,7 @@ import {
   Pressable,
   Share,
 } from "react-native";
+import { Text } from "@/components/ui/Text";
 import { alertNotice } from "@/lib/confirm";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalSearchParams, useRouter, Stack } from "expo-router";

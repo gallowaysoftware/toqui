@@ -1,4 +1,5 @@
-import { View, Text, TextInput, Pressable, StyleSheet, ScrollView, ActivityIndicator } from "react-native";
+import { View, Pressable, StyleSheet, ScrollView, ActivityIndicator } from "react-native";
+import { Text, TextInput } from "@/components/ui/Text";
 import { useState, useMemo, useEffect } from "react";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import { useTranslation } from "react-i18next";

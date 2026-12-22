@@ -1,5 +1,6 @@
 import { Component } from "react";
-import { View, Text, Pressable, StyleSheet } from "react-native";
+import { View, Pressable, StyleSheet } from "react-native";
+import { Text } from "@/components/ui/Text";
 import type { ReactNode, ErrorInfo } from "react";
 
 interface Props {
