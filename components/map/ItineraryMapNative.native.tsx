@@ -8,7 +8,7 @@
  * setup and JS module evaluation off the cold-start critical path.
  *
  * Metro's web target resolves the lazy import to `ItineraryMapNative.web.tsx`
- * (a noop stub), so the maplibre package never reaches the web bundle.
+ * (the Leaflet renderer), so the maplibre package never reaches the web bundle.
  */
 
 import { View, StyleSheet } from "react-native";
@@ -88,7 +88,7 @@ function ItineraryMapNative({ markers, bounds, height }: ItineraryMapNativeProps
 export default ItineraryMapNative;
 
 const styles = StyleSheet.create({
-  container: { borderRadius: 12, overflow: "hidden", marginBottom: 16 },
+  container: { borderRadius: 12, overflow: "hidden" },
   map: { flex: 1 },
   marker: {
     width: 28,

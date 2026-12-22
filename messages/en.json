@@ -232,7 +232,12 @@
       "ideasFor": "Ideas for {{dates}}",
       "missing": "What is still missing from this plan?",
       "button": "Open the chat"
-    }
+    },
+    "openMap": "Open map",
+    "placesOnMap_one": "One place of this plan is on the map.",
+    "placesOnMap_other": "{{count}} places of this plan are on the map.",
+    "mapLabel_one": "Map with one place",
+    "mapLabel_other": "Map with {{count}} places"
   },
   "tripCreate": {
     "title": "New Trip",

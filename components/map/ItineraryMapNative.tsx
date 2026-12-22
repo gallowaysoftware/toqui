@@ -2,7 +2,7 @@
  * Default-resolution shim for the lazy-loaded itinerary map renderer.
  *
  * Metro picks the platform-specific sibling at bundle time:
- *   - web    → `ItineraryMapNative.web.tsx` (a noop stub; maplibre is excluded)
+ *   - web    → `ItineraryMapNative.web.tsx` (Leaflet over OpenStreetMap tiles)
  *   - native → `ItineraryMapNative.native.tsx` (the real maplibre renderer)
  *
  * This base file exists so that TypeScript (which doesn't understand Metro's

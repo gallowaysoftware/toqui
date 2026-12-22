@@ -298,10 +298,15 @@ docker compose exec postgres pg_dump -U toqui toqui > backup.sql
 
 The AGPL build has no third-party telemetry: no PostHog, no Sentry,
 no Google Analytics. Errors go to stdout/stderr; logs are yours.
-The AI provider you choose is the only third party that sees user
-content (per their own terms), unless you enable Resend: then Resend also
+The AI provider you choose is the only third party your server sends
+user content to (per their own terms), unless you enable Resend: then Resend also
 handles outbound emails and, with the inbound webhook, the forwarded
 booking emails.
+
+Some services are called from the user's own device, not from your
+server, and see its IP address: map tiles (OpenStreetMap on the web,
+CARTO in the mobile apps) learn the area a trip's map shows, and
+Open-Meteo learns the coordinates and dates a forecast is for.
 
 If you re-add analytics, the AGPL obligates you to publish those
 modifications. That's the point — the privacy story is enforceable

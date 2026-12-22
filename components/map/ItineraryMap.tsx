@@ -1,33 +1,21 @@
 /**
- * Itinerary map — public entry point.
+ * Itinerary map: the public entry point.
  *
- * Gates the heavy `@maplibre/maplibre-react-native` dependency behind a
- * `React.lazy` + `<Suspense>` boundary so that the maplibre module is:
- *
- *   - kept out of the web bundle entirely. Metro resolves the lazy import to
- *     `ItineraryMapNative.web.tsx` (a noop stub) on web. The parent also
- *     short-circuits to a placeholder before the <Suspense> boundary on web,
- *     so the stub chunk is never even fetched.
- *   - only evaluated on iOS/Android the first time a trip with at least one
- *     mappable location is opened, instead of when the trip detail screen
- *     module is first imported (which is the cost paid by a top-level
- *     `require`).
- *
- * On web the user sees a small "Available on iOS and Android" placeholder.
- * MapLibre GL JS is not currently wired up for web — see toqui#205.
+ * The renderer is loaded lazily, and Metro picks it by platform:
+ * `ItineraryMapNative.native.tsx` (MapLibre) on iOS and Android,
+ * `ItineraryMapNative.web.tsx` (Leaflet over OpenStreetMap tiles) on the web.
+ * Neither map library is evaluated until a trip with a place to show is
+ * opened, and neither reaches the other platform's bundle.
  */
 
 import { lazy, Suspense, useMemo } from "react";
-import { View, StyleSheet, Platform, ActivityIndicator } from "react-native";
+import { View, StyleSheet, ActivityIndicator } from "react-native";
+import { useTranslation } from "react-i18next";
 import { Text } from "@/components/ui/Text";
 import { useTheme } from "@/lib/theme";
 import { getDayColor } from "./colors";
 import type { Itinerary } from "@gen/toqui/v1/trip_pb";
 
-// `React.lazy` defers this import until the component is rendered. On web,
-// the parent short-circuits to the placeholder before mounting <Suspense>, so
-// this dynamic import is never triggered and Metro never reaches into the
-// maplibre module graph for web bundles.
 const ItineraryMapNative = lazy(() => import("./ItineraryMapNative"));
 
 interface MarkerData {
@@ -38,9 +26,11 @@ interface MarkerData {
   dayNumber: number;
 }
 
-function extractMarkers(itinerary: Itinerary): MarkerData[] {
+/** The plan's items that have a position, coloured by day. A zero latitude or longitude counts as none. */
+export function mapMarkers(itinerary: Itinerary): MarkerData[] {
   const markers: MarkerData[] = [];
-  for (const day of itinerary.days) {
+  // The offline copy of a trip is not always in the shape the API gives.
+  for (const day of itinerary.days ?? []) {
     const color = getDayColor(day.dayNumber);
     for (const item of day.items) {
       if (item.location && item.location.latitude !== 0 && item.location.longitude !== 0) {
@@ -76,37 +66,21 @@ interface ItineraryMapProps {
 
 export function ItineraryMap({ itinerary, height = 300 }: ItineraryMapProps) {
   const { colors } = useTheme();
-  const markers = useMemo(() => extractMarkers(itinerary), [itinerary]);
+  const { t } = useTranslation();
+  const markers = useMemo(() => mapMarkers(itinerary), [itinerary]);
   const bounds = useMemo(() => computeBounds(markers), [markers]);
 
   if (markers.length === 0) {
     return (
       <View style={[styles.placeholder, { height, backgroundColor: colors.surfaceTertiary }]}>
         <Text style={[styles.placeholderText, { color: colors.textTertiary }]}>
-          No locations to display on map
+          {t("tripPage.mapEmpty")}
         </Text>
       </View>
     );
   }
 
-  // Web fallback — MapLibre GL JS web rendering is not yet wired up. We
-  // short-circuit BEFORE the Suspense/lazy boundary so the maplibre module
-  // is never reached by the web bundler.
-  if (Platform.OS === "web") {
-    return (
-      <View style={[styles.placeholder, { height, backgroundColor: colors.surfaceTertiary }]}>
-        <Text style={[styles.placeholderText, { color: colors.textTertiary }]}>
-          Map view ({markers.length} locations)
-        </Text>
-        <Text style={[styles.placeholderSubtext, { color: colors.textTertiary }]}>
-          Available on iOS and Android
-        </Text>
-      </View>
-    );
-  }
-
-  // Native: lazy-load the maplibre-using renderer. The Suspense fallback
-  // is sized to the final map so layout doesn't shift when the chunk loads.
+  // The fallback is the map's own size, so nothing shifts when the renderer arrives.
   return (
     <Suspense
       fallback={
@@ -125,8 +99,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
-    marginBottom: 16,
   },
   placeholderText: { fontSize: 14 },
-  placeholderSubtext: { fontSize: 12, marginTop: 4 },
 });
