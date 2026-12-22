@@ -292,7 +292,6 @@ describe("WCAG AA color contrast", () => {
     ["onAccent", "accent"],
     ["onInverse", "inverse"],
     ["userBubbleText", "userBubble"],
-    ["assistantBubbleText", "assistantBubble"],
     ["error", "errorBg"],
     ["success", "successBg"],
     ["info", "infoBg"],

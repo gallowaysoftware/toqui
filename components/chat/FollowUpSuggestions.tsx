@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
-import { View, Pressable, StyleSheet, Animated } from "react-native";
-import { Text } from "@/components/ui/Text";
+import { StyleSheet, Animated } from "react-native";
 import { useTranslation } from "react-i18next";
-import { useTheme } from "@/lib/theme";
+import { Chip } from "@/components/ui/Chip";
+import { space } from "@/lib/design";
 
 export interface TripContext {
   destination?: string;
@@ -98,7 +98,6 @@ export function FollowUpSuggestions({
   hasLocation = false,
 }: FollowUpSuggestionsProps) {
   const { t } = useTranslation();
-  const { colors } = useTheme();
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
   const keys =
@@ -115,45 +114,21 @@ export function FollowUpSuggestions({
     }).start();
   }, [lastAssistantMessage, fadeAnim]);
 
-  const styles = StyleSheet.create({
-    container: {
-      flexDirection: "row",
-      flexWrap: "wrap",
-      gap: 8,
-      paddingVertical: 8,
-      paddingHorizontal: 4,
-    },
-    chip: {
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.accent,
-      borderRadius: 20,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-    },
-    chipText: {
-      fontSize: 13,
-      color: colors.accent,
-      fontWeight: "500",
-    },
-  });
-
   return (
     <Animated.View style={[styles.container, { opacity: fadeAnim }]}>
       {keys.map((key) => {
         const label = t(`chat.followUp.${key}`);
-        return (
-          <Pressable
-            key={key}
-            style={styles.chip}
-            onPress={() => onSelect(label)}
-            accessibilityRole="button"
-            accessibilityLabel={label}
-          >
-            <Text style={styles.chipText}>{label}</Text>
-          </Pressable>
-        );
+        return <Chip key={key} label={label} onPress={() => onSelect(label)} />;
       })}
     </Animated.View>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: space.sm,
+    marginBottom: space.lg,
+  },
+});

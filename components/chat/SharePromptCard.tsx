@@ -1,7 +1,9 @@
-import { View, StyleSheet, Pressable, ActivityIndicator } from "react-native";
-import { Text } from "@/components/ui/Text";
+import { View, StyleSheet, ActivityIndicator } from "react-native";
 import { Share2 } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
+import { Text } from "@/components/ui/Text";
+import { Button } from "@/components/ui/Button";
+import { fonts, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 
 interface SharePromptCardProps {
@@ -9,76 +11,56 @@ interface SharePromptCardProps {
   isSharing?: boolean;
 }
 
-/**
- * SharePromptCard -- inline card shown in the chat after the AI creates
- * itinerary items. Prompts the user to share the trip with companions.
- * Shown once per trip (caller manages persistence via AsyncStorage).
- */
+/** Shown once per trip, after the assistant first adds to the plan; the screen remembers it was shown. */
 export function SharePromptCard({ onShare, isSharing }: SharePromptCardProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
 
-  const styles = StyleSheet.create({
-    container: {
-      backgroundColor: colors.accentSoft,
-      borderRadius: 12,
-      padding: 14,
-      marginVertical: 8,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 12,
-      borderWidth: 1,
-      borderColor: colors.accent + "30",
-    },
-    content: {
-      flex: 1,
-    },
-    title: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: colors.textPrimary,
-      marginBottom: 2,
-    },
-    subtitle: {
-      fontSize: 13,
-      color: colors.textSecondary,
-    },
-    button: {
-      backgroundColor: colors.accent,
-      borderRadius: 8,
-      paddingVertical: 8,
-      paddingHorizontal: 14,
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-    },
-    buttonText: {
-      color: "#fff",
-      fontSize: 13,
-      fontWeight: "600",
-    },
-  });
-
   return (
-    <View style={styles.container} testID="share-prompt-card">
-      <View style={styles.content}>
-        <Text style={styles.title}>{t("share.promptTitle")}</Text>
-        <Text style={styles.subtitle}>{t("share.promptSubtitle")}</Text>
+    <View
+      style={[
+        styles.card,
+        { backgroundColor: colors.surface, borderColor: colors.border },
+      ]}
+      testID="share-prompt-card"
+    >
+      <View style={styles.words}>
+        <Text style={[styles.title, { color: colors.textPrimary }]}>
+          {t("share.promptTitle")}
+        </Text>
+        <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
+          {t("share.promptSubtitle")}
+        </Text>
       </View>
-      <Pressable
-        style={({ pressed }) => [styles.button, { opacity: pressed ? 0.85 : 1 }]}
+      <Button
+        label={t("share.button")}
         onPress={onShare}
+        variant="inverse"
         disabled={isSharing}
-        accessibilityRole="button"
-        accessibilityLabel={t("share.button")}
-      >
-        {isSharing ? (
-          <ActivityIndicator size="small" color="#fff" />
-        ) : (
-          <Share2 color="#fff" size={16} />
-        )}
-        <Text style={styles.buttonText}>{t("share.button")}</Text>
-      </Pressable>
+        icon={(color) =>
+          isSharing ? (
+            <ActivityIndicator size="small" color={color} />
+          ) : (
+            <Share2 color={color} size={16} />
+          )
+        }
+      />
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  card: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    gap: space.md,
+    borderWidth: 1,
+    borderRadius: radius.card,
+    padding: space.lg,
+    marginBottom: space.lg,
+  },
+  words: { flex: 1, minWidth: 180, gap: 2 },
+  title: { fontFamily: fonts.bodySemibold, fontSize: 15 },
+  subtitle: { fontSize: 13 },
+});

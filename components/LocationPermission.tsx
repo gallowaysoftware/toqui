@@ -90,7 +90,7 @@ export function LocationPermission({ onEnable }: LocationPermissionProps) {
     enableText: {
       fontSize: 12,
       fontWeight: "600",
-      color: "#fff",
+      color: colors.onAccent,
     },
     dismissButton: {
       padding: 4,

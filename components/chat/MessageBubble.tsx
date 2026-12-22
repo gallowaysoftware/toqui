@@ -1,211 +1,237 @@
-import { View, Image, StyleSheet } from "react-native";
-import { Text } from "@/components/ui/Text";
+import { View, StyleSheet } from "react-native";
 import Markdown from "react-native-markdown-display";
+import { useTranslation } from "react-i18next";
+import { Text } from "@/components/ui/Text";
+import { Eyebrow } from "@/components/ui/Eyebrow";
+import { MemberAvatar } from "@/components/collaborators/MemberAvatar";
 import type { ChatMessage } from "@/lib/hooks/useChat";
-import { fonts } from "@/lib/design";
+import { fonts, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
 import { PersonaIntroCard } from "./PersonaIntroCard";
-import { MemberAvatar } from "@/components/collaborators/MemberAvatar";
 
 interface MessageBubbleProps {
   message: ChatMessage;
-  showAvatar?: boolean;
+  /** False when the message before it came from the same speaker. */
+  showSpeaker?: boolean;
 }
 
 const AVATAR_SIZE = 28;
-const AVATAR_GAP = 6;
-const AVATAR_SLOT = AVATAR_SIZE + AVATAR_GAP;
 
-function colorFromString(str: string): string {
-  const palette = ["#2563eb","#16a34a","#d97706","#dc2626","#7c3aed","#0891b2","#be185d"];
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) hash = str.charCodeAt(i) + ((hash << 5) - hash);
-  return palette[Math.abs(hash) % palette.length];
-}
-
-function SpeakerAvatar({ initial, color, imageUri, size = 28 }: {
-  initial: string;
-  color: string;
-  imageUri?: string;
-  size?: number;
-}) {
-  const avatarStyle = {
-    width: size,
-    height: size,
-    borderRadius: size / 2,
-    backgroundColor: color,
-    justifyContent: "center" as const,
-    alignItems: "center" as const,
-    overflow: "hidden" as const,
-  };
-  if (imageUri) {
-    return <Image source={{ uri: imageUri }} style={avatarStyle} />;
-  }
-  return (
-    <View style={avatarStyle}>
-      <Text style={{ color: "#fff", fontSize: size * 0.4, fontWeight: "700" }}>{initial}</Text>
-    </View>
-  );
-}
-
-export function MessageBubble({ message, showAvatar = true }: MessageBubbleProps) {
+/**
+ * One message of a conversation. What the traveller wrote sits in a bubble on
+ * the right; what the assistant wrote is plain text on the page, so a long
+ * answer reads as a document and not as a column of boxes.
+ */
+export function MessageBubble({
+  message,
+  showSpeaker = true,
+}: MessageBubbleProps) {
+  const { t } = useTranslation();
   const { colors } = useTheme();
   const { user } = useAuth();
-  const isUser = message.role === "user";
-  const isSystem = message.role === "system";
 
-  if (isSystem) {
+  if (message.role === "system") {
     if (message.personaIntro) {
       return <PersonaIntroCard persona={message.personaIntro} />;
     }
     return (
-      <View style={[styles.systemBubble, { backgroundColor: colors.surfaceTertiary }]}>
-        <Text style={[styles.systemText, { color: colors.textTertiary }]}>{message.content}</Text>
+      <View
+        style={[styles.system, { backgroundColor: colors.surfaceTertiary }]}
+      >
+        <Text style={[styles.systemText, { color: colors.textSecondary }]}>
+          {message.content}
+        </Text>
+      </View>
+    );
+  }
+
+  if (message.role === "user") {
+    // On a shared trip the server names who sent each message; without a name it is the reader's own.
+    const identity = message.senderEmail ?? user?.email ?? user?.name ?? "user";
+    const name = message.senderName ?? user?.name ?? null;
+    const fromSomeoneElse =
+      message.senderUserId != null &&
+      user != null &&
+      message.senderUserId !== user.id;
+    return (
+      <View
+        style={styles.userRow}
+        accessibilityLabel={
+          fromSomeoneElse
+            ? t("chat.says", { name: name ?? identity })
+            : t("chat.yourMessage")
+        }
+      >
+        <View style={[styles.bubble, { backgroundColor: colors.userBubble }]}>
+          {fromSomeoneElse ? (
+            <Text style={[styles.sender, { color: colors.userBubbleText }]}>
+              {name ?? identity}
+            </Text>
+          ) : null}
+          <Text style={[styles.userText, { color: colors.userBubbleText }]}>
+            {message.content}
+          </Text>
+        </View>
+        {fromSomeoneElse && showSpeaker ? (
+          <MemberAvatar identity={identity} name={name} size={AVATAR_SIZE} />
+        ) : fromSomeoneElse ? (
+          <View style={styles.avatarSpacer} />
+        ) : null}
       </View>
     );
   }
 
   // The markdown renderer draws with the platform Text, so each face is spelled out here.
-  const mdStyles = {
-    body: { fontSize: 15, color: colors.assistantBubbleText, lineHeight: 22, fontFamily: fonts.body },
-    strong: { fontFamily: fonts.bodyBold, fontWeight: "normal" as const },
+  const markdown = {
+    body: {
+      fontSize: 15,
+      lineHeight: 23,
+      color: colors.textPrimary,
+      fontFamily: fonts.body,
+    },
+    paragraph: { marginTop: 0, marginBottom: space.sm },
+    strong: { fontFamily: fonts.bodySemibold, fontWeight: "normal" as const },
     em: { fontFamily: fonts.bodyItalic, fontStyle: "normal" as const },
     link: { color: colors.accent },
-    heading1: { fontSize: 20, fontFamily: fonts.bodyBold, fontWeight: "normal" as const, marginBottom: 8, color: colors.textPrimary },
-    heading2: { fontSize: 18, fontFamily: fonts.bodyBold, fontWeight: "normal" as const, marginBottom: 6, color: colors.textPrimary },
-    heading3: { fontSize: 16, fontFamily: fonts.bodySemibold, fontWeight: "normal" as const, marginBottom: 4, color: colors.textPrimary },
-    bullet_list: { marginBottom: 8 },
-    ordered_list: { marginBottom: 8 },
-    list_item: { marginBottom: 4 },
-    code_inline: { backgroundColor: colors.surfaceTertiary, paddingHorizontal: 4, borderRadius: 3, fontFamily: fonts.mono },
-    fence: { backgroundColor: colors.surfaceTertiary, padding: 8, borderRadius: 6, fontFamily: fonts.mono },
-    code_block: { backgroundColor: colors.surfaceTertiary, padding: 8, borderRadius: 6, fontFamily: fonts.mono },
-    blockquote: { borderLeftWidth: 3, borderLeftColor: colors.accent, paddingLeft: 12, marginVertical: 8 },
+    heading1: {
+      fontSize: 20,
+      fontFamily: fonts.display,
+      fontWeight: "normal" as const,
+      marginBottom: space.sm,
+    },
+    heading2: {
+      fontSize: 18,
+      fontFamily: fonts.displaySemibold,
+      fontWeight: "normal" as const,
+      marginBottom: space.sm,
+    },
+    heading3: {
+      fontSize: 16,
+      fontFamily: fonts.bodySemibold,
+      fontWeight: "normal" as const,
+      marginBottom: space.xs,
+    },
+    bullet_list: { marginBottom: space.sm },
+    ordered_list: { marginBottom: space.sm },
+    list_item: { marginBottom: space.xs },
+    code_inline: {
+      backgroundColor: colors.surfaceTertiary,
+      paddingHorizontal: space.xs,
+      borderRadius: 4,
+      fontFamily: fonts.mono,
+    },
+    fence: {
+      backgroundColor: colors.surfaceTertiary,
+      padding: space.sm,
+      borderRadius: radius.control,
+      fontFamily: fonts.mono,
+    },
+    code_block: {
+      backgroundColor: colors.surfaceTertiary,
+      padding: space.sm,
+      borderRadius: radius.control,
+      fontFamily: fonts.mono,
+    },
+    blockquote: {
+      backgroundColor: "transparent",
+      borderLeftWidth: 2,
+      borderLeftColor: colors.borderStrong,
+      paddingLeft: space.md,
+      marginVertical: space.sm,
+    },
+    hr: { backgroundColor: colors.border },
+    table: { borderColor: colors.border },
+    tr: { borderColor: colors.border },
   };
 
-  if (isUser) {
-    // Resolve sender for the avatar. In single-user chat the current user
-    // sent every "user" message. In a shared (group trip) chat the message
-    // carries explicit sender metadata so each collaborator gets their own
-    // colored avatar (#14).
-    const senderIdentity =
-      message.senderEmail ?? user?.email ?? user?.name ?? "user";
-    const senderName = message.senderName ?? user?.name ?? null;
-    const isOtherUser =
-      message.senderUserId != null && user != null && message.senderUserId !== user.id;
-    return (
-      <View
-        style={styles.rowUser}
-        accessibilityLabel={isOtherUser ? `${senderName ?? senderIdentity} says` : "Your message"}
-      >
-        <View style={[
-          styles.bubble,
-          styles.userBubble,
-          { backgroundColor: colors.userBubble, marginRight: AVATAR_GAP },
-        ]}>
-          {isOtherUser && (
-            <Text style={[styles.collaboratorLabel, { color: colors.userBubbleText }]}>
-              {senderName ?? senderIdentity}
-            </Text>
-          )}
-          <Text style={[styles.userText, { color: colors.userBubbleText }]}>{message.content}</Text>
-        </View>
-        {showAvatar ? (
-          <MemberAvatar identity={senderIdentity} name={senderName} size={AVATAR_SIZE} />
-        ) : (
-          <View style={styles.avatarSpacer} />
-        )}
-      </View>
-    );
-  }
-
-  const personaName = message.personaName;
-  const personaAvatar = message.personaAvatar;
-  const avatarColor = message.personaAccentColor
-    ?? (personaName ? colorFromString(personaName) : colors.accent);
-  const avatarInitial = personaName ? personaName[0].toUpperCase() : "T";
-  const speakerLabel = personaName ?? "Toqui";
-
+  const speaker = message.personaName ?? t("chat.assistantName");
   return (
-    <View style={styles.rowAssistant} accessibilityLabel={personaName ? `${personaName} says` : "Assistant message"}>
-      <View style={styles.avatarSlot}>
-        {showAvatar ? (
-          <SpeakerAvatar
-            initial={avatarInitial}
-            color={avatarColor}
-            imageUri={personaAvatar || undefined}
-            size={AVATAR_SIZE}
+    <View
+      style={styles.assistant}
+      accessibilityLabel={t("chat.says", { name: speaker })}
+    >
+      {showSpeaker ? (
+        <View style={styles.speaker}>
+          <View
+            testID="speaker-dot"
+            style={[
+              styles.dot,
+              {
+                backgroundColor: message.personaAccentColor || colors.accent,
+              },
+            ]}
           />
-        ) : (
-          <View style={styles.avatarSpacer} />
-        )}
-      </View>
-      <View style={styles.assistantContent}>
-        {showAvatar ? (
-          <Text style={[styles.speakerLabel, { color: colors.textSecondary }]}>{speakerLabel}</Text>
-        ) : null}
-        <View style={[
-          styles.bubble,
-          styles.assistantBubble,
-          { backgroundColor: colors.assistantBubble, borderColor: colors.assistantBubbleBorder },
-          message.isError && { backgroundColor: colors.errorBg, borderColor: colors.error },
-        ]}>
-          <Markdown style={mdStyles}>{message.content}</Markdown>
+          <Eyebrow>{speaker}</Eyebrow>
         </View>
-        {!message.isError ? (
-          <Text style={[styles.aiDisclaimer, { color: colors.textTertiary }]}>
-            AI-generated · verify details independently
+      ) : null}
+      {message.isError ? (
+        <View
+          testID="message-error"
+          style={[
+            styles.error,
+            { backgroundColor: colors.errorBg, borderColor: colors.error },
+          ]}
+        >
+          <Markdown style={markdown}>{message.content}</Markdown>
+        </View>
+      ) : (
+        <>
+          <Markdown style={markdown}>{message.content}</Markdown>
+          <Text style={[styles.disclaimer, { color: colors.textTertiary }]}>
+            {t("chat.aiDisclaimer")}
           </Text>
-        ) : null}
-      </View>
+        </>
+      )}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  rowUser: {
+  userRow: {
     flexDirection: "row",
     justifyContent: "flex-end",
     alignItems: "flex-end",
-    marginBottom: 8,
+    gap: space.sm,
+    marginBottom: space.lg,
   },
-  rowAssistant: {
-    flexDirection: "row",
-    justifyContent: "flex-start",
-    alignItems: "flex-start",
-    marginBottom: 8,
-  },
-  avatarSlot: {
-    width: AVATAR_SLOT,
-    alignItems: "flex-start",
-    paddingTop: 2,
-  },
-  avatarSpacer: {
-    width: AVATAR_SIZE,
-  },
-  assistantContent: {
-    flex: 1,
+  bubble: {
     maxWidth: "85%",
+    paddingVertical: space.md,
+    paddingHorizontal: 14,
+    borderRadius: radius.card,
+    borderBottomRightRadius: 4,
   },
-  speakerLabel: {
-    fontSize: 12,
-    fontWeight: "600",
-    marginBottom: 3,
-  },
-  bubble: { padding: 12, borderRadius: 16 },
-  userBubble: { borderBottomRightRadius: 4, maxWidth: "85%" },
-  assistantBubble: { borderBottomLeftRadius: 4, borderWidth: 1 },
-  systemBubble: {
-    alignSelf: "center",
-    borderRadius: 12,
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    marginBottom: 8,
-    maxWidth: "90%",
-  },
-  systemText: { fontSize: 13, fontStyle: "italic", textAlign: "center" },
   userText: { fontSize: 15, lineHeight: 22 },
-  collaboratorLabel: { fontSize: 11, fontWeight: "700", marginBottom: 4, opacity: 0.8 },
-  aiDisclaimer: { fontSize: 10, marginTop: 3, opacity: 0.6 },
+  sender: {
+    fontFamily: fonts.bodySemibold,
+    fontSize: 12,
+    marginBottom: space.xs,
+  },
+  avatarSpacer: { width: AVATAR_SIZE },
+  assistant: { marginBottom: space.lg },
+  speaker: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    marginBottom: space.xs,
+  },
+  dot: { width: 6, height: 6, borderRadius: 3 },
+  error: {
+    borderWidth: 1,
+    borderRadius: radius.row,
+    paddingHorizontal: space.md,
+    paddingTop: space.md,
+    paddingBottom: space.xs,
+  },
+  disclaimer: { fontSize: 12 },
+  system: {
+    alignSelf: "center",
+    maxWidth: "90%",
+    borderRadius: radius.row,
+    paddingVertical: 6,
+    paddingHorizontal: space.md,
+    marginBottom: space.lg,
+  },
+  systemText: { fontSize: 13, textAlign: "center" },
 });

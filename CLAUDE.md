@@ -90,11 +90,12 @@ components/                   Shared UI components
   chat/
     ChatInput.tsx             Message input with send button and typing state
     FollowUpSuggestions.tsx   AI-generated follow-up question chips
-    MessageBubble.tsx         Single chat message (user/AI/tool-result variants)
+    MessageBubble.tsx         One message: the traveller's in a bubble, the assistant's as text on the page
     PersonaIntroCard.tsx      Persona introduction card on switch
     SharePromptCard.tsx       Prompt to share trip with collaborators
     SuggestionChips.tsx       Quick suggestion chips in chat
-    TypingIndicator.tsx       Animated typing indicator while AI responds
+    TypingIndicator.tsx       Dots while the assistant works, with what it is doing in plain words
+    scrollToLatest.ts         Brings the newest message into view, by the scroll view's measure and not the list's estimate
   feedback/
     FeedbackModal.tsx         User feedback submission modal
   itinerary/
@@ -122,6 +123,7 @@ components/                   Shared UI components
     tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
     Button.tsx                The app's button: primary (accent), inverse (ink) or outline
+    Chip.tsx                  A one-tap suggestion: quieter than a button, several to a row
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
     Pill.tsx                  Status label
@@ -134,7 +136,7 @@ lib/                          Shared utilities
   transport.tsx               ConnectRPC transport with Bearer auth interceptor
   i18n.tsx                    i18next configuration
   theme.tsx                   Light/dark/system theme with ThemeColors interface
-  design.ts                   Font families, spacing, radii, the wide-screen breakpoint and content width
+  design.ts                   Font families, spacing, radii, the wide-screen breakpoint, content width and reading width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
   tripDays.ts                 tripDays() and dayBlocks() — every day of a trip, planned or not, and runs of open days

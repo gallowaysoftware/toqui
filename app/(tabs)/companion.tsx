@@ -10,13 +10,22 @@ import {
 import { Text } from "@/components/ui/Text";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { MapPin, Utensils, Compass, Globe, Navigation } from "lucide-react-native";
+import {
+  MapPin,
+  Utensils,
+  Compass,
+  Globe,
+  Navigation,
+} from "lucide-react-native";
 import { useChat } from "@/lib/hooks/useChat";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { useLocation } from "@/lib/hooks/useLocation";
+import { Button } from "@/components/ui/Button";
+import { READING_WIDTH, fonts, radius, space } from "@/lib/design";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { ChatInput } from "@/components/chat/ChatInput";
+import { scrollToLatest } from "@/components/chat/scrollToLatest";
 import { TypingIndicator } from "@/components/chat/TypingIndicator";
 import { SuggestionChips } from "@/components/chat/SuggestionChips";
 import { FollowUpSuggestions } from "@/components/chat/FollowUpSuggestions";
@@ -42,23 +51,19 @@ export default function CompanionScreen() {
   const { accessToken, isLoading: authLoading } = useAuth();
   const { colors } = useTheme();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const {
-    messages,
-    isStreaming,
-    toolActivity,
-    sendMessage,
-    abortStream,
-  } = useChat(undefined, "companion");
+  const { messages, isStreaming, toolActivity, sendMessage, abortStream } =
+    useChat(undefined, "companion");
 
-  const {
-    location,
-    isTracking,
-    permissionState,
-    startTracking,
-    stopTracking,
-  } = useLocation();
+  const { location, isTracking, permissionState, startTracking, stopTracking } =
+    useLocation();
 
   const flatListRef = useRef<FlatList>(null);
+  // The first screen of an empty conversation is read from its top.
+  const hasMessages = messages.length > 0;
+  // The glide that follows a reply as it is written can stop short of its last lines.
+  useEffect(() => {
+    if (!isStreaming && hasMessages) scrollToLatest(flatListRef.current, false);
+  }, [isStreaming, hasMessages]);
 
   // Stop tracking when the user navigates away from this screen
   useEffect(() => {
@@ -69,7 +74,10 @@ export default function CompanionScreen() {
 
   // Wrap sendMessage to prepend location context when available
   const sendWithLocation = useCallback(
-    (content: string, attachments?: { filename: string; mediaType: string; data: Uint8Array }[]) => {
+    (
+      content: string,
+      attachments?: { filename: string; mediaType: string; data: Uint8Array }[],
+    ) => {
       if (location) {
         const locationPrefix = `[User location: ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}]\n`;
         sendMessage(locationPrefix + content, attachments);
@@ -118,63 +126,6 @@ export default function CompanionScreen() {
   const showDeniedBanner =
     permissionState === "denied" && !isTracking && accessToken;
 
-  const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.surfaceSecondary },
-    center: { flex: 1, justifyContent: "center", alignItems: "center" },
-    emptyText: { fontSize: 16, color: colors.textSecondary },
-    messageList: { padding: 16, flexGrow: 1 },
-    emptyContainer: { flex: 1, justifyContent: "center", alignItems: "center", paddingTop: 100 },
-    emptyTitle: { fontSize: 20, fontWeight: "bold", color: colors.accent, marginBottom: 8 },
-    emptySubtitle: { fontSize: 14, color: colors.textSecondary, textAlign: "center", paddingHorizontal: 40, marginBottom: 20 },
-    feedbackLink: { marginTop: 8, paddingVertical: 4, paddingHorizontal: 8 },
-    feedbackLinkText: { fontSize: 12, color: colors.textTertiary, textDecorationLine: "underline" },
-    stopButton: {
-      alignSelf: "center",
-      marginTop: 4,
-      marginBottom: 8,
-      paddingVertical: 6,
-      paddingHorizontal: 16,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: colors.accent,
-    },
-    stopButtonText: { fontSize: 13, color: colors.accent, fontWeight: "600" },
-    locationIndicator: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      alignSelf: "center",
-      paddingVertical: 4,
-      paddingHorizontal: 10,
-      marginTop: 8,
-      borderRadius: 12,
-      backgroundColor: colors.successBg,
-    },
-    locationIndicatorText: {
-      fontSize: 11,
-      color: colors.success,
-      fontWeight: "500",
-    },
-    deniedBanner: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      paddingVertical: 8,
-      paddingHorizontal: 14,
-      marginHorizontal: 16,
-      marginTop: 8,
-      borderRadius: 10,
-      backgroundColor: colors.warningBg,
-      borderWidth: 1,
-      borderColor: colors.warningBorder,
-    },
-    deniedBannerText: {
-      fontSize: 12,
-      color: colors.warning,
-      flex: 1,
-    },
-  });
-
   if (authLoading) {
     return (
       <View style={styles.center}>
@@ -183,112 +134,190 @@ export default function CompanionScreen() {
     );
   }
 
+  const feedbackLink = (
+    <Pressable
+      onPress={() => setFeedbackOpen(true)}
+      style={styles.feedback}
+      accessibilityRole="button"
+    >
+      <Text style={[styles.feedbackText, { color: colors.textSecondary }]}>
+        {t("companion.feedbackLink")}
+      </Text>
+    </Pressable>
+  );
+
   if (!accessToken) {
     return (
       <>
         <View style={styles.center}>
-          <Text style={styles.emptyText}>{t("companion.signInRequired")}</Text>
-          <Pressable
-            onPress={() => setFeedbackOpen(true)}
-            style={styles.feedbackLink}
-            accessibilityRole="button"
-          >
-            <Text style={styles.feedbackLinkText}>{t("companion.feedbackLink")}</Text>
-          </Pressable>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            {t("companion.signInRequired")}
+          </Text>
+          {feedbackLink}
         </View>
-        <FeedbackModal visible={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+        <FeedbackModal
+          visible={feedbackOpen}
+          onClose={() => setFeedbackOpen(false)}
+        />
       </>
     );
   }
 
   return (
     <>
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={90}
-    >
-      {/* Location active indicator */}
-      {isTracking && location && (
-        <Pressable
-          style={styles.locationIndicator}
-          onPress={stopTracking}
-          accessibilityRole="button"
-          accessibilityLabel={t("companion.locationActive")}
-        >
-          <MapPin color={colors.success} size={12} />
-          <Text style={styles.locationIndicatorText}>
-            {t("companion.locationActive")}
-          </Text>
-        </Pressable>
-      )}
-
-      {/* Permission prompt banner */}
-      {showPermissionBanner && (
-        <LocationPermission onEnable={startTracking} />
-      )}
-
-      {/* Denied banner */}
-      {showDeniedBanner && (
-        <View style={styles.deniedBanner}>
-          <MapPin color={colors.warning} size={14} />
-          <Text style={styles.deniedBannerText}>
-            {t("companion.locationDenied")}
-          </Text>
-        </View>
-      )}
-
-      <FlatList
-        ref={flatListRef}
-        data={messages}
-        renderItem={renderMessage}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.messageList}
-        onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
-        ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Text style={styles.emptyTitle}>{t("companion.title")}</Text>
-            <Text style={styles.emptySubtitle}>
-              {t("companion.subtitle")}
-            </Text>
-            <SuggestionChips suggestions={suggestions} onSelect={sendWithLocation} />
+      <KeyboardAvoidingView
+        style={[styles.container, { backgroundColor: colors.surfaceSecondary }]}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={90}
+      >
+        <View style={styles.notices}>
+          {isTracking && location && (
             <Pressable
-              onPress={() => setFeedbackOpen(true)}
-              style={styles.feedbackLink}
+              style={[styles.location, { backgroundColor: colors.tealSoft }]}
+              onPress={stopTracking}
               accessibilityRole="button"
+              accessibilityLabel={t("companion.locationActive")}
             >
-              <Text style={styles.feedbackLinkText}>{t("companion.feedbackLink")}</Text>
+              <MapPin color={colors.teal} size={14} />
+              <Text style={[styles.locationText, { color: colors.teal }]}>
+                {t("companion.locationActive")}
+              </Text>
             </Pressable>
-          </View>
-        }
-        ListFooterComponent={
-          <>
-            {toolActivity && <TypingIndicator toolName={toolActivity.toolName} />}
-            {isStreaming && !toolActivity ? <TypingIndicator /> : null}
-            {isStreaming && (
-              <Pressable
-                style={styles.stopButton}
-                onPress={abortStream}
-                accessibilityLabel={t("companion.stopGenerating")}
-                accessibilityRole="button"
+          )}
+
+          {showPermissionBanner && (
+            <LocationPermission onEnable={startTracking} />
+          )}
+
+          {showDeniedBanner && (
+            <View
+              style={[
+                styles.denied,
+                {
+                  backgroundColor: colors.warningBg,
+                  borderColor: colors.warningBorder,
+                },
+              ]}
+            >
+              <MapPin color={colors.warning} size={14} />
+              <Text style={[styles.deniedText, { color: colors.warning }]}>
+                {t("companion.locationDenied")}
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          renderItem={renderMessage}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.messageList}
+          // Only a reply being written glides: a glide is cut short when the
+          // content grows again under it, as a long history does while it lays out.
+          onContentSizeChange={() => {
+            if (hasMessages) scrollToLatest(flatListRef.current, isStreaming);
+          }}
+          ListEmptyComponent={
+            <View style={styles.empty}>
+              <Text
+                accessibilityRole="header"
+                style={[styles.emptyTitle, { color: colors.textPrimary }]}
               >
-                <Text style={styles.stopButtonText}>{t("companion.stopGenerating")}</Text>
-              </Pressable>
-            )}
-            {showFollowUps && lastAssistantMessage && (
-              <FollowUpSuggestions
-                lastAssistantMessage={lastAssistantMessage}
-                onSelect={(text) => sendWithLocation(text)}
-                mode="companion"
-                hasLocation={!!location}
+                {t("companion.emptyTitle")}
+              </Text>
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                {t("companion.subtitle")}
+              </Text>
+              <SuggestionChips
+                suggestions={suggestions}
+                onSelect={sendWithLocation}
               />
-            )}
-          </>
-        }
+              {feedbackLink}
+            </View>
+          }
+          ListFooterComponent={
+            <>
+              {toolActivity && (
+                <TypingIndicator toolName={toolActivity.toolName} />
+              )}
+              {isStreaming && !toolActivity ? <TypingIndicator /> : null}
+              {isStreaming && (
+                <Button
+                  label={t("companion.stopGenerating")}
+                  variant="outline"
+                  onPress={abortStream}
+                  style={styles.start}
+                />
+              )}
+              {showFollowUps && lastAssistantMessage && (
+                <FollowUpSuggestions
+                  lastAssistantMessage={lastAssistantMessage}
+                  onSelect={(text) => sendWithLocation(text)}
+                  mode="companion"
+                  hasLocation={!!location}
+                />
+              )}
+            </>
+          }
+        />
+        <ChatInput
+          onSend={sendWithLocation}
+          disabled={isStreaming}
+          placeholder={t("companion.placeholder")}
+        />
+      </KeyboardAvoidingView>
+      <FeedbackModal
+        visible={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
       />
-      <ChatInput onSend={sendWithLocation} disabled={isStreaming} placeholder={t("companion.placeholder")} />
-    </KeyboardAvoidingView>
-    <FeedbackModal visible={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  center: { flex: 1, justifyContent: "center", alignItems: "center" },
+  notices: { width: "100%", maxWidth: READING_WIDTH, alignSelf: "center" },
+  messageList: {
+    width: "100%",
+    maxWidth: READING_WIDTH,
+    alignSelf: "center",
+    padding: space.lg,
+    flexGrow: 1,
+  },
+  empty: { paddingTop: space.xxl, gap: space.md },
+  emptyTitle: { fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.5 },
+  emptyText: { fontSize: 15, lineHeight: 22, marginBottom: space.sm },
+  start: { alignSelf: "flex-start", marginBottom: space.lg },
+  feedback: {
+    alignSelf: "flex-start",
+    minHeight: 44,
+    justifyContent: "center",
+  },
+  feedbackText: { fontSize: 13, textDecorationLine: "underline" },
+  location: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.xs,
+    alignSelf: "flex-start",
+    minHeight: 32,
+    paddingHorizontal: space.md,
+    marginTop: space.sm,
+    marginHorizontal: space.lg,
+    borderRadius: radius.pill,
+  },
+  locationText: { fontFamily: fonts.bodyMedium, fontSize: 12 },
+  denied: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.md,
+    marginHorizontal: space.lg,
+    marginTop: space.sm,
+    borderRadius: radius.control,
+    borderWidth: 1,
+  },
+  deniedText: { fontSize: 13, flex: 1 },
+});

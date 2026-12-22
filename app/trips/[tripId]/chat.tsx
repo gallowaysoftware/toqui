@@ -11,16 +11,27 @@ import {
 import { Text } from "@/components/ui/Text";
 import { alertNotice } from "@/lib/confirm";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLocalSearchParams, useRouter, Stack } from "expo-router";
+import { useLocalSearchParams, useNavigation, Stack } from "expo-router";
 import { useTranslation } from "react-i18next";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { MapPin, Utensils, Compass, Briefcase, Flag } from "lucide-react-native";
+import {
+  MapPin,
+  Utensils,
+  Compass,
+  Briefcase,
+  Flag,
+  X,
+} from "lucide-react-native";
+import { Button } from "@/components/ui/Button";
+import { IconButton } from "@/components/ui/IconButton";
+import { READING_WIDTH, fonts, space } from "@/lib/design";
 import { useChat } from "@/lib/hooks/useChat";
 import { useTrip } from "@/lib/hooks/useTrips";
 import { useOfflineTrip, useOfflineSync } from "@/lib/offline";
 import { useNetworkStatus } from "@/lib/hooks/useNetworkStatus";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { ChatInput } from "@/components/chat/ChatInput";
+import { scrollToLatest } from "@/components/chat/scrollToLatest";
 import { TypingIndicator } from "@/components/chat/TypingIndicator";
 import { SuggestionChips } from "@/components/chat/SuggestionChips";
 import { FollowUpSuggestions } from "@/components/chat/FollowUpSuggestions";
@@ -33,19 +44,6 @@ import { useAuth } from "@/lib/auth";
 import { authFetch } from "@/lib/authFetch";
 import { getConfig, getPublicUrl } from "@/lib/config";
 import { getAutoPersona } from "@/lib/data/autoPersona";
-
-const errorReportStyles = StyleSheet.create({
-  link: {
-    alignSelf: "flex-start",
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    marginBottom: 4,
-  },
-  linkText: {
-    fontSize: 12,
-    textDecorationLine: "underline",
-  },
-});
 
 const CHAT_SUGGESTION_DEFS = [
   { key: "itinerary", icon: MapPin },
@@ -60,14 +58,11 @@ export default function ChatScreen() {
     tripId: string;
     suggestedPrompt?: string;
   }>();
-  const router = useRouter();
+  const navigation = useNavigation();
   const { colors } = useTheme();
   const { accessToken } = useAuth();
   const { trip } = useTrip(tripId!);
-  const autoPersona = useMemo(
-    () => getAutoPersona(trip?.title),
-    [trip?.title],
-  );
+  const autoPersona = useMemo(() => getAutoPersona(trip?.title), [trip?.title]);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [showSharePrompt, setShowSharePrompt] = useState(false);
   const [isSharePromptSharing, setIsSharePromptSharing] = useState(false);
@@ -83,6 +78,7 @@ export default function ChatScreen() {
     messages,
     isStreaming,
     isLoadingHistory,
+    isHistoryLoaded,
     isLoadingMore,
     hasMoreHistory,
     historyError,
@@ -98,7 +94,8 @@ export default function ChatScreen() {
 
   // When offline and no network messages loaded, use cached messages from bundle
   const offlineMessages: ChatMessage[] = useMemo(() => {
-    if (!isOffline || messages.length > 0 || !offlineBundle?.messages) return [];
+    if (!isOffline || messages.length > 0 || !offlineBundle?.messages)
+      return [];
     return offlineBundle.messages
       .filter((m) => m.role === "user" || m.role === "assistant")
       .map((m) => ({
@@ -115,16 +112,37 @@ export default function ChatScreen() {
   const displayMessages = messages.length > 0 ? messages : offlineMessages;
 
   const flatListRef = useRef<FlatList>(null);
+  // The first screen of an empty conversation is read from its top.
+  const hasMessages = displayMessages.length > 0;
+  // The glide that follows a reply as it is written can stop short of its last lines.
+  useEffect(() => {
+    if (!isStreaming && hasMessages) scrollToLatest(flatListRef.current, false);
+  }, [isStreaming, hasMessages]);
   const messagesRef = useRef(displayMessages);
   messagesRef.current = displayMessages;
 
-  const suggestedPromptSentRef = useRef(false);
+  // A question handed over by another screen is asked once the conversation so
+  // far is on the page, and leaves the address so a reload does not ask it again.
+  const askedRef = useRef<string | null>(null);
   useEffect(() => {
-    if (suggestedPrompt && !suggestedPromptSentRef.current && !isLoadingHistory && !historyError && messages.length === 0) {
-      suggestedPromptSentRef.current = true;
-      sendMessage(suggestedPrompt);
-    }
-  }, [suggestedPrompt, isLoadingHistory, historyError, messages.length, sendMessage]);
+    // Sending is refused while a reply is being written, so the question waits for that too.
+    if (!suggestedPrompt || !isHistoryLoaded || isOffline || isStreaming)
+      return;
+    const asking = `${tripId}\n${suggestedPrompt}`;
+    if (askedRef.current === asking) return;
+    askedRef.current = asking;
+    // The router's setParams would act on whichever screen has focus by now.
+    navigation.setParams({ suggestedPrompt: undefined } as never);
+    void sendMessage(suggestedPrompt);
+  }, [
+    suggestedPrompt,
+    isHistoryLoaded,
+    isOffline,
+    isStreaming,
+    tripId,
+    navigation,
+    sendMessage,
+  ]);
 
   // Detect when AI finishes creating itinerary items and show share prompt (once per trip)
   const sharePromptKey = `toqui_share_prompted_${tripId}`;
@@ -161,13 +179,29 @@ export default function ChatScreen() {
         ? `Check out my trip to ${trip.destinationCountry} on Toqui!`
         : `Check out "${trip?.title ?? "my trip"}" on Toqui!`;
 
-      if (Platform.OS === "web" && typeof navigator !== "undefined" && navigator.share) {
-        await navigator.share({ title: `${trip?.title ?? "My Trip"} — Toqui`, text: shareMessage, url: shareUrl });
+      if (
+        Platform.OS === "web" &&
+        typeof navigator !== "undefined" &&
+        navigator.share
+      ) {
+        await navigator.share({
+          title: `${trip?.title ?? "My Trip"} — Toqui`,
+          text: shareMessage,
+          url: shareUrl,
+        });
       } else {
-        await Share.share({ message: `${shareMessage}\n${shareUrl}`, url: shareUrl });
+        await Share.share({
+          message: `${shareMessage}\n${shareUrl}`,
+          url: shareUrl,
+        });
       }
     } catch (err) {
-      if (err instanceof Error && (err.message.includes("User did not share") || err.name === "AbortError")) return;
+      if (
+        err instanceof Error &&
+        (err.message.includes("User did not share") ||
+          err.name === "AbortError")
+      )
+        return;
       alertNotice({ title: t("common.error") });
     } finally {
       setIsSharePromptSharing(false);
@@ -176,7 +210,11 @@ export default function ChatScreen() {
   }, [tripId, accessToken, trip, t]);
 
   const suggestions = useMemo(
-    () => CHAT_SUGGESTION_DEFS.map((s) => ({ ...s, label: t(`chat.suggestions.${s.key}`) })),
+    () =>
+      CHAT_SUGGESTION_DEFS.map((s) => ({
+        ...s,
+        label: t(`chat.suggestions.${s.key}`),
+      })),
     [t],
   );
 
@@ -195,254 +233,314 @@ export default function ChatScreen() {
     lastAssistantMessage !== null &&
     messages[messages.length - 1]?.role === "assistant";
 
-  const renderMessage = useCallback(({ item, index }: { item: ChatMessage; index: number }) => {
-    const prev = index > 0 ? messagesRef.current[index - 1] : null;
-    const sameSpeaker =
-      prev !== null &&
-      prev.role === item.role &&
-      prev.personaName === item.personaName;
-    const showAvatar = !sameSpeaker;
+  const renderMessage = useCallback(
+    ({ item, index }: { item: ChatMessage; index: number }) => {
+      const prev = index > 0 ? messagesRef.current[index - 1] : null;
+      const sameSpeaker =
+        prev !== null &&
+        prev.role === item.role &&
+        prev.personaName === item.personaName;
+      const showSpeaker = !sameSpeaker;
 
-    if (item.isError) {
-      return (
-        <View>
-          <MessageBubble message={item} showAvatar={showAvatar} />
-          <Pressable
-            onPress={() => setFeedbackOpen(true)}
-            style={errorReportStyles.link}
-            accessibilityRole="button"
-          >
-            <Text style={[errorReportStyles.linkText, { color: colors.textTertiary }]}>
-              {t("chat.reportIssue")}
-            </Text>
-          </Pressable>
-        </View>
-      );
-    }
-    return <MessageBubble message={item} showAvatar={showAvatar} />;
-  }, [colors.textTertiary]);
+      if (item.isError) {
+        return (
+          <View>
+            <MessageBubble message={item} showSpeaker={showSpeaker} />
+            <Pressable
+              onPress={() => setFeedbackOpen(true)}
+              style={styles.report}
+              accessibilityRole="button"
+            >
+              <Text
+                style={[styles.reportText, { color: colors.textSecondary }]}
+              >
+                {t("chat.reportIssue")}
+              </Text>
+            </Pressable>
+          </View>
+        );
+      }
+      return <MessageBubble message={item} showSpeaker={showSpeaker} />;
+    },
+    [colors.textSecondary, t],
+  );
 
-  const styles = StyleSheet.create({
-    container: { flex: 1, backgroundColor: colors.surfaceSecondary },
-    messageList: { padding: 16, flexGrow: 1 },
-    loadingContainer: { flex: 1, justifyContent: "center", alignItems: "center", paddingTop: 100 },
-    emptyContainer: { alignItems: "center", paddingTop: 100, paddingBottom: 24 },
-    emptyTitle: { fontSize: 20, fontWeight: "bold", color: colors.accent, marginBottom: 8 },
-    emptySubtitle: { fontSize: 14, color: colors.textSecondary, textAlign: "center", paddingHorizontal: 40, marginBottom: 20 },
-    errorTitle: { fontSize: 20, fontWeight: "bold", color: colors.error, marginBottom: 8 },
-    retryButton: { backgroundColor: colors.accent, borderRadius: 16, paddingVertical: 8, paddingHorizontal: 24 },
-    retryButtonText: { color: "#fff", fontSize: 14, fontWeight: "600" },
-    loadMoreButton: {
-      alignSelf: "center",
-      paddingVertical: 12,
-      paddingHorizontal: 16,
-    },
-    loadMoreText: { fontSize: 13, color: colors.textTertiary, textAlign: "center" },
-    stopButton: {
-      alignSelf: "center",
-      marginTop: 4,
-      marginBottom: 8,
-      paddingVertical: 6,
-      paddingHorizontal: 16,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: colors.accent,
-    },
-    stopButtonText: { fontSize: 13, color: colors.accent, fontWeight: "600" },
-    retryBanner: {
-      backgroundColor: colors.errorBg,
-      borderTopWidth: 1,
-      borderTopColor: colors.error,
-      paddingVertical: 10,
-      paddingHorizontal: 16,
-      flexDirection: "row",
-      alignItems: "center",
-      justifyContent: "space-between",
-    },
-    retryBannerLeft: { flex: 1, marginRight: 8 },
-    retryBannerTitle: { fontSize: 13, color: colors.error, fontWeight: "600", marginBottom: 2 },
-    retryBannerPreview: { fontSize: 12, color: colors.error, opacity: 0.8 },
-    retryBannerActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-    retryBannerRetryButton: { backgroundColor: colors.error, borderRadius: 12, paddingVertical: 5, paddingHorizontal: 12 },
-    retryBannerRetryButtonText: { color: "#fff", fontSize: 13, fontWeight: "600" },
-    retryDismiss: { padding: 4 },
-    retryDismissText: { fontSize: 16, color: colors.error },
-    headerTitle: { alignItems: "center" },
-    headerTitleText: { fontSize: 16, fontWeight: "600" },
-    headerSubtitle: { fontSize: 12 },
-    offlineInputBar: {
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderTopWidth: 1,
-      borderTopColor: colors.warningBorder,
-      backgroundColor: colors.warningBg,
-    },
-    offlineInputText: {
-      fontSize: 12,
-      textAlign: "center",
-    },
-  });
+  const title = trip?.title ?? t("chat.planYourTrip");
+  const subtitle = activePersona
+    ? t("chat.withPersona", { name: activePersona.name })
+    : null;
 
   return (
     <>
-    <Stack.Screen
-      options={{
-        headerTitle: activePersona
-          ? () => (
-              <View style={styles.headerTitle}>
-                <Text style={[styles.headerTitleText, { color: colors.textPrimary }]}>
+      <Stack.Screen
+        options={{
+          headerTitle: () => (
+            <View>
+              <Text
+                style={[styles.headerTitle, { color: colors.textPrimary }]}
+                numberOfLines={1}
+              >
+                {title}
+              </Text>
+              {subtitle ? (
+                <Text
+                  style={[
+                    styles.headerSubtitle,
+                    { color: colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {subtitle}
+                </Text>
+              ) : null}
+            </View>
+          ),
+          headerRight: () => (
+            <IconButton
+              label={t("chat.reportIssue")}
+              onPress={() => setFeedbackOpen(true)}
+              icon={(color) => <Flag size={20} color={color} />}
+            />
+          ),
+        }}
+      />
+      <KeyboardAvoidingView
+        style={[styles.container, { backgroundColor: colors.surfaceSecondary }]}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={90}
+      >
+        <FlatList
+          ref={flatListRef}
+          data={displayMessages}
+          renderItem={renderMessage}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.messageList}
+          // Only a reply being written glides: a glide is cut short when the
+          // content grows again under it, as a long history does while it lays out.
+          onContentSizeChange={() => {
+            if (hasMessages) scrollToLatest(flatListRef.current, isStreaming);
+          }}
+          ListHeaderComponent={
+            hasMoreHistory ? (
+              isLoadingMore ? (
+                <ActivityIndicator
+                  size="small"
+                  color={colors.accent}
+                  style={styles.loadMore}
+                />
+              ) : (
+                <Pressable
+                  onPress={loadMoreHistory}
+                  style={styles.loadMore}
+                  accessibilityRole="button"
+                  accessibilityLabel={t("chat.loadEarlierMessages")}
+                >
+                  <Text
+                    style={[
+                      styles.loadMoreText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    {t("chat.loadEarlierMessages")}
+                  </Text>
+                </Pressable>
+              )
+            ) : null
+          }
+          ListEmptyComponent={
+            isLoadingHistory ? (
+              <View style={styles.loading}>
+                <ActivityIndicator size="large" color={colors.accent} />
+              </View>
+            ) : historyError && !isStreaming ? (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
+                  {t("chat.couldNotLoadMessages")}
+                </Text>
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("chat.couldNotLoadMessagesHint")}
+                </Text>
+                <Button
+                  label={t("chat.retry")}
+                  variant="outline"
+                  onPress={retryHistory}
+                  style={styles.start}
+                />
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
                   {t("chat.planYourTrip")}
                 </Text>
-                <Text style={[styles.headerSubtitle, { color: activePersona.accentColor || colors.textSecondary }]}>
-                  {t("chat.withPersona", { name: activePersona.name })}
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("chat.planYourTripSubtitle")}
                 </Text>
+                <PersonaIntroCard persona={autoPersona} />
+                <SuggestionChips
+                  suggestions={suggestions}
+                  onSelect={sendMessage}
+                />
               </View>
             )
-          : undefined,
-        headerRight: () => (
-          <Pressable
-            onPress={() => setFeedbackOpen(true)}
-            style={{ paddingHorizontal: 12 }}
-            accessibilityLabel={t("chat.reportIssue")}
-            accessibilityRole="button"
+          }
+          ListFooterComponent={
+            <>
+              {toolActivity && (
+                <TypingIndicator toolName={toolActivity.toolName} />
+              )}
+              {isStreaming && !toolActivity ? <TypingIndicator /> : null}
+              {isStreaming && (
+                <Button
+                  label={t("chat.stopGenerating")}
+                  variant="outline"
+                  onPress={abortStream}
+                  style={styles.start}
+                />
+              )}
+              {showSharePrompt && !isStreaming && (
+                <SharePromptCard
+                  onShare={handleShareFromChat}
+                  isSharing={isSharePromptSharing}
+                />
+              )}
+              {showFollowUps && lastAssistantMessage && (
+                <FollowUpSuggestions
+                  lastAssistantMessage={lastAssistantMessage}
+                  onSelect={(text) => sendMessage(text)}
+                />
+              )}
+            </>
+          }
+        />
+        {lastFailedMessage && !isStreaming && (
+          <View
+            style={[
+              styles.failed,
+              { backgroundColor: colors.errorBg, borderTopColor: colors.error },
+            ]}
           >
-            <Flag size={20} color={colors.textSecondary} />
-          </Pressable>
-        ),
-      }}
-    />
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={90}
-    >
-      <FlatList
-        ref={flatListRef}
-        data={displayMessages}
-        renderItem={renderMessage}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.messageList}
-        onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
-        ListHeaderComponent={
-          hasMoreHistory ? (
-            isLoadingMore ? (
-              <ActivityIndicator size="small" color={colors.accent} style={styles.loadMoreButton} />
-            ) : (
-              <Pressable
-                onPress={loadMoreHistory}
-                style={styles.loadMoreButton}
-                accessibilityRole="button"
-                accessibilityLabel={t("chat.loadEarlierMessages")}
-              >
-                <Text style={styles.loadMoreText}>{t("chat.loadEarlierMessages")}</Text>
-              </Pressable>
-            )
-          ) : null
-        }
-        ListEmptyComponent={
-          isLoadingHistory ? (
-            <View style={styles.loadingContainer}>
-              <ActivityIndicator size="large" color={colors.accent} />
-            </View>
-          ) : historyError && !isStreaming ? (
-            <View style={styles.emptyContainer}>
-              <Text style={styles.errorTitle}>{t("chat.couldNotLoadMessages")}</Text>
-              <Text style={styles.emptySubtitle}>{historyError}</Text>
-              <Pressable style={styles.retryButton} onPress={retryHistory}>
-                <Text style={styles.retryButtonText}>{t("chat.retry")}</Text>
-              </Pressable>
-            </View>
-          ) : (
-            <View style={styles.emptyContainer}>
-              <PersonaIntroCard persona={autoPersona} />
-              <Text style={styles.emptySubtitle}>
-                {t("chat.planYourTripSubtitle")}
-              </Text>
-              <SuggestionChips suggestions={suggestions} onSelect={sendMessage} />
-            </View>
-          )
-        }
-        ListFooterComponent={
-          <>
-            {toolActivity && (
-              <TypingIndicator toolName={toolActivity.toolName} />
-            )}
-            {isStreaming && !toolActivity ? (
-              <TypingIndicator />
-            ) : null}
-            {isStreaming && (
-              <Pressable
-                style={styles.stopButton}
-                onPress={abortStream}
-                accessibilityLabel={t("chat.stopGenerating")}
-                accessibilityRole="button"
-              >
-                <Text style={styles.stopButtonText}>{t("chat.stopGenerating")}</Text>
-              </Pressable>
-            )}
-            {showSharePrompt && !isStreaming && (
-              <SharePromptCard
-                onShare={handleShareFromChat}
-                isSharing={isSharePromptSharing}
+            <View style={styles.failedColumn}>
+              <View style={styles.failedWords}>
+                <Text style={[styles.failedTitle, { color: colors.error }]}>
+                  {t("chat.messageFailed")}
+                </Text>
+                <Text
+                  style={[
+                    styles.failedPreview,
+                    { color: colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {lastFailedMessage.content}
+                </Text>
+              </View>
+              <Button
+                label={t("chat.retry")}
+                accessibilityLabel={t("chat.retrySending")}
+                variant="outline"
+                onPress={() => {
+                  void sendMessage(
+                    lastFailedMessage.content,
+                    lastFailedMessage.attachments,
+                  );
+                }}
               />
-            )}
-            {showFollowUps && lastAssistantMessage && (
-              <FollowUpSuggestions
-                lastAssistantMessage={lastAssistantMessage}
-                onSelect={(text) => sendMessage(text)}
+              <IconButton
+                label={t("chat.dismissFailed")}
+                onPress={clearLastFailedMessage}
+                icon={(color) => <X size={18} color={color} />}
               />
-            )}
-          </>
-        }
-      />
-      {lastFailedMessage && !isStreaming && (
-        <View style={styles.retryBanner}>
-          <View style={styles.retryBannerLeft}>
-            <Text style={styles.retryBannerTitle}>{t("chat.messageFailed")}</Text>
-            <Text style={styles.retryBannerPreview} numberOfLines={1}>
-              {lastFailedMessage.content.length > 60
-                ? `${lastFailedMessage.content.slice(0, 60)}...`
-                : lastFailedMessage.content}
+            </View>
+          </View>
+        )}
+        {isOffline && (
+          <View
+            style={[
+              styles.offline,
+              {
+                borderTopColor: colors.warningBorder,
+                backgroundColor: colors.warningBg,
+              },
+            ]}
+            testID="chat-offline-indicator"
+          >
+            <Text style={[styles.offlineText, { color: colors.warning }]}>
+              {lastSyncedAt
+                ? t("chat.offlineSynced", {
+                    time: new Date(lastSyncedAt).toLocaleTimeString(),
+                  })
+                : t("chat.offline")}
             </Text>
           </View>
-          <View style={styles.retryBannerActions}>
-            <Pressable
-              style={styles.retryBannerRetryButton}
-              onPress={() => {
-                void sendMessage(lastFailedMessage.content, lastFailedMessage.attachments);
-              }}
-              accessibilityLabel="Retry sending message"
-              accessibilityRole="button"
-            >
-              <Text style={styles.retryBannerRetryButtonText}>{t("chat.retry")}</Text>
-            </Pressable>
-            <Pressable
-              style={styles.retryDismiss}
-              onPress={clearLastFailedMessage}
-              accessibilityLabel="Dismiss retry"
-              accessibilityRole="button"
-            >
-              <Text style={styles.retryDismissText}>×</Text>
-            </Pressable>
-          </View>
-        </View>
-      )}
-      {isOffline && (
-        <View style={styles.offlineInputBar} testID="chat-offline-indicator">
-          <Text style={[styles.offlineInputText, { color: colors.warning }]}>
-            You're offline — sending messages is disabled
-            {lastSyncedAt ? ` (last synced: ${new Date(lastSyncedAt).toLocaleTimeString()})` : ""}
-          </Text>
-        </View>
-      )}
-      <ChatInput
-        onSend={(text, attachments) => {
-          sendMessage(text, attachments);
-        }}
-        disabled={isStreaming || isOffline}
+        )}
+        <ChatInput
+          onSend={(text, attachments) => {
+            void sendMessage(text, attachments);
+          }}
+          disabled={isStreaming || isOffline}
+        />
+      </KeyboardAvoidingView>
+      <FeedbackModal
+        visible={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
       />
-    </KeyboardAvoidingView>
-    <FeedbackModal visible={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  messageList: {
+    width: "100%",
+    maxWidth: READING_WIDTH,
+    alignSelf: "center",
+    padding: space.lg,
+    flexGrow: 1,
+  },
+  loading: { flex: 1, justifyContent: "center", alignItems: "center" },
+  empty: { paddingTop: space.xxl, gap: space.md },
+  emptyTitle: { fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.5 },
+  emptyText: { fontSize: 15, lineHeight: 22, marginBottom: space.sm },
+  start: { alignSelf: "flex-start", marginBottom: space.lg },
+  loadMore: { alignSelf: "center", minHeight: 44, justifyContent: "center" },
+  loadMoreText: { fontSize: 13, textDecorationLine: "underline" },
+  report: {
+    alignSelf: "flex-start",
+    minHeight: 44,
+    justifyContent: "center",
+    marginTop: -space.md,
+  },
+  reportText: { fontSize: 13, textDecorationLine: "underline" },
+  headerTitle: { fontFamily: fonts.display, fontSize: 18 },
+  headerSubtitle: { fontSize: 12 },
+  failed: { borderTopWidth: 1 },
+  failedColumn: {
+    width: "100%",
+    maxWidth: READING_WIDTH,
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.sm,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.lg,
+  },
+  failedWords: { flex: 1 },
+  failedTitle: { fontFamily: fonts.bodySemibold, fontSize: 13 },
+  failedPreview: { fontSize: 13 },
+  offline: {
+    paddingHorizontal: space.lg,
+    paddingVertical: space.sm,
+    borderTopWidth: 1,
+  },
+  offlineText: { fontSize: 13, textAlign: "center" },
+});
