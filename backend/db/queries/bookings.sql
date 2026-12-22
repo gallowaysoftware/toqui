@@ -65,6 +65,11 @@ SELECT * FROM bookings
 WHERE trip_id = $1 AND user_id = $2
 ORDER BY start_time;
 
+-- name: ListConfirmationCodesByTrip :many
+-- Every member's bookings, not one person's: the public view of a trip must name none of them.
+SELECT confirmation_code::text FROM bookings
+WHERE trip_id = $1 AND confirmation_code IS NOT NULL AND confirmation_code <> '';
+
 -- name: ListBookingsByUser :many
 SELECT * FROM bookings
 WHERE user_id = $1

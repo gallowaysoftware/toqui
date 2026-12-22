@@ -93,7 +93,7 @@ function Shell() {
             />
             <Stack.Screen
               name="shared/[token]"
-              options={{ title: "Shared Trip" }}
+              options={{ headerShown: false }}
             />
             <Stack.Screen
               name="privacy"

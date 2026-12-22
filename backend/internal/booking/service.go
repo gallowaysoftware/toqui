@@ -35,6 +35,7 @@ type bookingQueries interface {
 	UpdateBooking(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
 	GetTripCostSummary(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
 	ListBookingsByTrip(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
+	ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype.UUID) ([]string, error)
 	GetBookingByID(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error)
 	DeleteBooking(ctx context.Context, arg dbgen.DeleteBookingParams) (int64, error)
 	LinkBookingToTripForOwnerOrEditor(ctx context.Context, arg dbgen.LinkBookingToTripForOwnerOrEditorParams) (dbgen.Booking, error)
@@ -700,6 +701,12 @@ func (s *Service) ListByTrip(ctx context.Context, userID uuid.UUID, tripID uuid.
 		TripID: pgtype.UUID{Bytes: tripID, Valid: true},
 		UserID: userID,
 	})
+}
+
+// ConfirmationCodesByTrip returns the confirmation code of every booking on
+// the trip, whoever added it.
+func (s *Service) ConfirmationCodesByTrip(ctx context.Context, tripID uuid.UUID) ([]string, error) {
+	return s.queries.ListConfirmationCodesByTrip(ctx, pgtype.UUID{Bytes: tripID, Valid: true})
 }
 
 func (s *Service) GetByID(ctx context.Context, userID, bookingID uuid.UUID) (*dbgen.Booking, error) {

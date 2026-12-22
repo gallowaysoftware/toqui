@@ -130,20 +130,54 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Fetch bookings for the shared view (best-effort — omit on error).
-	var sharedBookings []sharedBooking
+	var listed []dbgen.Booking
 	if h.bookingSvc != nil {
 		bookings, err := h.bookingSvc.ListByTrip(ctx, t.UserID, t.ID)
 		if err != nil {
 			slog.Warn("get bookings for shared trip failed", "trip_id", t.ID, "error", err)
 		} else {
-			sharedBookings = buildSharedBookings(bookings)
+			listed = bookings
 		}
 	}
 
+	// Whoever holds a confirmation code can change or cancel the booking, and
+	// a link gets passed around: no answer is better than an unchecked one.
+	// Read after the list, and with the list's own codes, so a booking added
+	// or deleted between the two reads is not sent with a code unknown here.
+	var codes []string
+	if h.bookingSvc != nil {
+		codes, err = h.bookingSvc.ConfirmationCodesByTrip(ctx, t.ID)
+		if err != nil {
+			slog.Error("get confirmation codes for shared trip failed", "trip_id", t.ID, "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+	}
+	for _, b := range listed {
+		codes = append(codes, b.ConfirmationCode.String)
+	}
+	redact, err := confirmationRedactor(codes)
+	if err != nil {
+		slog.Error("redact shared trip failed", "trip_id", t.ID, "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	// Nobody is left to read the answer of a request that has ended.
+	public := func(text string) string {
+		if ctx.Err() != nil {
+			return ""
+		}
+		return redact(text)
+	}
+
 	resp := sharedTripResponse{
-		Trip:      buildSharedTripInfo(t),
-		Itinerary: buildSharedItinerary(items),
-		Bookings:  sharedBookings,
+		Trip:      buildSharedTripInfo(t, public),
+		Itinerary: buildSharedItinerary(items, public),
+		Bookings:  buildSharedBookings(listed, public),
+	}
+
+	if ctx.Err() != nil {
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -251,13 +285,13 @@ func (h *SharedHandler) authenticateRequest(r *http.Request) (uuid.UUID, bool) {
 }
 
 // buildSharedTripInfo converts a dbgen.Trip to the public-safe response format.
-func buildSharedTripInfo(t *dbgen.Trip) sharedTripInfo {
+func buildSharedTripInfo(t *dbgen.Trip, public func(string) string) sharedTripInfo {
 	info := sharedTripInfo{
-		Title:  t.Title,
+		Title:  public(t.Title),
 		Status: t.Status,
 	}
 	if t.Description.Valid {
-		info.Description = t.Description.String
+		info.Description = public(t.Description.String)
 	}
 	if t.DestinationCountry.Valid {
 		info.DestinationCountry = t.DestinationCountry.String
@@ -281,7 +315,7 @@ func buildSharedTripInfo(t *dbgen.Trip) sharedTripInfo {
 }
 
 // buildSharedItinerary groups itinerary items by day for the public response.
-func buildSharedItinerary(items []dbgen.ItineraryItem) []sharedItineraryDay {
+func buildSharedItinerary(items []dbgen.ItineraryItem, public func(string) string) []sharedItineraryDay {
 	dayMap := make(map[int32]*sharedItineraryDay)
 	var dayOrder []int32
 
@@ -303,13 +337,13 @@ func buildSharedItinerary(items []dbgen.ItineraryItem) []sharedItineraryDay {
 
 		si := sharedItineraryItem{}
 		if item.Title.Valid {
-			si.Title = item.Title.String
+			si.Title = public(item.Title.String)
 		}
 		if item.Type.Valid {
 			si.Type = item.Type.String
 		}
 		if item.Description.Valid {
-			si.Description = item.Description.String
+			si.Description = public(item.Description.String)
 		}
 
 		day.Items = append(day.Items, si)
@@ -324,15 +358,15 @@ func buildSharedItinerary(items []dbgen.ItineraryItem) []sharedItineraryDay {
 
 // buildSharedBookings converts DB bookings to the public-safe response format.
 // No raw_source, no user_id — just the essential booking info for display.
-func buildSharedBookings(bookings []dbgen.Booking) []sharedBooking {
+func buildSharedBookings(bookings []dbgen.Booking, public func(string) string) []sharedBooking {
 	result := make([]sharedBooking, 0, len(bookings))
 	for _, b := range bookings {
 		sb := sharedBooking{
 			Type:  b.Type,
-			Title: b.Title,
+			Title: public(b.Title),
 		}
 		if b.Provider.Valid {
-			sb.Provider = b.Provider.String
+			sb.Provider = public(b.Provider.String)
 		}
 		if b.StartTime.Valid {
 			sb.StartTime = b.StartTime.Time.Format("2006-01-02T15:04:05Z")

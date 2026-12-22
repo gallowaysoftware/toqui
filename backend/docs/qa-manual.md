@@ -384,6 +384,7 @@ Walk through these flows after injecting the token:
 
 - [ ] Share button generates a link
 - [ ] `/shared/<token>` is accessible without auth
+- [ ] `/shared/<token>` shows no booking confirmation code, in the page or in the JSON it is built from
 - [ ] Unshare revokes access (shared link 404s)
 
 ### Settings

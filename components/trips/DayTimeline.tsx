@@ -19,8 +19,8 @@ const CLOCK_WIDTH = 52;
 
 type Props = {
   blocks: DayBlock[];
-  /** Asked of one open slot: the days it covers. */
-  onAskIdeas: (days: TripDay[]) => void;
+  /** Asked of one open slot: the days it covers. Left out where the reader cannot plan, and the slots then only say they are open. */
+  onAskIdeas?: (days: TripDay[]) => void;
 };
 
 /** "Sat 20 Mar", "Wed 24 Mar to Sat 27 Mar", or the day numbers when the trip has no dates. */
@@ -120,14 +120,16 @@ function OpenSlot({
           ? t("tripPage.nothingPlanned")
           : t("tripPage.openDays", { count: days.length })}
       </Text>
-      <Button
-        label={t("tripPage.askForIdeas")}
-        variant="inverse"
-        icon={(color) => <Sparkles color={color} size={16} />}
-        accessibilityLabel={t("tripPage.askForIdeasFor", { dates: label })}
-        onPress={() => onAskIdeas(days)}
-        style={styles.openAction}
-      />
+      {onAskIdeas && (
+        <Button
+          label={t("tripPage.askForIdeas")}
+          variant="inverse"
+          icon={(color) => <Sparkles color={color} size={16} />}
+          accessibilityLabel={t("tripPage.askForIdeasFor", { dates: label })}
+          onPress={() => onAskIdeas(days)}
+          style={styles.openAction}
+        />
+      )}
     </View>
   );
 }

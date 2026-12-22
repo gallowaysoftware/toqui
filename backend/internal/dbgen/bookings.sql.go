@@ -612,6 +612,32 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUser
 	return items, nil
 }
 
+const listConfirmationCodesByTrip = `-- name: ListConfirmationCodesByTrip :many
+SELECT confirmation_code::text FROM bookings
+WHERE trip_id = $1 AND confirmation_code IS NOT NULL AND confirmation_code <> ''
+`
+
+// Every member's bookings, not one person's: the public view of a trip must name none of them.
+func (q *Queries) ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listConfirmationCodesByTrip, tripID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var confirmation_code string
+		if err := rows.Scan(&confirmation_code); err != nil {
+			return nil, err
+		}
+		items = append(items, confirmation_code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const mergeBooking = `-- name: MergeBooking :one
 UPDATE bookings SET
   confirmation_code = COALESCE(NULLIF($1, ''), confirmation_code),

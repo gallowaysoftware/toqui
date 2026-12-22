@@ -106,6 +106,13 @@ describe("DayTimeline", () => {
     expect(screen.getByText("Days 5 to 8")).toBeTruthy();
   });
 
+  it("only says a slot is open where the reader cannot plan", () => {
+    render(createElement(DayTimeline, { blocks }));
+    expect(screen.getAllByTestId("open-days")).toHaveLength(2);
+    expect(screen.getByText("4 open days")).toBeTruthy();
+    expect(screen.queryByText("Ask for ideas")).toBeNull();
+  });
+
   it("asks for ideas for the days of the slot that was pressed", () => {
     const onAskIdeas = vi.fn();
     render(createElement(DayTimeline, { blocks, onAskIdeas }));

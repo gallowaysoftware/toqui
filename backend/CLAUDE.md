@@ -551,7 +551,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 ### Public (no auth)
 - `GET /api/guides`, `GET /api/guides/{slug}` — destination guides
 - `GET /api/destinations/search` — destination autocomplete
-- `GET /shared/{token}` — public shared-trip view
+- `GET /shared/{token}` — public shared-trip view. Every title and note it sends passes through `confirmationRedactor` (`shared_redact.go`) first, which blanks the confirmation codes of the trip's bookings (four letters and digits or more, in any case, with or without spaces and dashes) and drops the booking import's "(confirmation: …" note. It is a text search with stated limits (see the file), not a guarantee about free text
 - `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` — deep linking
 
 ### Authenticated REST
