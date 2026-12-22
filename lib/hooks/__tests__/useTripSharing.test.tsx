@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  onlineManager,
+} from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
 import { Platform, Share } from "react-native";
 import "@/lib/i18n";
@@ -103,6 +107,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   Object.assign(navigator, { share: undefined });
+  onlineManager.setOnline(true);
 });
 
 describe("useTripSharing", () => {
@@ -224,6 +229,34 @@ describe("useStartSharing and useStopSharing", () => {
     );
   });
 
+  it("drops the answer of a read that was sent before the change and lands after it", async () => {
+    const { wrapper } = harness();
+    const first = renderHook(() => useTripSharing("trip-1"), { wrapper });
+    await waitFor(() =>
+      expect(first.result.current.data).toEqual({ link: null }),
+    );
+    first.unmount();
+
+    // The settings screen opens: a read goes out and is slow to come back.
+    let land: (res: unknown) => void = () => {};
+    mockAuthFetch.mockImplementationOnce(
+      () => new Promise((resolve) => (land = resolve)),
+    );
+    const { result } = renderHook(
+      () => ({
+        sharing: useTripSharing("trip-1"),
+        start: useStartSharing("trip-1"),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(calls(STATUS)).toHaveLength(2));
+
+    await act(() => result.current.start.mutateAsync());
+    await act(async () => land(answer({ shared: false })));
+
+    expect(result.current.sharing.data).toEqual({ link: LINK });
+  });
+
   it("asks again each time the state is shown, however recent the last answer", async () => {
     const { wrapper } = harness();
     const first = renderHook(() => useTripSharing("trip-1"), { wrapper });
@@ -328,6 +361,19 @@ describe("useShareTrip", () => {
     await press();
     expect(mockConfirm).not.toHaveBeenCalled();
     expect(calls(SHARE, "POST")).toHaveLength(0);
+    expect(mockNotice).toHaveBeenCalledWith({
+      title: "This trip couldn't be shared. Please try again.",
+    });
+  });
+
+  // A request held until the browser is back online would ask its question,
+  // or make its link, long after the press.
+  it("fails at once while the browser is offline, holding nothing for later", async () => {
+    onlineManager.setOnline(false);
+    mockAuthFetch.mockRejectedValue(new TypeError("Failed to fetch"));
+    const result = await press();
+    expect(result.current.isSharing).toBe(false);
+    expect(mockConfirm).not.toHaveBeenCalled();
     expect(mockNotice).toHaveBeenCalledWith({
       title: "This trip couldn't be shared. Please try again.",
     });

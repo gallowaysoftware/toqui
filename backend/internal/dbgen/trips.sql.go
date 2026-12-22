@@ -170,7 +170,8 @@ func (q *Queries) DisableTripSharing(ctx context.Context, arg DisableTripSharing
 }
 
 const enableTripSharing = `-- name: EnableTripSharing :one
-UPDATE trips SET share_token = COALESCE(share_token, $1), updated_at = NOW()
+UPDATE trips SET share_token = COALESCE(share_token, $1),
+    updated_at = CASE WHEN share_token IS NULL THEN NOW() ELSE updated_at END
 WHERE id = $2 AND user_id = $3
 RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone
 `
@@ -182,6 +183,7 @@ type EnableTripSharingParams struct {
 }
 
 // A trip already shared keeps its token: asking again must not break the link passed around.
+// Nor is it a change to the trip, whose updated_at is the version of every member's offline copy.
 func (q *Queries) EnableTripSharing(ctx context.Context, arg EnableTripSharingParams) (Trip, error) {
 	row := q.db.QueryRow(ctx, enableTripSharing, arg.ShareToken, arg.ID, arg.UserID)
 	var i Trip

@@ -815,9 +815,12 @@ func TestEnableSharing_TokenIsAlphanumericAndPersisted(t *testing.T) {
 		},
 	}
 	svc := newTestService(t, q)
-	token, err := svc.EnableSharing(context.Background(), userID, tripID)
+	token, created, err := svc.EnableSharing(context.Background(), userID, tripID)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
+	}
+	if !created {
+		t.Error("created = false for a trip that had no link")
 	}
 	if len(token) != shareTokenLength {
 		t.Errorf("token length: got %d, want %d", len(token), shareTokenLength)
@@ -834,12 +837,12 @@ func TestEnableSharing_ReturnsTheTokenTheTripAlreadyHas(t *testing.T) {
 			return dbgen.Trip{ShareToken: pgtype.Text{String: "alreadyOutThere", Valid: true}}, nil
 		},
 	}
-	token, err := newTestService(t, q).EnableSharing(context.Background(), uuid.New(), uuid.New())
+	token, created, err := newTestService(t, q).EnableSharing(context.Background(), uuid.New(), uuid.New())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if token != "alreadyOutThere" {
-		t.Errorf("token = %q, want the trip's own", token)
+	if token != "alreadyOutThere" || created {
+		t.Errorf("token %q, created %v; want the trip's own link, not a new one", token, created)
 	}
 }
 
@@ -884,7 +887,7 @@ func TestEnableSharing_QueryErrorWrapped(t *testing.T) {
 		},
 	}
 	svc := newTestService(t, q)
-	_, err := svc.EnableSharing(context.Background(), uuid.New(), uuid.New())
+	_, _, err := svc.EnableSharing(context.Background(), uuid.New(), uuid.New())
 	if err == nil || !strings.Contains(err.Error(), "enable trip sharing") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}

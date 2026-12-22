@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -85,10 +87,56 @@ func (e *sharingEnv) as(userID uuid.UUID, method, target, body string) *httptest
 	return rec
 }
 
+// public reads a share link as anyone may. No answer of it may be kept by a
+// proxy: a kept copy would outlive the owner's stopping.
 func (e *sharingEnv) public(token string) *httptest.ResponseRecorder {
+	e.t.Helper()
 	rec := httptest.NewRecorder()
 	e.h.HandlePublicView(rec, httptest.NewRequest(http.MethodGet, "/shared/"+token, nil))
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		e.t.Errorf("GET /shared/%s (%d): Cache-Control = %q, want no-store", token, rec.Code, got)
+	}
 	return rec
+}
+
+// auditEvents collects the audit log's event names while the test runs.
+type auditEvents struct {
+	slog.Handler
+	mu    sync.Mutex
+	names []string
+}
+
+func (a *auditEvents) Handle(_ context.Context, r slog.Record) error {
+	r.Attrs(func(attr slog.Attr) bool {
+		if attr.Key == "audit_event" {
+			a.mu.Lock()
+			a.names = append(a.names, attr.Value.String())
+			a.mu.Unlock()
+		}
+		return true
+	})
+	return nil
+}
+
+func (a *auditEvents) count(name string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, got := range a.names {
+		if got == name {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *sharingEnv) updatedAt(tripID uuid.UUID) time.Time {
+	e.t.Helper()
+	var at time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT updated_at FROM trips WHERE id = $1`, tripID).Scan(&at); err != nil {
+		e.t.Fatalf("read updated_at: %v", err)
+	}
+	return at
 }
 
 type sharingStatus struct {
@@ -101,6 +149,10 @@ func (e *sharingEnv) status(userID, tripID uuid.UUID) sharingStatus {
 	rec := e.as(userID, http.MethodGet, "/api/trips/share?trip_id="+tripID.String(), "")
 	if rec.Code != http.StatusOK {
 		e.t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	// The token is the whole of the link's secret.
+	if got := rec.Header().Get("Cache-Control"); got != "private, no-store" {
+		e.t.Errorf("sharing status: Cache-Control = %q, want private, no-store", got)
 	}
 	var got sharingStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
@@ -115,6 +167,10 @@ func TestSharing_OnlyTheOwnerTurnsItOnAndOff(t *testing.T) {
 	e := newSharingEnv(t)
 	ctx := context.Background()
 	owner, editor, stranger := e.person("owner"), e.person("editor"), e.person("stranger")
+	audited := &auditEvents{Handler: slog.Default().Handler()}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(audited))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	tr, err := e.tripSvc.Create(ctx, owner.ID, "Lisbon", "", nil, nil)
 	if err != nil {
@@ -190,8 +246,17 @@ func TestSharing_OnlyTheOwnerTurnsItOnAndOff(t *testing.T) {
 	if rec := e.public(first); rec.Code != http.StatusOK {
 		t.Fatalf("the new link: status = %d, body %q", rec.Code, rec.Body.String())
 	}
+	// Sharing a shared trip changes nothing: not the link, not the trip's
+	// version (every member's offline copy hangs on it), not the audit trail.
+	shared := e.updatedAt(tr.ID)
 	if again := share(); again != first {
 		t.Errorf("sharing a shared trip changed its link from %q to %q", first, again)
+	}
+	if now := e.updatedAt(tr.ID); !now.Equal(shared) {
+		t.Errorf("sharing a shared trip moved updated_at from %v to %v", shared, now)
+	}
+	if n := audited.count("trip.share"); n != 1 {
+		t.Errorf("trip.share audited %d times after one link was made, want 1", n)
 	}
 	if got := e.status(owner.ID, tr.ID); got != (sharingStatus{Shared: true, ShareToken: first}) {
 		t.Errorf("status = %+v, want shared with %q", got, first)
@@ -289,7 +354,7 @@ func TestSharedView_SendsOnlyWhatThePageReads(t *testing.T) {
 	if _, err := e.tripSvc.CreateItineraryItemWithCost(ctx, tr.ID, 1, 0, "flight", "Flight out", "Morning", &cost, "CAD"); err != nil {
 		t.Fatalf("create item: %v", err)
 	}
-	token, err := e.tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
+	token, _, err := e.tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
 	if err != nil {
 		t.Fatalf("enable sharing: %v", err)
 	}

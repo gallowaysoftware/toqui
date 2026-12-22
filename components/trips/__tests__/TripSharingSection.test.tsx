@@ -84,12 +84,19 @@ describe("TripSharingSection", () => {
     expect(sharing.refetch).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps showing the link when a later read fails", () => {
-    sharing.data = { link: LINK };
+  it("does not pass off an older answer as the state once a read has failed", () => {
+    sharing.data = { link: null };
     sharing.isError = true;
-    show();
-    expect(screen.getByTestId("trip-sharing-link")).toHaveTextContent(LINK);
-    expect(screen.queryByTestId("trip-sharing-load-error")).toBeNull();
+    const view = show();
+    expect(screen.queryByText("Not shared")).toBeNull();
+    expect(screen.queryByTestId("trip-sharing-start")).toBeNull();
+    expect(screen.getByTestId("trip-sharing-load-error")).toBeTruthy();
+
+    sharing.data = { link: LINK };
+    view.rerender(createElement(TripSharingSection, { tripId: "trip-1" }));
+    expect(screen.queryByText("Shared")).toBeNull();
+    expect(screen.queryByTestId("trip-sharing-link")).toBeNull();
+    expect(screen.getByTestId("trip-sharing-retry")).toBeTruthy();
   });
 
   describe("a trip that is not shared", () => {

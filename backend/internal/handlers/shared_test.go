@@ -38,6 +38,10 @@ func TestSharedHandler_HandlePublicView_EmptyToken(t *testing.T) {
 	if w.Code != http.StatusNotFound {
 		t.Errorf("expected status %d, got %d", http.StatusNotFound, w.Code)
 	}
+	// "Not found" is as true only for now as the trip itself would be.
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 }
 
 func TestSharedHandler_HandlePublicView_InvalidToken(t *testing.T) {

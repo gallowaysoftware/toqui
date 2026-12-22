@@ -626,7 +626,10 @@ func main() {
 	// breaks ConnectRPC server-streaming RPCs (e.g. ChatService/SendMessage).
 	var handler http.Handler
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		handler = otelhttp.NewHandler(inner, "toqui-backend")
+		// A span records the path, and a share link's path is its secret.
+		handler = otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(func(r *http.Request) bool {
+			return !strings.HasPrefix(r.URL.Path, telemetry.SharedPathPrefix)
+		}))
 	} else {
 		handler = inner
 	}
@@ -804,7 +807,7 @@ func requestLoggingMiddleware(next http.Handler) http.Handler {
 
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", telemetry.RecordedPath(r.URL.Path),
 			"status", sw.status,
 			"duration_ms", duration.Milliseconds(),
 			"user_agent", r.Header.Get("User-Agent"),

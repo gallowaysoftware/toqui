@@ -3,6 +3,7 @@ package telemetry
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -63,6 +64,19 @@ func (w *statusWriter) Flush() {
 	}
 }
 
+// SharedPathPrefix is where the public view of a shared trip is served.
+const SharedPathPrefix = "/shared/"
+
+// RecordedPath is a request's path as logs and metrics may keep it. The token
+// in a share link is the whole of the link's secret, and it lasts until the
+// owner stops sharing: it is left out.
+func RecordedPath(path string) string {
+	if strings.HasPrefix(path, SharedPathPrefix) {
+		return SharedPathPrefix + ":token"
+	}
+	return path
+}
+
 // Middleware returns an http.Handler that records request duration and count
 // metrics for every HTTP request. It should wrap the outermost layer of the
 // middleware chain (or just inside otelhttp) so it captures all requests.
@@ -79,7 +93,7 @@ func Middleware(m *Metrics, next http.Handler) http.Handler {
 		duration := time.Since(start).Seconds()
 		attrs := metric.WithAttributes(
 			attribute.String("http.request.method", r.Method),
-			attribute.String("http.route", r.URL.Path),
+			attribute.String("http.route", RecordedPath(r.URL.Path)),
 			attribute.String("http.response.status_code", strconv.Itoa(sw.status)),
 		)
 		m.RequestDuration.Record(r.Context(), duration, attrs)

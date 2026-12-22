@@ -82,8 +82,9 @@ export function TripSharingSection({ tripId }: { tripId: string }) {
   };
 
   let body;
-  if (sharing.data === undefined) {
-    // A failed refetch still has the last answer; only a first read that failed has nothing to show.
+  // An answer older than a read that failed is not shown as the state: "Not
+  // shared" must never stand over a trip that may be shared.
+  if (sharing.data === undefined || sharing.isError) {
     body = sharing.isError ? (
       <>
         <Notice

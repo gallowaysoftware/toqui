@@ -95,6 +95,9 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// A copy kept by a proxy would go on answering after the owner stops sharing.
+	w.Header().Set("Cache-Control", "no-store")
+
 	// Extract token from path: /shared/{token}
 	token := strings.TrimPrefix(r.URL.Path, "/shared/")
 	if token == "" || strings.Contains(token, "/") {
@@ -241,7 +244,7 @@ func (h *SharedHandler) HandleEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := h.tripSvc.EnableSharing(r.Context(), userID, tripID)
+	token, created, err := h.tripSvc.EnableSharing(r.Context(), userID, tripID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			http.Error(w, "trip not found", http.StatusNotFound)
@@ -252,7 +255,9 @@ func (h *SharedHandler) HandleEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	audit.Log(audit.EventTripShare, "user_id", userID.String(), "trip_id", tripID.String())
+	if created {
+		audit.Log(audit.EventTripShare, "user_id", userID.String(), "trip_id", tripID.String())
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(enableSharingResponse{

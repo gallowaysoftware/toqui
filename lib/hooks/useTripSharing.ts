@@ -17,6 +17,11 @@ const sharingKey = (tripId: string, accessToken: string | null) =>
 
 const linkFor = (token: string) => getPublicUrl(`/shared/${token}`);
 
+// The library's default holds a request back while the browser says it is
+// offline and sends it on reconnect: a link made, or a question asked, long
+// after the press. These fail at once instead.
+const NOW_OR_NEVER = { networkMode: "always" } as const;
+
 async function readSharing(
   tripId: string,
   accessToken: string | null,
@@ -41,26 +46,32 @@ export function useTripSharing(tripId: string, enabled = true) {
     enabled: enabled && !!accessToken && !!tripId,
     // "Not shared" from a minute ago is no answer: the link may have been made on another device.
     staleTime: 0,
+    ...NOW_OR_NEVER,
   });
 }
 
-// A request that failed may still have reached the server, so what the screen
-// says about the link is read again, not assumed unchanged.
-function useRereadSharing(tripId: string) {
+function useSharingCache(tripId: string) {
   const { accessToken } = useAuth();
   const queryClient = useQueryClient();
-  return () =>
-    queryClient.invalidateQueries({
-      queryKey: sharingKey(tripId, accessToken),
-    });
+  const queryKey = sharingKey(tripId, accessToken);
+  return {
+    // A read sent before the change can land after it; its answer is dropped.
+    settle: async (sharing: TripSharing) => {
+      await queryClient.cancelQueries({ queryKey });
+      queryClient.setQueryData<TripSharing>(queryKey, sharing);
+    },
+    // A request that failed may still have reached the server, so the state
+    // is read again, not assumed unchanged.
+    reread: () => queryClient.invalidateQueries({ queryKey }),
+  };
 }
 
 /** Makes the trip's public link. A trip that has one keeps it. */
 export function useStartSharing(tripId: string) {
   const { accessToken } = useAuth();
-  const queryClient = useQueryClient();
-  const reread = useRereadSharing(tripId);
+  const cache = useSharingCache(tripId);
   return useMutation<TripSharing & { link: string }, Error, void>({
+    ...NOW_OR_NEVER,
     mutationFn: async () => {
       const res = await authFetch(
         `${getConfig().apiUrl}/api/trips/share`,
@@ -72,18 +83,17 @@ export function useStartSharing(tripId: string) {
       if (!body.share_token) throw new Error("share: no token in the answer");
       return { link: linkFor(body.share_token) };
     },
-    onSuccess: (sharing) =>
-      queryClient.setQueryData(sharingKey(tripId, accessToken), sharing),
-    onError: reread,
+    onSuccess: cache.settle,
+    onError: cache.reread,
   });
 }
 
 /** Takes the trip's public link away: its address stops answering. */
 export function useStopSharing(tripId: string) {
   const { accessToken } = useAuth();
-  const queryClient = useQueryClient();
-  const reread = useRereadSharing(tripId);
+  const cache = useSharingCache(tripId);
   return useMutation<void, Error, void>({
+    ...NOW_OR_NEVER,
     mutationFn: async () => {
       const res = await authFetch(
         `${getConfig().apiUrl}/api/trips/unshare`,
@@ -92,11 +102,8 @@ export function useStopSharing(tripId: string) {
       );
       if (!res.ok) throw new HttpError(`unshare: ${res.status}`, res.status);
     },
-    onSuccess: () =>
-      queryClient.setQueryData<TripSharing>(sharingKey(tripId, accessToken), {
-        link: null,
-      }),
-    onError: reread,
+    onSuccess: () => cache.settle({ link: null }),
+    onError: cache.reread,
   });
 }
 
@@ -161,6 +168,7 @@ export function useShareTrip(tripId: string, title: string) {
         queryKey: sharingKey(tripId, accessToken),
         queryFn: () => readSharing(tripId, accessToken),
         staleTime: 0,
+        ...NOW_OR_NEVER,
       });
       if (!link) {
         const agreed = await confirmDestructive({

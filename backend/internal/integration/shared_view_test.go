@@ -47,7 +47,7 @@ func TestSharedView_NamesNoConfirmationCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create trip: %v", err)
 	}
-	token, err := tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
+	token, _, err := tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
 	if err != nil {
 		t.Fatalf("enable sharing: %v", err)
 	}
