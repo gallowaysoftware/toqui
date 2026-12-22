@@ -112,6 +112,22 @@ const KEYS_USED_IN_APP: string[] = [
   "share.button",
   "trips.sharedBadge",
 
+  // app/shared/[token].tsx
+  "sharedTrip.eyebrow",
+  "sharedTrip.pageTitle",
+  "sharedTrip.summary",
+  "sharedTrip.home",
+  "sharedTrip.loading",
+  "sharedTrip.empty",
+  "sharedTrip.goneTitle",
+  "sharedTrip.goneBody",
+  "sharedTrip.errorTitle",
+  "sharedTrip.errorBody",
+  "sharedTrip.closingTitle",
+  "sharedTrip.closingBody",
+  "sharedTrip.openApp",
+  "sharedTrip.planOwn",
+
   // app/(tabs)/settings.tsx
   "settings.account",
   "settings.deleteAccount",

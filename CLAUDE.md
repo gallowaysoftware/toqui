@@ -72,7 +72,7 @@ app/                          Expo Router pages (file-based routing)
     callback.tsx              Google OAuth callback handler
     email-login.tsx           Sign-in screen: passkey, or email + password
     email-register.tsx        Registration screen: passkey-only account, or email + password
-  shared/[token]/index.tsx    Public shared trip view
+  shared/[token].tsx          Public view of a shared trip: its dates and plan day by day, read-only, no app navigation
   onboarding.tsx              Onboarding flow
   privacy.tsx                 Privacy policy
   terms.tsx                   Terms of service
@@ -122,7 +122,7 @@ components/                   Shared UI components
   trips/
     AskCard.tsx               Trip page, beside the plan: questions worth asking next and the way into the chat
     BookingList.tsx           A trip's bookings in the order they happen: kind, day and confirmation code; optional control per row
-    DayTimeline.tsx           Trip page: the plan day by day, with one slot per run of open days
+    DayTimeline.tsx           Trip page and shared page: the plan day by day, with one slot per run of open days
     NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
     RouteCard.tsx             Trip page: the stops in a row, with nights at each and the flight between
     RouteArt.tsx              The route drawn as hops between stops (wide screens)
@@ -154,6 +154,7 @@ lib/                          Shared utilities
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
   tripDays.ts                 tripDays() and dayBlocks() — every day of a trip, planned or not, and runs of open days
+  sharedTrip.ts               The public answer for a shared trip, fetched and turned into the trip page's shapes
   tripRoute.ts                routeStops() and routeTimeline() — the airports a trip's flights stop at, connections left out, with times and nights
   tripStats.ts                tripStats() — confirmed bookings, open days and head count for a trip
   google-auth.ts              useGoogleAuth() hook — expo-auth-session PKCE wrapper

@@ -109,6 +109,11 @@ func (s *stubQueries) ListBookingsByTrip(ctx context.Context, arg dbgen.ListBook
 	return nil, nil
 }
 
+func (s *stubQueries) ListConfirmationCodesByTrip(context.Context, pgtype.UUID) ([]string, error) {
+	s.tb.Fatalf("stubQueries.ListConfirmationCodesByTrip called unexpectedly")
+	return nil, nil
+}
+
 func (s *stubQueries) GetBookingByID(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
 	if s.getBookingByIDFn != nil {
 		return s.getBookingByIDFn(ctx, arg)

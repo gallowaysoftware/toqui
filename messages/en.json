@@ -533,24 +533,27 @@
       "other": "Working on it"
     }
   },
+  "sharedTrip": {
+    "eyebrow": "Shared trip",
+    "pageTitle": "{{title}} — Toqui",
+    "summary": "A trip shared from Toqui.",
+    "home": "Toqui home",
+    "loading": "Loading the trip",
+    "empty": "Nothing is planned for this trip yet.",
+    "goneTitle": "This link doesn't open a trip",
+    "goneBody": "Its owner may have stopped sharing it, or part of the link is missing.",
+    "errorTitle": "The trip couldn't be loaded",
+    "errorBody": "Check your connection and try again.",
+    "closingTitle": "Planned with Toqui",
+    "closingBody": "Toqui keeps a trip's plan, bookings and map in one place.",
+    "openApp": "Open Toqui",
+    "planOwn": "Plan a trip of your own"
+  },
   "share": {
     "promptTitle": "Your itinerary is ready!",
     "promptSubtitle": "Share it with your travel companions",
     "nudgeBanner": "Share this trip with friends →",
     "nudgeDismissed": "Dismissed",
-    "signInToSave": "Sign in to plan a trip like this",
-    "signInWithGoogle": "Continue with Google",
-    "orContinue": "or",
-    "ctaHeading": "Plan your own trip in minutes",
-    "ctaHeadingLoggedIn": "Like this itinerary?",
-    "ctaBody": "Chat with AI travel experts and get a personalized itinerary. Free to try, no credit card required.",
-    "ctaBodyLoggedIn": "Start a similar trip in your account and customize it with AI.",
-    "ctaButtonSignup": "Start Planning for Free",
-    "ctaButtonLoggedIn": "Plan a Similar Trip",
-    "socialProof": "Plan your perfect trip with AI-powered travel expertise",
-    "valuePropExperts": "800+ expert personas for every destination",
-    "valuePropItineraries": "Day-by-day itineraries built from conversation",
-    "valuePropMinutes": "Plan your perfect trip in minutes, not hours",
     "button": "Share"
   },
   "collaborators": {
