@@ -36,7 +36,8 @@ export interface OfflineSyncState {
 }
 
 export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
-  const { accessToken } = useAuth();
+  const { accessToken, user } = useAuth();
+  const userId = user?.id;
   const { isConnected } = useNetworkStatus();
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -63,14 +64,19 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
     try {
       // Read existing sync metadata for conditional fetch
       const existingMeta = await offlineStorage.get<OfflineSyncMeta>(syncMetaKey(tripId));
-      const lastModified = existingMeta?.lastModified ?? "";
+      // Someone else's copy is replaced whole, never kept as "not modified".
+      const stored = await offlineStorage.get<OfflineTripBundle>(bundleKey(tripId));
+      const mine = !!userId && stored?.savedBy === userId;
+      const lastModified = (mine && existingMeta?.lastModified) || "";
 
       const url = new URL(`/api/trips/${encodeURIComponent(tripId)}/bundle`, getConfig().apiUrl);
       if (lastModified) {
         url.searchParams.set("last_modified", lastModified);
       }
 
-      const res = await authFetch(url.toString(), accessToken);
+      // The address is the same for everyone on the trip and the answer is not:
+      // a cache that revalidates by address would hand over the last person's bundle.
+      const res = await authFetch(url.toString(), accessToken, { cache: "no-store" });
 
       if (res.status === 304) {
         // Not modified — update sync timestamp only
@@ -94,7 +100,7 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
       }
 
       const bundle: OfflineTripBundle = await res.json();
-      await offlineStorage.set(bundleKey(tripId), bundle);
+      await offlineStorage.set(bundleKey(tripId), { ...bundle, savedBy: userId });
 
       const now = new Date().toISOString();
       const meta: OfflineSyncMeta = {
@@ -110,7 +116,7 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
     } finally {
       if (mountedRef.current) setIsSyncing(false);
     }
-  }, [tripId, accessToken]);
+  }, [tripId, accessToken, userId]);
 
   // Sync on mount and periodically while online
   useEffect(() => {

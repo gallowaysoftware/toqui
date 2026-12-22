@@ -562,7 +562,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 - `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing
 - `POST /api/trips/accept-invite`, `POST /api/trips/{id}/invite`, `GET /api/trips/{id}/collaborators`, `DELETE /api/trips/{id}/collaborators/{userId}` — collaboration (invite emails via Resend when configured)
 - `GET /api/trips/{id}/export/ical`, `GET /api/trips/{id}/export/pdf` — itinerary exports
-- `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`)
+- `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + the asker's own bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`; `no-store`, since one address answers each person differently)
 
 ### Debug (local only)
 - `GET /debug/pprof/*` — disabled outside `TARGET_ENV=local`

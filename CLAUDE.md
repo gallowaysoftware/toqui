@@ -65,7 +65,7 @@ app/                          Expo Router pages (file-based routing)
       _layout.tsx             Trip detail stack navigator
       index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px
       chat.tsx                AI chat for trip planning
-      bookings.tsx            Booking management
+      bookings.tsx            A trip's bookings: add one by pasting its confirmation, delete one
       members.tsx             People on the trip: the list (owner and editors only), and for the owner inviting and removing
       settings.tsx            Trip settings: details and deletion for the owner, a link to the people; read-only for others
   auth/
@@ -89,6 +89,7 @@ components/                   Shared UI components
     OIDCSignInButton.tsx      "Sign in with {provider}" SSO button (mounted only when OIDC enabled)
   bookings/
     bookingKind.ts            The name and icon for a kind of booking
+    AddBookingForm.tsx        Paste a confirmation for the server to read; says what was added, merged, left as it was or clashes
   chat/
     ChatInput.tsx             Message input with send button and typing state
     FollowUpSuggestions.tsx   AI-generated follow-up question chips
@@ -120,7 +121,7 @@ components/                   Shared UI components
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
     AskCard.tsx               Trip page, beside the plan: questions worth asking next and the way into the chat
-    BookingList.tsx           A trip's bookings in the order they happen: kind, day and confirmation code
+    BookingList.tsx           A trip's bookings in the order they happen: kind, day and confirmation code; optional control per row
     DayTimeline.tsx           Trip page: the plan day by day, with one slot per run of open days
     NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
     RouteCard.tsx             Trip page: the stops in a row, with nights at each and the flight between
@@ -177,6 +178,11 @@ lib/                          Shared utilities
     useAuthProviders.ts       Fetch server's enabled auth providers (email+password always; passkeys, Google and OIDC/SSO as configured)
   data/
     tripTemplates.ts          Trip template data for onboarding
+  offline/
+    offlineStorage.ts         Saved trip copies: AsyncStorage on the phone, localStorage on web
+    useOfflineSync.ts         Fetches a trip's bundle while online and saves it with who saved it, in one write
+    useOfflineTrip.ts         The saved bundle for a trip, whose it is, and whether the device is offline
+    savedBookings.ts          Reads the bookings out of a trip's saved offline copy as the server wrote it (snake_case, kind as a word)
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
     calendar-export.ts        ICS calendar export
@@ -341,7 +347,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 |------|-----------|---------|
 | `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService |
 | `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches |
-| `useBookings` | ConnectRPC | Booking CRUD (list, create, update, delete) via BookingService |
+| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text (also refreshes the plan), delete |
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
