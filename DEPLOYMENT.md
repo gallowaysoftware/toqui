@@ -71,7 +71,8 @@ expose Postgres or the backend directly.
 
 That proxy sees every request path, and the path of a shared trip
 (`/shared/<token>`) is the link's whole secret: both containers keep it
-out of their own logs, so keep it out of the proxy's access log too.
+out of their own logs for every request a browser sends, so keep it out
+of the proxy's access log too.
 
 ---
 
