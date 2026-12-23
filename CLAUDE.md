@@ -117,6 +117,7 @@ components/                   Shared UI components
   share/
     ShareNudgeBanner.tsx      Contextual nudge to share trip
   shell/
+    HeaderBack.tsx            Back button for a stack header that still has somewhere to go when the screen was opened by its address
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
     AskCard.tsx               Trip page, beside the plan: questions worth asking next and the way into the chat
