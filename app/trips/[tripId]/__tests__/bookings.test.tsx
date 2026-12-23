@@ -86,14 +86,26 @@ vi.mock("@/lib/hooks/useBookings", () => ({
   }),
   useDeleteBooking: () => remove,
 }));
-vi.mock("@/lib/offline", () => ({
-  useOfflineTrip: () => ({
-    isOffline: state.offline,
-    bundle: state.bundle,
-    isLoadingCache: state.bundleLoading,
-    savedBy: state.savedBy,
-  }),
-}));
+vi.mock("@/lib/offline", async () => {
+  const { readSavedTrip } = await vi.importActual<
+    typeof import("@/lib/offline/savedTrip")
+  >("@/lib/offline/savedTrip");
+  return {
+    // As the hook does it: what the device holds, read for whoever is signed in.
+    useOfflineTrip: () => ({
+      isOffline: state.offline,
+      saved: readSavedTrip(
+        state.bundle && {
+          trip: { id: "trip-1" },
+          ...state.bundle,
+          savedBy: state.savedBy,
+        },
+        state.user?.id,
+      ),
+      isLoadingCache: state.bundleLoading,
+    }),
+  };
+});
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({
     user: state.user,

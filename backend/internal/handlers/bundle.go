@@ -94,6 +94,7 @@ type bundleDayItem struct {
 	Description        string  `json:"description,omitempty"`
 	StartTime          string  `json:"start_time,omitempty"`
 	EndTime            string  `json:"end_time,omitempty"`
+	Timezone           string  `json:"timezone,omitempty"`
 	Latitude           float64 `json:"latitude,omitempty"`
 	Longitude          float64 `json:"longitude,omitempty"`
 	EstimatedCostCents *int64  `json:"estimated_cost_cents,omitempty"`
@@ -480,6 +481,8 @@ func buildBundleItinerary(items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]t
 		if item.EndTime.Valid {
 			bi.EndTime = item.EndTime.Time.UTC().Format(time.RFC3339)
 		}
+		// Without it the app can only show the time on the reader's own clock.
+		bi.Timezone = item.Timezone.String
 		if c, ok := coordsMap[item.ID]; ok && (c.Latitude != 0 || c.Longitude != 0) {
 			bi.Latitude = c.Latitude
 			bi.Longitude = c.Longitude

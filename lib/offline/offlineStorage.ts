@@ -11,6 +11,9 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 
 const KEY_PREFIX = "toqui_offline_";
 
+// Counts clear() calls: a sync that began before a sign-out must not write after it.
+let epoch = 0;
+
 function prefixedKey(key: string): string {
   return `${KEY_PREFIX}${key}`;
 }
@@ -54,66 +57,30 @@ export const offlineStorage = {
     }
     await AsyncStorage.removeItem(fullKey);
   },
+
+  /** Removes every saved copy on the device, whoever saved it. */
+  async clear(): Promise<void> {
+    epoch += 1;
+    if (Platform.OS === "web") {
+      Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+        .filter((key): key is string => !!key && key.startsWith(KEY_PREFIX))
+        .forEach((key) => localStorage.removeItem(key));
+      return;
+    }
+    const keys = await AsyncStorage.getAllKeys();
+    await AsyncStorage.multiRemove(
+      keys.filter((key) => key.startsWith(KEY_PREFIX)),
+    );
+  },
+
+  epoch(): number {
+    return epoch;
+  },
 };
-
-// ---------------------------------------------------------------------------
-// Trip bundle types — matches expected backend response shape from
-// GET /api/trips/{tripId}/bundle
-// ---------------------------------------------------------------------------
-
-export interface OfflineTripBundle {
-  // Whose copy this is: a bundle holds one person's bookings and their codes.
-  // Kept in the bundle itself so the two can never be written apart.
-  savedBy?: string;
-  trip: {
-    id: string;
-    title: string;
-    description: string;
-    startDate: string;
-    endDate: string;
-    status: number;
-    destinationCountry?: string;
-    isUnlocked?: boolean;
-    userId?: string;
-  };
-  itinerary: {
-    days: Array<{
-      date: string;
-      dayNumber: number;
-      items: Array<{
-        id: string;
-        title: string;
-        description: string;
-        startTime: string;
-        endTime: string;
-        location?: {
-          name: string;
-          latitude: number;
-          longitude: number;
-        };
-        category: string;
-      }>;
-    }>;
-  } | null;
-  bookings: Array<{
-    id: string;
-    title: string;
-    type: number;
-    provider: string;
-    confirmationCode: string;
-  }>;
-  messages: Array<{
-    id: string;
-    role: string;
-    content: string;
-    metadata: Record<string, string>;
-  }>;
-  lastModified: string;
-}
 
 export interface OfflineSyncMeta {
   lastSyncedAt: string; // ISO timestamp
-  lastModified: string; // Server-provided last_modified
+  lastModified: string; // When this copy was fetched, by the device's clock
 }
 
 /** Storage keys for a given trip */

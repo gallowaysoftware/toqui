@@ -49,6 +49,9 @@ const CHAT_SUGGESTION_DEFS = [
   { key: "packing", icon: Briefcase },
 ] as const;
 
+// One empty list for every render: a new one each time would re-render the message list.
+const NO_MESSAGES: ChatMessage[] = [];
+
 export default function ChatScreen() {
   const { t } = useTranslation();
   const { tripId, suggestedPrompt } = useLocalSearchParams<{
@@ -67,7 +70,7 @@ export default function ChatScreen() {
 
   // Offline support
   const { isConnected } = useNetworkStatus();
-  const { bundle: offlineBundle, hasCachedData } = useOfflineTrip(tripId);
+  const { saved } = useOfflineTrip(tripId);
   const { lastSyncedAt } = useOfflineSync(tripId);
   const isOffline = !isConnected;
 
@@ -89,23 +92,7 @@ export default function ChatScreen() {
     clearLastFailedMessage,
   } = useChat(tripId, "planning");
 
-  // When offline and no network messages loaded, use cached messages from bundle
-  const offlineMessages: ChatMessage[] = useMemo(() => {
-    if (!isOffline || messages.length > 0 || !offlineBundle?.messages)
-      return [];
-    return offlineBundle.messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .map((m) => ({
-        id: m.id,
-        role: m.role as "user" | "assistant",
-        content: m.content,
-        personaId: m.metadata?.["persona_id"] || undefined,
-        personaName: m.metadata?.["persona_name"] || undefined,
-        personaAvatar: m.metadata?.["persona_avatar"] || undefined,
-        personaAccentColor: m.metadata?.["persona_accent_color"] || undefined,
-      }));
-  }, [isOffline, messages.length, offlineBundle?.messages]);
-
+  const offlineMessages = (isOffline && saved?.messages) || NO_MESSAGES;
   const displayMessages = messages.length > 0 ? messages : offlineMessages;
 
   const flatListRef = useRef<FlatList>(null);

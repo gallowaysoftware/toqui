@@ -21,6 +21,11 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+let mockUser: { id: string } | null = { id: "me" };
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ user: mockUser }),
+}));
+
 let mockIsConnected = true;
 vi.mock("@/lib/hooks/useNetworkStatus", () => ({
   useNetworkStatus: () => ({
@@ -30,129 +35,100 @@ vi.mock("@/lib/hooks/useNetworkStatus", () => ({
 }));
 
 import { useOfflineTrip } from "../useOfflineTrip";
-import type { OfflineTripBundle } from "../offlineStorage";
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
+const save = (savedBy: string | undefined) =>
+  localStorage.setItem(
+    "toqui_offline_bundle_trip-1",
+    JSON.stringify({
+      savedBy,
+      trip: { id: "trip-1", title: "Cached Trip", start_date: "2024-06-01" },
+      itinerary: [{ day_number: 1, items: [{ id: "item-1", title: "Visit Beach" }] }],
+      bookings: [{ id: "b-1", type: "hotel", title: "Hotel Booking", confirmation_code: "ABC123" }],
+      chat_messages: [{ id: "m-1", role: "assistant", content: "Welcome to your trip!" }],
+    }),
+  );
+
+const read = async (tripId: string | undefined = "trip-1") => {
+  const hook = renderHook(() => useOfflineTrip(tripId));
+  await waitFor(() => {
+    expect(hook.result.current.isLoadingCache).toBe(false);
+  });
+  return hook;
+};
+
 beforeEach(() => {
   mockIsConnected = true;
+  mockUser = { id: "me" };
   localStorage.clear();
 });
 
 describe("useOfflineTrip", () => {
-  it("returns null bundle when no cached data exists", async () => {
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
-    expect(result.current.bundle).toBeNull();
-    expect(result.current.hasCachedData).toBe(false);
+  it("has no saved copy when the device holds none", async () => {
+    const { result } = await read();
+    expect(result.current.saved).toBeNull();
   });
 
-  it("returns cached bundle when data exists in storage", async () => {
-    const bundle: OfflineTripBundle = {
-      trip: {
-        id: "trip-1",
-        title: "Cached Trip",
-        description: "A cached trip",
-        startDate: "2024-06-01",
-        endDate: "2024-06-07",
-        status: 1,
-      },
-      itinerary: {
-        days: [{
-          date: "2024-06-01",
-          dayNumber: 1,
-          items: [{
-            id: "item-1",
-            title: "Visit Beach",
-            description: "Go to the beach",
-            startTime: "09:00",
-            endTime: "12:00",
-            category: "activity",
-          }],
-        }],
-      },
-      bookings: [{
-        id: "b-1",
-        title: "Hotel Booking",
-        type: 2,
-        provider: "Hotel Corp",
-        confirmationCode: "ABC123",
-      }],
-      messages: [{
-        id: "m-1",
-        role: "assistant",
-        content: "Welcome to your trip!",
-        metadata: {},
-      }],
-      lastModified: "2024-06-01T12:00:00Z",
-    };
-
-    localStorage.setItem("toqui_offline_bundle_trip-1", JSON.stringify(bundle));
-
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
-    expect(result.current.bundle).not.toBeNull();
-    expect(result.current.bundle?.trip.title).toBe("Cached Trip");
-    expect(result.current.hasCachedData).toBe(true);
-    expect(result.current.savedBy).toBeNull();
+  it("reads the copy this person saved, in the shapes the screens use", async () => {
+    save("me");
+    const { result } = await read();
+    expect(result.current.saved?.trip.title).toBe("Cached Trip");
+    expect(result.current.saved?.trip.startDate).toBe("2024-06-01");
+    expect(result.current.saved?.itinerary.days[0].items[0].title).toBe("Visit Beach");
+    expect(result.current.saved?.bookings[0].confirmationCode).toBe("ABC123");
+    expect(result.current.saved?.messages[0].content).toBe("Welcome to your trip!");
   });
 
-  it("says whose the saved copy is", async () => {
-    localStorage.setItem("toqui_offline_bundle_trip-1", JSON.stringify({ savedBy: "u-1" }));
-    // The record beside the bundle is not where this is kept.
+  it.each([
+    ["someone else", "them"],
+    ["nobody on record", undefined],
+  ])("has no saved copy when it was saved by %s", async (_, savedBy) => {
+    save(savedBy);
+    const { result } = await read();
+    expect(result.current.saved).toBeNull();
+  });
+
+  it("goes by who saved the copy, not by the record kept beside it", async () => {
+    save("them");
     localStorage.setItem(
       "toqui_offline_sync_meta_trip-1",
-      JSON.stringify({ lastSyncedAt: "x", lastModified: "y", savedBy: "u-2" }),
+      JSON.stringify({ lastSyncedAt: "x", lastModified: "y", savedBy: "me" }),
     );
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-    await waitFor(() => {
-      expect(result.current.savedBy).toBe("u-1");
-    });
+    const { result } = await read();
+    expect(result.current.saved).toBeNull();
+  });
+
+  it("lets go of the copy when its saver is no longer the one signed in", async () => {
+    save("me");
+    const { result, rerender } = await read();
+    expect(result.current.saved).not.toBeNull();
+
+    mockUser = { id: "them" };
+    rerender();
+    expect(result.current.saved).toBeNull();
+
+    mockUser = null;
+    rerender();
+    expect(result.current.saved).toBeNull();
   });
 
   it("reports isOffline based on network status", async () => {
     mockIsConnected = false;
-
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
+    const { result } = await read();
     expect(result.current.isOffline).toBe(true);
   });
 
   it("reports online when connected", async () => {
-    mockIsConnected = true;
-
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
+    const { result } = await read();
     expect(result.current.isOffline).toBe(false);
   });
 
-  it("returns null bundle when tripId is undefined", async () => {
-    const { result } = renderHook(() => useOfflineTrip(undefined));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
-    expect(result.current.bundle).toBeNull();
-    expect(result.current.hasCachedData).toBe(false);
+  it("has no saved copy when tripId is undefined", async () => {
+    const { result } = await read(undefined);
+    expect(result.current.saved).toBeNull();
   });
 
   it("loads lastSyncedAt from sync metadata", async () => {
@@ -163,13 +139,7 @@ describe("useOfflineTrip", () => {
         lastModified: "2024-06-01T12:00:00Z",
       }),
     );
-
-    const { result } = renderHook(() => useOfflineTrip("trip-1"));
-
-    await waitFor(() => {
-      expect(result.current.isLoadingCache).toBe(false);
-    });
-
+    const { result } = await read();
     expect(result.current.lastSyncedAt).toBe("2024-06-01T15:00:00Z");
   });
 });

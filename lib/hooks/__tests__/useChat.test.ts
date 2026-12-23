@@ -1,5 +1,5 @@
 // CLAIMED BY AGENT 2
-import { renderHook, act } from "@testing-library/react";
+import { renderHook, act, waitFor } from "@testing-library/react";
 import { vi, describe, it, expect, beforeEach, afterEach, type Mock } from "vitest";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { ChatMode } from "@gen/toqui/v1/chat_pb";
@@ -33,7 +33,7 @@ vi.mock("@/lib/transport", () => ({
 }));
 
 vi.mock("@/lib/auth", () => ({
-  useAuth: vi.fn(() => ({ isLoading: false, accessToken: "test-token" })),
+  useAuth: vi.fn(() => ({ isLoading: false, accessToken: "test-token", user: { id: "u-1" } })),
 }));
 
 vi.mock("react-native", () => ({
@@ -108,6 +108,7 @@ function historyResponse(
 // ---------------------------------------------------------------------------
 
 import { useChat } from "@/lib/hooks/useChat";
+import { useAuth } from "@/lib/auth";
 import { useTransport } from "@/lib/transport";
 
 beforeEach(() => {
@@ -754,6 +755,354 @@ describe("useChat", () => {
   // Chat mode mapping
   // =========================================================================
 
+  describe("a change of the person signed in", () => {
+    const signedInAs = (id: string | null) =>
+      (useAuth as Mock).mockReturnValue({
+        isLoading: false,
+        accessToken: id && "test-token",
+        user: id ? { id } : null,
+      });
+    // One transport throughout, as in the app, so that only the person changes.
+    beforeEach(() => {
+      (useTransport as Mock).mockReturnValue({});
+    });
+    afterEach(() => {
+      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: "test-token", user: { id: "u-1" } });
+      (useTransport as Mock).mockImplementation(() => ({}));
+    });
+
+    it("empties the companion's conversation, which stays mounted through a sign-out", async () => {
+      signedInAs("a");
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Try the night market.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      await act(async () => {
+        await result.current.sendMessage("Where to eat near the hotel?");
+      });
+      expect(result.current.messages).toHaveLength(2);
+
+      signedInAs(null);
+      rerender();
+      expect(result.current.messages).toEqual([]);
+
+      signedInAs("b");
+      rerender();
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.isStreaming).toBe(false);
+    });
+
+    it("reads the trip's history again for the next person", async () => {
+      signedInAs("a");
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([{ id: "h1", role: "user", content: "A's question" }]),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["A's question"]),
+      );
+
+      signedInAs("b");
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([{ id: "h2", role: "user", content: "B's question" }]),
+      );
+      rerender();
+      expect(result.current.messages).toEqual([]);
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's question"]),
+      );
+    });
+
+    it("asks for no history while nobody is signed in", async () => {
+      signedInAs("a");
+      const { rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(1));
+
+      signedInAs(null);
+      rerender();
+      await act(async () => {});
+      expect(mockGetChatHistory).toHaveBeenCalledTimes(1);
+
+      signedInAs("b");
+      rerender();
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(2));
+    });
+
+    it("keeps the tab's chat session when the stored sign-in is read at start", async () => {
+      sessionStorage.setItem("toqui_session_a_trip-1", "s-before-reload");
+      (useAuth as Mock).mockReturnValue({ isLoading: true, accessToken: null, user: null });
+      mockSendMessage.mockReturnValue(streamEvents([evt("sessionCreated", { sessionId: "s-next" })]));
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await act(async () => {});
+
+      signedInAs("a");
+      rerender();
+      await act(async () => {});
+      await act(async () => {
+        await result.current.sendMessage("And the day after?");
+      });
+
+      expect(mockSendMessage.mock.calls[0][0].sessionId).toBe("s-before-reload");
+      expect(sessionStorage.getItem("toqui_session_a_trip-1")).toBe("s-next");
+    });
+
+    it("sends under each person's own chat session, on a screen that stays mounted between them", async () => {
+      sessionStorage.setItem("toqui_session_a_companion", "s-a");
+      mockSendMessage.mockImplementation(() => streamEvents([]));
+      const sessionSentBy = async (id: string) => {
+        signedInAs(id);
+        rerender();
+        await act(async () => {});
+        await act(async () => {
+          await result.current.sendMessage("Where next?");
+        });
+        return mockSendMessage.mock.calls.at(-1)![0].sessionId;
+      };
+      signedInAs(null);
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+
+      expect(await sessionSentBy("a")).toBe("s-a");
+      signedInAs(null);
+      rerender();
+      expect(await sessionSentBy("b")).toBe("");
+      signedInAs(null);
+      rerender();
+      expect(await sessionSentBy("a")).toBe("s-a");
+    });
+
+    it("leaves the next person nothing that was typed after the last session ended", async () => {
+      signedInAs("a");
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      signedInAs(null);
+      rerender();
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("no token");
+      });
+      await act(async () => {
+        await result.current.sendMessage("Is the hotel refundable?");
+      });
+      expect(result.current.messages).not.toEqual([]);
+      expect(result.current.lastFailedMessage).not.toBeNull();
+
+      signedInAs("b");
+      rerender();
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.lastFailedMessage).toBeNull();
+      spy.mockRestore();
+    });
+
+    it("reads the history once the person's token follows them, as from another tab", async () => {
+      signedInAs("a");
+      const { rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(1));
+
+      (useAuth as Mock).mockReturnValue({ isLoading: false, accessToken: null, user: { id: "b" } });
+      rerender();
+      await act(async () => {});
+      expect(mockGetChatHistory).toHaveBeenCalledTimes(1);
+
+      signedInAs("b");
+      rerender();
+      await waitFor(() => expect(mockGetChatHistory).toHaveBeenCalledTimes(2));
+    });
+
+    it("lets the next person page back while the last person's page is still on its way", async () => {
+      signedInAs("a");
+      const pages: Record<string, (res: unknown) => void> = {};
+      const latest = { a: "A's latest", b: "B's latest" };
+      let whose: keyof typeof latest = "a";
+      mockGetChatHistory.mockImplementation((req: { pagination: { pageToken: string } }) =>
+        req.pagination.pageToken
+          ? new Promise((resolve) => (pages[req.pagination.pageToken] = resolve))
+          : Promise.resolve(
+              historyResponse([{ id: `h-${whose}`, role: "user", content: latest[whose] }], `older-${whose}`),
+            ),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(result.current.hasMoreHistory).toBe(true));
+      let loadingA!: Promise<void>;
+      await act(async () => {
+        loadingA = result.current.loadMoreHistory();
+      });
+      expect(result.current.isLoadingMore).toBe(true);
+
+      whose = "b";
+      signedInAs("b");
+      rerender();
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]),
+      );
+      expect(result.current.isLoadingMore).toBe(false);
+      let loadingB!: Promise<void>;
+      await act(async () => {
+        loadingB = result.current.loadMoreHistory();
+      });
+      expect(Object.keys(pages)).toEqual(["older-a", "older-b"]);
+
+      await act(async () => {
+        pages["older-a"](historyResponse([{ id: "h0", role: "user", content: "A's older" }]));
+        await loadingA;
+      });
+      expect(result.current.isLoadingMore).toBe(true);
+
+      await act(async () => {
+        pages["older-b"](historyResponse([{ id: "h1", role: "user", content: "B's older" }]));
+        await loadingB;
+      });
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B's older", "B's latest"]);
+      expect(result.current.isLoadingMore).toBe(false);
+    });
+
+    it("drops a reply that was still arriving, and says nothing of it", async () => {
+      signedInAs("a");
+      let rest!: () => void;
+      const held = new Promise<void>((resolve) => (rest = resolve));
+      const signals: AbortSignal[] = [];
+      mockSendMessage.mockImplementation((_req: unknown, opts: { signal: AbortSignal }) => {
+        signals.push(opts.signal);
+        return (async function* () {
+          yield evt("textDelta", { text: "Your flight " });
+          await held;
+          yield evt("textDelta", { text: "leaves at nine." });
+          yield evt("messageComplete", { fullContent: "Your flight leaves at nine.", messageId: "m1", sessionId: "s1" });
+        })();
+      });
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = result.current.sendMessage("When do I fly?");
+      });
+      expect(result.current.messages.map((m) => m.content)).toEqual(["When do I fly?", "Your flight "]);
+
+      signedInAs("b");
+      rerender();
+      expect(signals[0].aborted).toBe(true);
+      await act(async () => {
+        rest();
+        await sending;
+      });
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.isStreaming).toBe(false);
+      expect(result.current.lastFailedMessage).toBeNull();
+    });
+
+    it("keeps an older page asked for by the last person out of the next person's conversation", async () => {
+      signedInAs("a");
+      let answerOlder!: (res: unknown) => void;
+      const older = new Promise((resolve) => (answerOlder = resolve));
+      const latest = { a: "A's latest", b: "B's latest" };
+      let whose: keyof typeof latest = "a";
+      mockGetChatHistory.mockImplementation((req: { pagination: { pageToken: string } }) =>
+        req.pagination.pageToken
+          ? older
+          : Promise.resolve(historyResponse([{ id: `h-${whose}`, role: "user", content: latest[whose] }], whose === "a" ? "p2" : "")),
+      );
+      const { result, rerender } = renderHook(() => useChat("trip-1", "planning"));
+      await waitFor(() => expect(result.current.hasMoreHistory).toBe(true));
+      let loading!: Promise<void>;
+      await act(async () => {
+        loading = result.current.loadMoreHistory();
+      });
+
+      whose = "b";
+      signedInAs("b");
+      rerender();
+      await waitFor(() =>
+        expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]),
+      );
+      await act(async () => {
+        answerOlder(historyResponse([{ id: "h0", role: "user", content: "A's older" }], "p3"));
+        await loading;
+      });
+
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B's latest"]);
+      expect(result.current.hasMoreHistory).toBe(false);
+    });
+
+    it("shows the next person no error for a reply the change cut off", async () => {
+      signedInAs("a");
+      mockSendMessage.mockImplementation((_req: unknown, opts: { signal: AbortSignal }) =>
+        (async function* () {
+          yield evt("textDelta", { text: "Your flight " });
+          // As the real stream does when its request is aborted.
+          await new Promise((_, reject) =>
+            opts.signal.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))),
+          );
+        })(),
+      );
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let sending!: Promise<void>;
+      await act(async () => {
+        sending = result.current.sendMessage("When do I fly?");
+      });
+
+      signedInAs("b");
+      rerender();
+      await act(async () => {
+        await sending;
+      });
+
+      expect(result.current.messages).toEqual([]);
+      expect(result.current.lastFailedMessage).toBeNull();
+      spy.mockRestore();
+    });
+
+    it("leaves the next person's send alone when the last person's ends late", async () => {
+      signedInAs("a");
+      let endFirst!: () => void;
+      const firstHeld = new Promise<void>((resolve) => (endFirst = resolve));
+      mockSendMessage.mockImplementationOnce(() =>
+        (async function* () {
+          yield evt("textDelta", { text: "A's reply" });
+          await firstHeld;
+        })(),
+      );
+      const { result, rerender } = renderHook(() => useChat(undefined, "companion"));
+      let first!: Promise<void>;
+      await act(async () => {
+        first = result.current.sendMessage("A asks");
+      });
+
+      signedInAs("b");
+      rerender();
+      let endSecond!: () => void;
+      const secondHeld = new Promise<void>((resolve) => (endSecond = resolve));
+      let secondSignal!: AbortSignal;
+      mockSendMessage.mockImplementationOnce((_req: unknown, opts: { signal: AbortSignal }) => {
+        secondSignal = opts.signal;
+        return (async function* () {
+          yield evt("textDelta", { text: "B's reply" });
+          await secondHeld;
+        })();
+      });
+      let second!: Promise<void>;
+      await act(async () => {
+        second = result.current.sendMessage("B asks");
+      });
+      await act(async () => {
+        endFirst();
+        await first;
+      });
+
+      expect(result.current.messages.map((m) => m.content)).toEqual(["B asks", "B's reply"]);
+      expect(result.current.isStreaming).toBe(true);
+      act(() => result.current.abortStream());
+      expect(secondSignal.aborted).toBe(true);
+
+      await act(async () => {
+        endSecond();
+        await second;
+      });
+      expect(result.current.isStreaming).toBe(false);
+    });
+  });
+
   describe("mode mapping", () => {
     it("sends correct ChatMode proto enum for planning", async () => {
       mockSendMessage.mockReturnValue(streamEvents([]));
@@ -1321,12 +1670,12 @@ describe("useChat", () => {
         await result.current.sendMessage("hello");
       });
 
-      expect(sessionStorage.getItem("toqui_session_trip-1")).toBe("persistent-session-id");
+      expect(sessionStorage.getItem("toqui_session_u-1_trip-1")).toBe("persistent-session-id");
     });
 
     it("reads persisted sessionId from sessionStorage on second send after simulated remount", async () => {
       // Pre-populate sessionStorage as if a previous session had persisted it
-      sessionStorage.setItem("toqui_session_trip-1", "pre-persisted-session");
+      sessionStorage.setItem("toqui_session_u-1_trip-1", "pre-persisted-session");
 
       mockSendMessage.mockReturnValue(streamEvents([]));
 

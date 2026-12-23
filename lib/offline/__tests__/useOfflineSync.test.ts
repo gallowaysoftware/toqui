@@ -45,6 +45,7 @@ vi.mock("@/lib/authFetch", () => ({
 }));
 
 import { useOfflineSync } from "../useOfflineSync";
+import { offlineStorage } from "../offlineStorage";
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -180,6 +181,43 @@ describe("useOfflineSync", () => {
     await waitFor(() => expect(copy().fresh).toBe(true));
     expect(requested().searchParams.has("last_modified")).toBe(false);
     expect(copy()).toEqual({ fresh: true });
+  });
+
+  describe("when the device is cleared mid-sync", () => {
+    let answer!: (res: unknown) => void;
+    const start = async () => {
+      mockFetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const hook = renderHook(() => useOfflineSync("trip-1"));
+      await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+      return hook;
+    };
+    const expectNothingSaved = async ({ result }: Awaited<ReturnType<typeof start>>) => {
+      await waitFor(() => expect(result.current.isSyncing).toBe(false));
+      expect(Object.keys(localStorage)).toEqual([]);
+      expect(result.current.lastSyncedAt).toBeNull();
+    };
+
+    it("saves nothing of a bundle still being read", async () => {
+      let body!: (bundle: unknown) => void;
+      const json = vi.fn(() => new Promise((resolve) => (body = resolve)));
+      const hook = await start();
+      answer({ ok: true, status: 200, json });
+      await waitFor(() => expect(json).toHaveBeenCalled());
+
+      await offlineStorage.clear();
+      body({ fresh: true });
+
+      await expectNothingSaved(hook);
+    });
+
+    it("records no sync for an answer of no change still on its way", async () => {
+      const hook = await start();
+
+      await offlineStorage.clear();
+      answer({ ok: false, status: 304 });
+
+      await expectNothingSaved(hook);
+    });
   });
 
   it("sets syncError on fetch failure", async () => {

@@ -20,6 +20,16 @@ const chat = {
 const trip = { id: "t1", title: "Mexico", userId: "u1" };
 const share = vi.fn((_tripId: string, _title: string) => Promise.resolve());
 const network = { isConnected: true };
+const device = { stored: null as unknown };
+// The saved offline copy, as the server's bundle is kept on the device.
+const savedCopy = (savedBy: string) => ({
+  savedBy,
+  trip: { id: "t1" },
+  chat_messages: [
+    { id: "s1", role: "user", content: "Where should we eat in Oaxaca?" },
+    { id: "s2", role: "assistant", content: "Start at the Mercado 20 de Noviembre." },
+  ],
+});
 
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => params,
@@ -68,10 +78,16 @@ vi.mock("@/lib/hooks/useTripSharing", () => ({
     isSharing: false,
   }),
 }));
-vi.mock("@/lib/offline", () => ({
-  useOfflineTrip: () => ({ bundle: null, hasCachedData: false }),
-  useOfflineSync: () => ({ lastSyncedAt: null }),
-}));
+vi.mock("@/lib/offline", async () => {
+  const { readSavedTrip } = await vi.importActual<
+    typeof import("@/lib/offline/savedTrip")
+  >("@/lib/offline/savedTrip");
+  return {
+    // As the hook does it: what the device holds, read for whoever is signed in.
+    useOfflineTrip: () => ({ saved: readSavedTrip(device.stored, "u1") }),
+    useOfflineSync: () => ({ lastSyncedAt: null }),
+  };
+});
 vi.mock("@/lib/hooks/useNetworkStatus", () => ({
   useNetworkStatus: () => network,
 }));
@@ -104,6 +120,7 @@ beforeEach(() => {
   chat.toolActivity = null;
   trip.userId = "u1";
   network.isConnected = true;
+  device.stored = null;
 });
 
 describe("trip chat", () => {
@@ -196,6 +213,29 @@ describe("trip chat", () => {
     expect(screen.getByText("Message failed to send")).toBeTruthy();
     screen.getByRole("button", { name: "Retry sending the message" }).click();
     expect(sendMessage).toHaveBeenCalledWith("Hello", undefined);
+  });
+
+  it("shows the conversation this person saved while offline", () => {
+    network.isConnected = false;
+    device.stored = savedCopy("u1");
+    render(createElement(ChatScreen));
+    expect(screen.getByText("Where should we eat in Oaxaca?")).toBeTruthy();
+    expect(screen.getByText("Start at the Mercado 20 de Noviembre.")).toBeTruthy();
+  });
+
+  it("shows nothing of a conversation someone else saved on the device", () => {
+    network.isConnected = false;
+    device.stored = savedCopy("them");
+    render(createElement(ChatScreen));
+    expect(screen.queryByText("Where should we eat in Oaxaca?")).toBeNull();
+    expect(screen.queryByText("Start at the Mercado 20 de Noviembre.")).toBeNull();
+  });
+
+  it("leaves the saved conversation aside while online", () => {
+    device.stored = savedCopy("u1");
+    chat.isHistoryLoaded = true;
+    render(createElement(ChatScreen));
+    expect(screen.queryByText("Where should we eat in Oaxaca?")).toBeNull();
   });
 
   describe("once the assistant has written a plan", () => {

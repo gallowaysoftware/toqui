@@ -53,6 +53,7 @@ vi.mock("expo-secure-store", () => ({
 // Import modules under test AFTER mocks
 import { AuthProvider, useAuth } from "../auth";
 import { TransportProvider, useTransport } from "../transport";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 const { ConnectError, Code } = REAL_CONNECT;
 
 // ---------------------------------------------------------------------------
@@ -81,15 +82,21 @@ function getInterceptor() {
   return capturedInterceptors[0];
 }
 
+let queryClient = new QueryClient();
+
 // Combined provider wrapper for transport tests
 function makeWrapper(overrides?: { accessToken?: string | null }) {
   // We render AuthProvider + TransportProvider in the correct nesting.
   // To control the accessToken we prime localStorage before render.
   return function Wrapper({ children }: { children: React.ReactNode }) {
     return React.createElement(
-      AuthProvider,
-      null,
-      React.createElement(TransportProvider, null, children),
+      QueryClientProvider,
+      { client: queryClient },
+      React.createElement(
+        AuthProvider,
+        null,
+        React.createElement(TransportProvider, null, children),
+      ),
     );
   };
 }
@@ -277,6 +284,76 @@ describe("Transport interceptor", () => {
 
     await expect(handler(req)).rejects.toThrow(TypeError);
     expect(mockNext).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the session and passes the 401 on when the renewal cannot reach the server", async () => {
+    localStorage.setItem("toqui_access_token", "expired-token");
+    localStorage.setItem("toqui_refresh_token", "valid-rt");
+    const { createClient } = await import("@connectrpc/connect");
+    vi.mocked(createClient).mockReturnValue({
+      refreshToken: vi.fn().mockRejectedValue(ConnectError.from(new TypeError("Failed to fetch"))),
+    } as any);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const { result } = renderHook(() => useAuth(), { wrapper: makeWrapper() });
+    await vi.waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    const expired = new ConnectError("token expired", Code.Unauthenticated);
+    const mockNext = vi.fn().mockRejectedValue(expired);
+    await expect(getInterceptor()(mockNext)(makeRequest())).rejects.toBe(expired);
+
+    expect(mockNext).toHaveBeenCalledTimes(1);
+    expect(result.current.accessToken).toBe("expired-token");
+    expect(localStorage.getItem("toqui_refresh_token")).toBe("valid-rt");
+    spy.mockRestore();
+  });
+
+  // A screen's query starts in an effect of its own, which runs before this provider's.
+  it("sends a screen's first request after a sign-in with that sign-in's token, never the one before", async () => {
+    localStorage.setItem("toqui_access_token", "at-A");
+    localStorage.setItem("toqui_refresh_token", "rt-A");
+    localStorage.setItem("toqui_user", JSON.stringify({ id: "a", email: "a@b", name: "A" }));
+    const { createClient } = await import("@connectrpc/connect");
+    vi.mocked(createClient).mockReturnValue({
+      emailLogin: vi.fn().mockResolvedValue({
+        accessToken: "at-B",
+        refreshToken: "rt-B",
+        user: { id: "b", email: "c@d", name: "B" },
+      }),
+    } as any);
+    queryClient = new QueryClient();
+
+    // The server, answering each request with the trips of whoever's token it carries.
+    const sent: (string | null)[] = [];
+    const server = vi.fn(async (req: any) => {
+      const bearer = req.header.get("Authorization");
+      sent.push(bearer);
+      return `trips of ${bearer}`;
+    });
+    // Signing in builds a transport of its own, which the mock above would capture instead.
+    let send!: (req: any) => Promise<any>;
+    const { result } = renderHook(
+      () => {
+        const auth = useAuth();
+        send ??= getInterceptor()(server);
+        const trips = useQuery({
+          queryKey: ["trips"],
+          queryFn: () => send(makeRequest()),
+          enabled: !!auth.accessToken,
+        });
+        return { auth, trips: trips.data };
+      },
+      { wrapper: makeWrapper() },
+    );
+    await vi.waitFor(() => expect(result.current.trips).toBe("trips of Bearer at-A"));
+
+    const { act } = await import("@testing-library/react");
+    await act(async () => {
+      await result.current.auth.loginWithEmail("c@d", "pw");
+    });
+    await vi.waitFor(() => expect(result.current.trips).toBe("trips of Bearer at-B"));
+
+    expect(sent).toEqual(["Bearer at-A", "Bearer at-B"]);
   });
 
   // ── Ref-based interceptor picks up token changes without transport recreation ──

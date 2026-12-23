@@ -1,10 +1,9 @@
 import { useState, useCallback, useRef, useEffect } from "react";
-import { Platform } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useQueryClient } from "@tanstack/react-query";
 import { createClient, Code, ConnectError } from "@connectrpc/connect";
 import { useTransport } from "@/lib/transport";
 import { useAuth } from "@/lib/auth";
+import { getPersistedSessionId, persistSessionId } from "@/lib/chatSession";
 import { ChatService, ChatMode } from "@gen/toqui/v1/chat_pb";
 import type { ChatMessage as ProtoChatMessage } from "@gen/toqui/v1/chat_pb";
 import type { Persona } from "@gen/toqui/v1/persona_pb";
@@ -107,22 +106,6 @@ function protoToFrontendMessage(msg: ProtoChatMessage): ChatMessage | null {
   };
 }
 
-// Persist session IDs across remounts so navigating away and back resumes the same session.
-async function getPersistedSessionId(tripId?: string): Promise<string> {
-  const key = `toqui_session_${tripId ?? "companion"}`;
-  if (Platform.OS === "web") return sessionStorage.getItem(key) ?? "";
-  return (await AsyncStorage.getItem(key)) ?? "";
-}
-
-async function persistSessionId(tripId: string | undefined, id: string): Promise<void> {
-  const key = `toqui_session_${tripId ?? "companion"}`;
-  if (Platform.OS === "web") {
-    sessionStorage.setItem(key, id);
-    return;
-  }
-  await AsyncStorage.setItem(key, id);
-}
-
 interface UseChatOptions {
   onResourceExhausted?: () => void;
 }
@@ -133,7 +116,9 @@ export function useChat(
   options?: UseChatOptions,
 ) {
   const transport = useTransport();
-  const { isLoading: isAuthLoading } = useAuth();
+  const { isLoading: isAuthLoading, user, accessToken } = useAuth();
+  const userId = user?.id;
+  const signedIn = !!accessToken;
   const queryClient = useQueryClient();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [streamingText, setStreamingText] = useState("");
@@ -155,6 +140,10 @@ export function useChat(
   const isLoadingMoreRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef("");
+  // Moves on at each reset: a send or a page begun for one conversation must not write into the next.
+  const conversationRef = useRef(0);
+  // Whose conversation it is: a session id it is given is stored under them.
+  const conversationUserRef = useRef(userId);
   const activePersonaRef = useRef<ActivePersona | null>(null);
   const historyLoadedRef = useRef<string | null>(null);
   // Last historyKey value for which we started a load — prevents double-loads on re-renders.
@@ -170,8 +159,12 @@ export function useChat(
     onResourceExhaustedRef.current = options?.onResourceExhausted;
   }, [options?.onResourceExhausted]);
 
-  // Reset state when tripId changes
+  // Reset state when tripId changes, and when the person signed in does: a
+  // tab screen stays mounted through a sign-out, with the conversation in it.
   useEffect(() => {
+    conversationRef.current += 1;
+    conversationUserRef.current = userId;
+    abortControllerRef.current?.abort();
     setMessages([]);
     setStreamingText("");
     setIsStreaming(false);
@@ -190,15 +183,17 @@ export function useChat(
     nextPageTokenRef.current = "";
     streamingMessageIdRef.current = null;
     isSendingRef.current = false;
+    isLoadingMoreRef.current = false;
+    setIsLoadingMore(false);
     // Clear any pending timers from previous trip.
     for (const t of geocodeTimersRef.current) clearTimeout(t);
     geocodeTimersRef.current = [];
     if (toolActivityTimerRef.current) clearTimeout(toolActivityTimerRef.current);
     toolActivityTimerRef.current = null;
-  }, [tripId]);
+  }, [tripId, userId]);
 
-  // Clear pending work on UNMOUNT too. The tripId effect above only fires on a
-  // tripId change, so without this a lingering geocode / tool-activity
+  // Clear pending work on UNMOUNT too. The reset effect above only fires on a
+  // change of trip or person, so without this a lingering geocode / tool-activity
   // setTimeout — or an in-flight stream still calling state setters — survives
   // unmount and races teardown. In tests that throws `window is not defined`
   // once jsdom is gone, failing the whole run even though every test passed.
@@ -214,21 +209,23 @@ export function useChat(
     };
   }, []);
 
-  // Hydrate sessionIdRef from persistent storage so remounts resume the same session.
+  // Hydrate sessionIdRef from persistent storage so remounts resume the same
+  // session. After the reset above, which empties it for every new trip or person.
   useEffect(() => {
     let cancelled = false;
-    void getPersistedSessionId(tripId).then((id) => {
+    void getPersistedSessionId(userId, tripId).then((id) => {
       if (!cancelled) sessionIdRef.current = id;
     });
     return () => { cancelled = true; };
-  }, [tripId]);
+  }, [tripId, userId]);
 
   // Load chat history — wait for auth to finish loading so the transport has a
   // valid Bearer token. Without this guard, direct navigation (page reload) fires
   // the RPC before tokens are hydrated from storage, causing an Unauthenticated
   // error (#178).
   useEffect(() => {
-    if (!tripId || isAuthLoading) return;
+    // Signed out there is no token to ask with, and nobody to show the answer to.
+    if (!tripId || isAuthLoading || !signedIn) return;
     // Skip if we already fired a load for this exact (tripId, historyKey) combination.
     if (historyKeyLoadedRef.current === historyKey && historyLoadedRef.current === tripId) return;
     historyKeyLoadedRef.current = historyKey;
@@ -291,12 +288,13 @@ export function useChat(
     };
     void loadHistory();
     return () => { cancelled = true; };
-  }, [tripId, transport, historyKey, isAuthLoading]);
+  }, [tripId, userId, signedIn, transport, historyKey, isAuthLoading]);
 
   const loadMoreHistory = useCallback(async () => {
     if (!tripId || !nextPageTokenRef.current || isLoadingMoreRef.current) return;
     isLoadingMoreRef.current = true;
     setIsLoadingMore(true);
+    const conversation = conversationRef.current;
     try {
       const client = createClient(ChatService, transport);
       const res = await client.getChatHistory({
@@ -304,6 +302,7 @@ export function useChat(
         sessionId: "",
         pagination: { pageSize: 100, pageToken: nextPageTokenRef.current },
       });
+      if (conversationRef.current !== conversation) return;
       const loaded: ChatMessage[] = [];
       for (const msg of res.messages) {
         const converted = protoToFrontendMessage(msg);
@@ -322,8 +321,10 @@ export function useChat(
     } catch (error) {
       console.error("Failed to load more chat history:", error);
     } finally {
-      isLoadingMoreRef.current = false;
-      setIsLoadingMore(false);
+      if (conversationRef.current === conversation) {
+        isLoadingMoreRef.current = false;
+        setIsLoadingMore(false);
+      }
     }
   }, [tripId, transport]);
 
@@ -343,6 +344,7 @@ export function useChat(
       if (isSendingRef.current) return;
       isSendingRef.current = true;
 
+      const conversation = conversationRef.current;
       const controller = new AbortController();
       abortControllerRef.current = controller;
       // 90s ceiling. Selection-mode first messages routinely chain
@@ -386,6 +388,8 @@ export function useChat(
           mode: modeToProto[mode] ?? ChatMode.SELECTION,
           attachments: protoAttachments,
         }, { signal: controller.signal })) {
+          // What still arrives after a reset belongs to the conversation before it.
+          if (conversationRef.current !== conversation) return;
           const resp = event;
           switch (resp.event.case) {
             case "textDelta": {
@@ -419,7 +423,7 @@ export function useChat(
             case "sessionCreated":
               sessionIdRef.current = resp.event.value.sessionId;
               // Persist so remounts resume this session rather than starting a new one.
-              void persistSessionId(tripId, resp.event.value.sessionId);
+              void persistSessionId(conversationUserRef.current, tripId, resp.event.value.sessionId);
               break;
             case "toolCall":
               setToolActivity({ toolName: resp.event.value.toolName, status: "calling" });
@@ -552,6 +556,9 @@ export function useChat(
           }
         }
 
+        // The message in progress by now is the next conversation's.
+        if (conversationRef.current !== conversation) return;
+
         // Stream ended without messageComplete (no error): finalize the in-progress message.
         if (streamingMessageIdRef.current && fullText) {
           const id = streamingMessageIdRef.current;
@@ -573,6 +580,8 @@ export function useChat(
           streamingMessageIdRef.current = null;
         }
       } catch (error) {
+        // The message in progress, and the error to show, are the next conversation's by now.
+        if (conversationRef.current !== conversation) return;
         // Remove the partial streaming message so only the error message is shown.
         if (streamingMessageIdRef.current) {
           const id = streamingMessageIdRef.current;
@@ -621,12 +630,15 @@ export function useChat(
         }
       } finally {
         clearTimeout(timeout);
-        abortControllerRef.current = null;
-        setStreamingText("");
-        setIsStreaming(false);
-        setToolActivity(null);
-        streamingMessageIdRef.current = null;
-        isSendingRef.current = false;
+        // After a reset these belong to the next conversation, which may already be sending.
+        if (conversationRef.current === conversation) {
+          abortControllerRef.current = null;
+          setStreamingText("");
+          setIsStreaming(false);
+          setToolActivity(null);
+          streamingMessageIdRef.current = null;
+          isSendingRef.current = false;
+        }
       }
     },
     [tripId, mode, transport, queryClient],

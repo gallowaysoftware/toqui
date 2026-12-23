@@ -17,7 +17,6 @@ import { confirmDestructive } from "@/lib/confirm";
 import { READING_WIDTH, space } from "@/lib/design";
 import { useBookings, useDeleteBooking } from "@/lib/hooks/useBookings";
 import { useOfflineTrip } from "@/lib/offline";
-import { savedBookings } from "@/lib/offline/savedBookings";
 import { useTheme } from "@/lib/theme";
 
 export default function BookingsScreen() {
@@ -37,15 +36,11 @@ export default function BookingsScreen() {
   const [removeFailed, setRemoveFailed] = useState<string | null>(null);
   // A second press while the phone's confirmation is still up would stack another.
   const asking = useRef(false);
-  const { isOffline, bundle, savedBy, isLoadingCache } = useOfflineTrip(tripId);
-  const { user, accessToken, isLoading: readingSession } = useAuth();
+  const { isOffline, saved: savedTrip, isLoadingCache } = useOfflineTrip(tripId);
+  const { accessToken, isLoading: readingSession } = useAuth();
   const signedOut = !readingSession && !accessToken;
 
-  // The saved copy carries its saver's confirmation codes, so only they are shown it.
-  const saved =
-    isOffline && !signedOut && user && savedBy === user.id
-      ? savedBookings(bundle)
-      : null;
+  const saved = isOffline && !signedOut ? (savedTrip?.bookings ?? null) : null;
   const fromSaved = !hasData && saved != null;
   // Signed out, a list read earlier in the session is someone's who has left.
   const bookings = signedOut ? null : hasData ? fromServer : saved;
