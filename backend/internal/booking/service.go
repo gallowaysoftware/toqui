@@ -1,11 +1,14 @@
 package booking
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +34,7 @@ type bookingQueries interface {
 	FindBookingByConfirmationCode(ctx context.Context, arg dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error)
 	FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) (dbgen.Booking, error)
 	MergeBooking(ctx context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error)
+	FillBooking(ctx context.Context, arg dbgen.FillBookingParams) (dbgen.Booking, error)
 	CreateBookingForOwnerOrEditor(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
 	UpdateBooking(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
 	GetTripCostSummary(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
@@ -50,8 +54,15 @@ type bookingQueries interface {
 
 var _ bookingQueries = (*dbgen.Queries)(nil)
 
+type tripDater interface {
+	FollowBookings(ctx context.Context, tripID uuid.UUID,
+		change func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error,
+		datesOf func(tr dbgen.Trip, bookings []dbgen.ListBookingTimesOfTripRow) (first, last time.Time, ok bool)) error
+}
+
 type Service struct {
 	queries    bookingQueries
+	trips      tripDater
 	aiProvider ai.Provider
 	now        func() time.Time // nil means time.Now
 }
@@ -59,6 +70,7 @@ type Service struct {
 func NewService(pool *pgxpool.Pool, aiProvider ai.Provider) *Service {
 	return &Service{
 		queries:    dbgen.New(pool),
+		trips:      trip.NewService(pool),
 		aiProvider: aiProvider,
 	}
 }
@@ -68,8 +80,9 @@ func NewService(pool *pgxpool.Pool, aiProvider ai.Provider) *Service {
 // new one created. WasUpdated is false when (a) a brand-new booking was
 // created, or (b) a duplicate was found but the merge was skipped
 // because the user has manually edited the existing record (we never
-// silently overwrite user edits). PreviousID is set in both merge cases
-// — either the merged-into row's ID or the user-edited row's ID.
+// silently overwrite user edits) or because it is the mail that record was
+// made from. PreviousID is set in every case but (a), to the ID of the
+// booking that was there.
 //
 // Conflicts and CoverageGap are best-effort post-ingest feedback for the
 // trip the booking belongs to. They surface scheduling problems
@@ -78,9 +91,16 @@ func NewService(pool *pgxpool.Pool, aiProvider ai.Provider) *Service {
 // user. Both are nil when the booking is unattached (no trip), when the
 // trip lookup fails, or when no conflicts/gaps are detected.
 type IngestResult struct {
-	Booking     *dbgen.Booking
-	WasUpdated  bool
-	PreviousID  string
+	Booking    *dbgen.Booking
+	WasUpdated bool
+	PreviousID string
+	// previous is the booking as it was before a merge, or a re-import
+	// that left it alone, and merge what a mail about a flight did to it.
+	previous *dbgen.Booking
+	merge    flightMerge
+	// stale is set when the booking changed between the look at it and the
+	// merge, which then did nothing.
+	stale       bool
 	Conflicts   []Conflict
 	CoverageGap *CoverageGap
 }
@@ -121,55 +141,236 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	}
 
 	today := s.today()
-	tripRow, hasTrip := s.tripWithDates(ctx, userID, tripUUID)
-	parsed, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, hasTrip))
+	tripRow, hasTrip := s.tripFor(ctx, userID, tripUUID)
+	dated := hasTrip && tripRow.StartDate.Valid && tripRow.EndDate.Valid
+	parsed, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, dated))
 	if err != nil {
 		return nil, fmt.Errorf("parse booking: %w", err)
 	}
-	if hasTrip {
+	timesFromLegs(parsed)
+	if dated {
 		correctLastYear(parsed, today, tripRow)
 	}
 
-	// Step 1 — exact confirmation code match: same user + trip + code → merge.
-	if parsed.ConfirmationCode != "" && tripUUID.Valid {
+	result, err := s.store(ctx, userID, tripUUID, parsed, rawText, source)
+	if err != nil {
+		return nil, err
+	}
+	if b := result.Booking; b.TripID.Valid {
+		// Best-effort, as the booking is already written. A failure leaves
+		// a new booking off the plan and the trip's dates as they were.
+		err := s.onTrip(ctx, b.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+			var had planBefore
+			if result.previous != nil {
+				was := planItems(tr, *result.previous)
+				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced}
+				if b.Type == "flight" {
+					for _, it := range was {
+						had.titles = append(had.titles, it.title)
+					}
+				}
+			}
+			return syncPlanItems(ctx, q, tr, userID, b.ID, had)
+		})
+		if err != nil {
+			slog.WarnContext(ctx, "put booking on its trip failed", "user_id", userID, "booking_id", b.ID, "trip_id", uuid.UUID(b.TripID.Bytes), "error", err)
+		}
+	}
+	s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
+	return result, nil
+}
+
+// storeTries is how often a mail is compared again with what is booked, each
+// time because another request changed that meanwhile. Each such request is
+// done by then, so more than a few in a row takes a crowd.
+const storeTries = 5
+
+// store merges a parsed booking into the one it is about, or creates it.
+func (s *Service) store(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking, rawText, source string) (*IngestResult, error) {
+	for try := 1; ; try++ {
+		result, err := s.storeOnce(ctx, userID, tripUUID, parsed, rawText, source, try > 1)
+		var pgErr *pgconn.PgError
+		taken := errors.As(err, &pgErr) && pgErr.Code == "23505" && parsed.ConfirmationCode != "" && tripUUID.Valid
+		if err == nil && !result.stale {
+			return result, nil
+		}
+		if (err != nil && !taken) || try == storeTries {
+			return result, err
+		}
+		slog.InfoContext(ctx, "booking ingest race, looking again", "user_id", userID, "type", parsed.Type)
+	}
+}
+
+func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking, rawText, source string, again bool) (*IngestResult, error) {
+	if !tripUUID.Valid {
+		return s.create(ctx, userID, tripUUID, parsed, rawText, source, "")
+	}
+	via := func(path string) string {
+		if again {
+			return "race_recovery"
+		}
+		return path
+	}
+	// A flight is compared, journey by journey, with those booked, and takes
+	// none of the steps below.
+	if parsed.Type == "flight" {
+		about, err := s.findFlight(ctx, userID, tripUUID, parsed)
+		switch {
+		case err != nil:
+			return nil, err
+		case about.adds:
+			return s.fill(ctx, userID, tripUUID, about.booking, parsed)
+		case about.kept:
+			return &IngestResult{Booking: &about.booking, PreviousID: about.booking.ID.String(), previous: &about.booking}, nil
+		case about.found:
+			return s.tryMergeOrPreserve(ctx, userID, tripUUID, about.booking, about.merge, rawText, via(about.via), source)
+		default:
+			return s.create(ctx, userID, tripUUID, parsed, rawText, source, about.key)
+		}
+	}
+
+	// Step 1 — exact confirmation code match: same user + trip + code + type → merge.
+	key := ""
+	if parsed.ConfirmationCode != "" {
 		existing, err := s.queries.FindBookingByConfirmationCode(ctx, dbgen.FindBookingByConfirmationCodeParams{
 			UserID:           userID,
 			TripID:           tripUUID,
 			ConfirmationCode: pgtype.Text{String: parsed.ConfirmationCode, Valid: true},
+			Type:             parsed.Type,
 		})
-		if err == nil {
-			// Found an exact match — merge the new data in and return.
-			result, err := s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, parsed, rawText, "confirmation_code", source)
-			if err != nil {
-				return nil, err
-			}
-			s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
-			return result, nil
+		if err == nil && parsed.Type != "other" {
+			return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, flightMerge{mail: *parsed}, rawText, via("confirmation_code"), source)
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("check duplicate booking: %w", err)
+		}
+		// Whatever else has the code, this one is kept beside it.
+		others, err := s.underCode(ctx, userID, tripUUID, parsed.ConfirmationCode)
+		if err != nil {
+			return nil, err
+		}
+		if len(others) > 0 {
+			if i := slices.IndexFunc(others, func(b dbgen.Booking) bool {
+				return parsed.Type == "other" && b.Type == "other" && sameOther(*parsed, b)
+			}); i >= 0 {
+				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], flightMerge{mail: *parsed}, rawText, via("confirmation_code"), source)
+			}
+			key = firstKey(parsed.Type)
+			if parsed.Type == "other" {
+				key = apartKey(*parsed)
+			}
+			if !parsed.saysWhat() {
+				return s.fill(ctx, userID, tripUUID, others[0], parsed)
+			}
+			for _, b := range others {
+				if (b.Type == "other" && b.ApartKey == key) || sameByAnotherType(*parsed, b) {
+					return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
+				}
+			}
 		}
 	}
 
 	// Step 2 — fuzzy match fallback: same type + trip + date within 7 days + provider similarity.
-	if tripUUID.Valid {
-		candidate, found, err := s.findFuzzyMatch(ctx, userID, tripUUID, parsed)
-		if err != nil {
-			// Non-ErrNoRows error — propagate so the caller sees a real failure
-			// instead of silently dropping into create-and-duplicate.
-			return nil, fmt.Errorf("fuzzy match lookup: %w", err)
-		}
-		if found {
-			result, err := s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, parsed, rawText, "fuzzy_match", source)
-			if err != nil {
-				return nil, err
-			}
-			s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
-			return result, nil
-		}
+	candidate, found, err := s.findFuzzyMatch(ctx, userID, tripUUID, parsed)
+	if err != nil {
+		// Non-ErrNoRows error — propagate so the caller sees a real failure
+		// instead of silently dropping into create-and-duplicate.
+		return nil, fmt.Errorf("fuzzy match lookup: %w", err)
+	}
+	if found {
+		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, flightMerge{mail: *parsed, key: key}, rawText, via("fuzzy_match"), source)
 	}
 
 	// Step 3 — no match found, create a new booking.
+	return s.create(ctx, userID, tripUUID, parsed, rawText, source, key)
+}
+
+// underCode lists the caller's bookings on the trip that have a confirmation
+// code, the one that had it first ahead of those kept apart from it.
+func (s *Service) underCode(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, code string) ([]dbgen.Booking, error) {
+	bookings, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("list bookings: %w", err)
+	}
+	bookings = slices.DeleteFunc(bookings, func(b dbgen.Booking) bool { return b.ConfirmationCode.String != code })
+	firstBooked(bookings)
+	return bookings, nil
+}
+
+func firstBooked(bookings []dbgen.Booking) {
+	slices.SortStableFunc(bookings, func(a, b dbgen.Booking) int {
+		return cmp.Or(strings.Compare(a.ApartKey, b.ApartKey), a.CreatedAt.Compare(b.CreatedAt))
+	})
+}
+
+// saysWhat reports whether a mail names what is booked, or when or where it is.
+func (p ParsedBooking) saysWhat() bool {
+	return strings.TrimSpace(p.Title+p.StartTime+p.EndTime+p.Address+p.DepartureLocation+p.ArrivalLocation) != ""
+}
+
+// sameOther reports whether two bookings that are of no type of their own, a
+// lounge pass and an insurance as well as one lounge pass twice, are one: by
+// the name or by the start, to the minute.
+func sameOther(p ParsedBooking, b dbgen.Booking) bool {
+	start := bookingTimestamptz(p.StartTime, p.Timezone)
+	return strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(b.Title)) || (start.Valid && !onlyDate(p.StartTime) && b.StartTime.Valid && start.Time.Equal(b.StartTime.Time))
+}
+
+// likeTypes are the types a parser gives one booking, now one and then the
+// other.
+var likeTypes = map[string]string{"vacation_rental": "hotel", "tour": "activity"}
+
+// sameByAnotherType reports whether a mail is a booking's own again, read as
+// another type this time: it starts at the same time and has the same name, if
+// one of the types is the one for anything, or is as good as the other type.
+func sameByAnotherType(p ParsedBooking, b dbgen.Booking) bool {
+	start := bookingTimestamptz(p.StartTime, p.Timezone)
+	if start.Valid != b.StartTime.Valid || !start.Time.Equal(b.StartTime.Time) {
+		return false
+	}
+	like := cmp.Or(likeTypes[p.Type], p.Type) == cmp.Or(likeTypes[b.Type], b.Type)
+	if like && start.Valid && p.Type != "other" {
+		return true
+	}
+	return (like || p.Type == "other" || b.Type == "other") && strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(b.Title))
+}
+
+// fill adds to a booking what a mail that does not say what it is about has
+// and the booking does not (FillBooking).
+func (s *Service) fill(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, existing dbgen.Booking, parsed *ParsedBooking) (*IngestResult, error) {
+	var without []string
+	if existing.Type == "flight" {
+		without = append(without, "legs")
+	}
+	if len(flightLegs(existing.Type, existing.DetailsJson)) > 1 {
+		without = append(without, firstFlightOnly...)
+	}
+	details := json.RawMessage("{}")
+	if parsed.Type == existing.Type {
+		details = overlay(parsed.Details, nil, without...)
+	}
+	filled, err := s.queries.FillBooking(ctx, dbgen.FillBookingParams{
+		ID:          existing.ID,
+		UserID:      userID,
+		TripID:      tripUUID,
+		Provider:    parsed.Provider,
+		NumGuests:   pgtype.Int4{Int32: parsed.NumGuests, Valid: parsed.NumGuests > 0},
+		PriceCents:  max(parsed.PriceCents, 0),
+		Currency:    parsed.Currency,
+		DetailsJson: details,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Deleted since, or taken off the trip.
+		return &IngestResult{stale: true, Booking: &existing, PreviousID: existing.ID.String(), previous: &existing}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("fill booking: %w", err)
+	}
+	slog.InfoContext(ctx, "booking filled", "user_id", userID, "booking_id", filled.ID, "type", filled.Type)
+	return &IngestResult{Booking: &filled, WasUpdated: true, PreviousID: existing.ID.String(), previous: &existing}, nil
+}
+
+func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking, rawText, source, apart string) (*IngestResult, error) {
 	// Authz-gated insert: when a trip_id is supplied, the WHERE clause
 	// re-checks the caller can edit that trip. A predicate miss (i.e.
 	// the caller doesn't own the trip and isn't an accepted editor)
@@ -178,6 +379,8 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	// booking onto any victim trip UUID by passing it in IngestBooking.
 	// For unattached bookings (tripUUID.Valid == false) the gate is
 	// a no-op — unattached bookings are self-scoped.
+	mail := parsed.asBooked()
+	parsed = &mail
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
 
@@ -199,46 +402,63 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		PriceCents:        pgtype.Int8{Int64: parsed.PriceCents, Valid: parsed.PriceCents > 0},
 		Currency:          pgtype.Text{String: parsed.Currency, Valid: parsed.Currency != ""},
 		Timezone:          pgtype.Text{String: parsed.Timezone, Valid: parsed.Timezone != ""},
+		ApartKey:          apart,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, trip.ErrNotOwnerOrEditor
 		}
-		// Race recovery: a unique-constraint violation on
-		// (user_id, trip_id, confirmation_code) means a concurrent
-		// request inserted a matching booking between our SELECT in
-		// step 1 and our INSERT here. Re-fetch and merge so the second
-		// caller still sees the de-duplicated outcome rather than
-		// surfacing an opaque DB error.
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" &&
-			parsed.ConfirmationCode != "" && tripUUID.Valid {
-			existing, ferr := s.queries.FindBookingByConfirmationCode(ctx, dbgen.FindBookingByConfirmationCodeParams{
-				UserID:           userID,
-				TripID:           tripUUID,
-				ConfirmationCode: pgtype.Text{String: parsed.ConfirmationCode, Valid: true},
-			})
-			if ferr != nil {
-				return nil, fmt.Errorf("create booking unique violation, refetch failed: %w", ferr)
-			}
-			slog.InfoContext(ctx, "booking ingest race recovered via unique constraint",
-				"user_id", userID,
-				"booking_id", existing.ID,
-				"type", existing.Type,
-			)
-			result, mergeErr := s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, parsed, rawText, "race_recovery", source)
-			if mergeErr != nil {
-				return nil, mergeErr
-			}
-			s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
-			return result, nil
-		}
+		// A unique violation on (user_id, trip_id, confirmation_code,
+		// apart_key) is another request's booking made since ours looked:
+		// store looks again.
 		return nil, fmt.Errorf("create booking: %w", err)
 	}
 
-	result := &IngestResult{Booking: &booking}
-	s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
-	return result, nil
+	return &IngestResult{Booking: &booking}, nil
+}
+
+// onTrip runs change, which puts a booking's plan items in line with it and
+// may write the booking itself, and lets the trip's dates follow
+// (trip.Service.FollowBookings), all or nothing.
+func (s *Service) onTrip(ctx context.Context, tripID uuid.UUID, change func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error) error {
+	today := s.today()
+	return s.trips.FollowBookings(ctx, tripID, change,
+		func(tr dbgen.Trip, rows []dbgen.ListBookingTimesOfTripRow) (time.Time, time.Time, bool) {
+			bookings := make([]dbgen.Booking, len(rows))
+			for i, r := range rows {
+				bookings[i] = dbgen.Booking{Type: r.Type, StartTime: r.StartTime, EndTime: r.EndTime, Timezone: r.Timezone, DetailsJson: r.DetailsJson}
+			}
+			return followedDates(tr, bookings, today)
+		})
+}
+
+// ChangeMembers makes a change to who is on a trip, and the trip's dates
+// follow it, together or not at all: whose bookings count changes with who
+// can edit. change returns the users it took off the trip. Each takes their
+// bookings with them, still theirs and on no trip, and the plan items that
+// stood for those go, so the removal leaves them nothing on a plan they
+// cannot open. Coming back attaches none of them again.
+func (s *Service) ChangeMembers(ctx context.Context, tripID uuid.UUID, change func(ctx context.Context, q *dbgen.Queries) (left []pgtype.UUID, err error)) error {
+	return s.onTrip(ctx, tripID, func(ctx context.Context, q *dbgen.Queries, _ dbgen.Trip) error {
+		left, err := change(ctx, q)
+		if err != nil {
+			return err
+		}
+		for _, userID := range left {
+			// An invitation nobody accepted names no user.
+			if !userID.Valid {
+				continue
+			}
+			who := dbgen.DeleteLeaverBookingItemsParams{TripID: tripID, UserID: userID.Bytes}
+			if err := q.DeleteLeaverBookingItems(ctx, who); err != nil {
+				return fmt.Errorf("remove the plan items of a collaborator's bookings: %w", err)
+			}
+			if err := q.UnlinkLeaverBookings(ctx, dbgen.UnlinkLeaverBookingsParams(who)); err != nil {
+				return fmt.Errorf("take a collaborator's bookings off the trip: %w", err)
+			}
+		}
+		return nil
+	})
 }
 
 // attachPostIngestAnalysis populates result.Conflicts and result.CoverageGap
@@ -264,6 +484,8 @@ func (s *Service) attachPostIngestAnalysis(ctx context.Context, userID uuid.UUID
 		)
 		return
 	}
+
+	bookings = slices.DeleteFunc(bookings, unnamedFlight)
 
 	conflicts := DetectConflicts(bookings)
 	if len(conflicts) > 0 {
@@ -338,12 +560,12 @@ func (s *Service) tryMergeOrPreserve(
 	userID uuid.UUID,
 	tripUUID pgtype.UUID,
 	existing dbgen.Booking,
-	parsed *ParsedBooking,
+	merge flightMerge,
 	rawText string,
 	viaPath string,
 	source string,
 ) (*IngestResult, error) {
-	merged, err := s.mergeIntoExisting(ctx, userID, tripUUID, existing.ID, parsed, rawText)
+	merged, err := s.mergeIntoExisting(ctx, userID, tripUUID, existing, merge, rawText)
 	if err == nil {
 		slog.InfoContext(ctx, "booking merged",
 			"user_id", userID,
@@ -361,7 +583,7 @@ func (s *Service) tryMergeOrPreserve(
 			"via", viaPath,
 			"was_updated", true,
 		)
-		return &IngestResult{Booking: merged, WasUpdated: true, PreviousID: existing.ID.String()}, nil
+		return &IngestResult{Booking: merged, WasUpdated: true, PreviousID: existing.ID.String(), previous: &existing, merge: merge}, nil
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// User has edited this booking since creation (or trip_id
@@ -374,9 +596,42 @@ func (s *Service) tryMergeOrPreserve(
 			"type", existing.Type,
 			"via", viaPath,
 		)
-		return &IngestResult{Booking: &preserved, WasUpdated: false, PreviousID: existing.ID.String()}, nil
+		return &IngestResult{
+			Booking: &preserved, WasUpdated: false, PreviousID: existing.ID.String(), previous: &existing,
+			stale: mergeable(existing),
+		}, nil
 	}
 	return nil, err
+}
+
+// repeatsBooking reports whether a merge leaves a booking's name, its times and
+// its flights as they are.
+func repeatsBooking(b dbgen.Booking, merge flightMerge, start, end pgtype.Timestamptz) bool {
+	same := func(now, was pgtype.Timestamptz) bool {
+		return now.Valid == was.Valid && now.Time.Equal(was.Time) || (!now.Valid && !merge.newTimes)
+	}
+	if merge.replaced || (merge.mail.Title != "" && merge.mail.Title != b.Title) || !same(start, b.StartTime) || !same(end, b.EndTime) {
+		return false
+	}
+	if b.Type != "flight" || len(merge.mail.Details) == 0 {
+		return true
+	}
+	was, _, _ := bookedLegs(b, time.UTC)
+	b.DetailsJson = merge.mail.Details
+	b.DepartureLocation.String = cmp.Or(merge.mail.DepartureLocation, b.DepartureLocation.String)
+	b.ArrivalLocation.String = cmp.Or(merge.mail.ArrivalLocation, b.ArrivalLocation.String)
+	now, _, _ := bookedLegs(b, time.UTC)
+	return slices.EqualFunc(was, now, func(a, b FlightLeg) bool {
+		if sameDeparture(a, b) {
+			a.DepartureTime = b.DepartureTime
+		}
+		return a == b
+	})
+}
+
+// mergeable reports whether MergeBooking would still change a booking.
+func mergeable(b dbgen.Booking) bool {
+	return !b.UpdatedAt.After(b.CreatedAt.Add(time.Second))
 }
 
 // mergeIntoExisting updates an existing booking with the parsed fields from
@@ -388,14 +643,17 @@ func (s *Service) tryMergeOrPreserve(
 // user edits — see db/queries/bookings.sql for the rationale. A
 // predicate miss returns pgx.ErrNoRows; the caller (tryMergeOrPreserve)
 // is responsible for distinguishing that from a true error.
-func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, bookingID uuid.UUID, parsed *ParsedBooking, rawText string) (*dbgen.Booking, error) {
+func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, existing dbgen.Booking, merge flightMerge, rawText string) (*dbgen.Booking, error) {
+	parsed := &merge.mail
+	keepKnownTimes(existing, parsed)
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
 
 	// Type intentionally NOT passed — the SQL no longer mutates type on
 	// merge (see db/queries/bookings.sql MergeBooking comment).
 	merged, err := s.queries.MergeBooking(ctx, dbgen.MergeBookingParams{
-		ID:                bookingID,
+		ID:                existing.ID,
+		Seen:              existing.UpdatedAt,
 		UserID:            userID,
 		TripID:            tripUUID,
 		ConfirmationCode:  parsed.ConfirmationCode,
@@ -403,6 +661,9 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		Title:             parsed.Title,
 		StartTime:         startTime,
 		EndTime:           endTime,
+		NewTimes:          merge.newTimes,
+		Uncounted:         merge.fills || repeatsBooking(existing, merge, startTime, endTime),
+		ApartKey:          merge.key,
 		Address:           parsed.Address,
 		DepartureLocation: parsed.DepartureLocation,
 		ArrivalLocation:   parsed.ArrivalLocation,
@@ -422,6 +683,133 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		return nil, fmt.Errorf("merge booking: %w", err)
 	}
 	return &merged, nil
+}
+
+// flightMatch is what the flights booked on a trip make of a mail about one:
+// found, the booking it is about; adds, one it may only fill in, as it does not
+// say what it is about; kept, one it is the mail of; none of these, that it is
+// a booking of its own, with key for its apart_key.
+type flightMatch struct {
+	booking           dbgen.Booking
+	merge             flightMerge
+	via, key          string
+	found, adds, kept bool
+}
+
+// findFlight compares a mail about a flight with the caller's flights on the
+// trip that have its confirmation code or, if none does, that leave within a
+// week of it (the rule of FindBookingFuzzy and sameBrand). Of several it can
+// be about it is the closest (closeTo), and the first of those it repeats. One
+// that names no flight is about the first that has its code.
+func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking) (flightMatch, error) {
+	bookings, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+	if err != nil {
+		return flightMatch{}, fmt.Errorf("list flights: %w", err)
+	}
+	firstBooked(bookings)
+	names := parsed.namesFlight()
+	start, hasStart := parseBookingTime(parsed.StartTime, parsed.Timezone)
+	var coded, near, others []dbgen.Booking
+	named := 0
+	for _, b := range bookings {
+		sameCode := parsed.ConfirmationCode != "" && b.ConfirmationCode.String == parsed.ConfirmationCode
+		if b.Type != "flight" {
+			if sameCode {
+				others = append(others, b)
+			}
+			continue
+		}
+		if sameCode {
+			coded = append(coded, b)
+			if bookingNamesFlight(b) {
+				named++
+			}
+			continue
+		}
+		const week = 7 * 24 * time.Hour
+		leaves, dated := flightLeaves(b)
+		if d := leaves.Sub(start); names && hasStart && dated && d <= week && d >= -week && sameBrand(parsed, b) {
+			near = append(near, b)
+		}
+	}
+	m := flightMatch{via: "fuzzy_match"}
+	if len(coded) > 0 {
+		m.key = apartKey(*parsed)
+	} else if len(others) > 0 {
+		m.key = firstKey(parsed.Type)
+	}
+	if !names && len(coded) > 0 {
+		return flightMatch{booking: coded[0], adds: true}, nil
+	}
+	with := near
+	if len(coded) > 0 {
+		with, m.via = coded, "confirmation_code"
+		if i := slices.IndexFunc(coded, func(b dbgen.Booking) bool { return b.ApartKey == m.key }); i >= 0 {
+			with = coded[i : i+1]
+		}
+	}
+	tied := false
+	for _, b := range with {
+		merge, ok := mergeFlight(b, *parsed, len(coded) > 0 && named == 1)
+		if !ok || (merge.fills && !mergeable(b)) {
+			continue
+		}
+		merge.key = m.key
+		switch d := merge.closeTo(m.merge); {
+		case !m.found || d < 0:
+			m.booking, m.merge, m.found, tied = b, merge, true, false
+		case d == 0:
+			tied = !merge.repeats
+		}
+	}
+	if m.found && !tied {
+		return m, nil
+	}
+	for _, b := range bookings {
+		if sameCode := b.ConfirmationCode.String == parsed.ConfirmationCode; b.Type == "flight" && sameCode && ((m.key != "" && b.ApartKey == m.key) || sameMail(*parsed, b)) {
+			return flightMatch{booking: b, kept: true}, nil
+		}
+	}
+	for _, b := range others {
+		if sameByAnotherType(*parsed, b) {
+			return flightMatch{booking: b, kept: true}, nil
+		}
+	}
+	return flightMatch{key: m.key}, nil
+}
+
+// flightLeaves is when a booked flight leaves, or midnight of the date where
+// that is all there is.
+func flightLeaves(b dbgen.Booking) (time.Time, bool) {
+	if legs := FlightLegs(b); !b.StartTime.Valid && len(legs) > 0 {
+		return legTime(legs[0].DepartureTime)
+	}
+	return b.StartTime.Time, b.StartTime.Valid
+}
+
+// asBooked is a mail with its times as a booking made from it has them.
+func (p ParsedBooking) asBooked() ParsedBooking {
+	switch {
+	case p.Type != "flight":
+	case p.namesFlight():
+		dateWithoutTime(&p)
+	default:
+		// When it was bought, most likely, and never when it leaves: that is
+		// for a mail that says which flight it is.
+		p.StartTime, p.EndTime = "", ""
+	}
+	return p
+}
+
+// sameMail reports whether a mail says what a booking was made from: one that
+// cannot be read well enough to be merged is still not to be kept twice.
+func sameMail(p ParsedBooking, b dbgen.Booking) bool {
+	p = p.asBooked()
+	// Both stay nil for no details at all.
+	var mailed, booked any
+	_, _ = json.Unmarshal(p.Details, &mailed), json.Unmarshal(b.DetailsJson, &booked)
+	return reflect.DeepEqual(mailed, booked) &&
+		p.Title == b.Title && bookingTimestamptz(p.StartTime, p.Timezone).Time.Equal(b.StartTime.Time)
 }
 
 // findFuzzyMatch checks whether a fuzzy candidate exists for parsed and, if
@@ -466,22 +854,22 @@ func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID
 		return dbgen.Booking{}, false, err
 	}
 
-	// Two confirmation codes that differ are two bookings, however alike
-	// their brand and dates (two hotels of one chain, two legs on one airline).
-	newCode := strings.TrimSpace(parsed.ConfirmationCode)
-	oldCode := strings.TrimSpace(candidate.ConfirmationCode.String)
-	if newCode != "" && oldCode != "" && !strings.EqualFold(newCode, oldCode) {
+	if !sameBrand(parsed, candidate) || (parsed.Type == "other" && !sameOther(*parsed, candidate)) {
 		return dbgen.Booking{}, false, nil
 	}
-
-	// Provider name similarity check: skip when either is empty.
-	if parsed.Provider != "" && candidate.Provider.Valid && candidate.Provider.String != "" {
-		if !providerSimilar(parsed.Provider, candidate.Provider.String) {
-			return dbgen.Booking{}, false, nil
-		}
-	}
-
 	return candidate, true, nil
+}
+
+// sameBrand reports whether nothing the two say of who they are booked with
+// makes them two bookings.
+func sameBrand(parsed *ParsedBooking, b dbgen.Booking) bool {
+	// Two confirmation codes that differ are two bookings, however alike
+	// their brand and dates (two hotels of one chain, two legs on one airline).
+	newCode, oldCode := strings.TrimSpace(parsed.ConfirmationCode), strings.TrimSpace(b.ConfirmationCode.String)
+	if newCode != "" && oldCode != "" && !strings.EqualFold(newCode, oldCode) {
+		return false
+	}
+	return parsed.Provider == "" || b.Provider.String == "" || providerSimilar(parsed.Provider, b.Provider.String)
 }
 
 // providerSimilar reports whether two provider strings refer to the
@@ -553,6 +941,7 @@ Return a JSON object with these fields:
 - num_guests: number of guests/passengers if available
 - price_cents: total price in the smallest currency unit (e.g. cents). Convert dollars to cents (multiply by 100). If the price is "EUR 45.50", set price_cents to 4550. If no price is found, omit or set to 0.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
+- For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
 - timezone: IANA timezone identifier for the booking's local time (e.g. "America/New_York", "Europe/London", "Asia/Tokyo"). Infer from the location if not explicitly stated. If unknown, omit.
 - details: a type-specific JSON object with the following schema based on type:
 
@@ -572,6 +961,8 @@ cruise: {"cruise_line":"","ship_name":"","departure_port":"","arrival_port":"","
 transfer: {"operator":"","vehicle_type":"","pickup_location":"","dropoff_location":"","pickup_time":"","num_passengers":0,"driver_name":"","flight_number":""}
 
 Dates without a year: confirmations often omit it. Take the year that puts the date inside the trip's dates when they are given, otherwise the date's next occurrence on or after today. Both are stated before the text.
+
+A date with no time of day: give the date alone (YYYY-MM-DD). Never fill in a time, 00:00 included.
 
 Only include fields that are present in the source text. Return ONLY valid JSON, no other text.`,
 		Messages: []ai.Message{
@@ -610,6 +1001,9 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
 	parsed.Type = normalizeBookingType(parsed.Type)
+	if parsed.Type == "flight" {
+		parsed.Details = dropEmptyLegs(parsed.Details)
+	}
 
 	return &parsed, nil
 }
@@ -660,10 +1054,30 @@ func stripCodeFences(s string) string {
 	return trimmed
 }
 
+// Update edits a booking of userID's. On a trip, its plan items take its new
+// times and the trip's dates follow, with the edit or not at all.
 func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, params dbgen.UpdateBookingParams) (*dbgen.Booking, error) {
 	params.ID = bookingID
 	params.UserID = userID
-	booking, err := s.queries.UpdateBooking(ctx, params)
+	existing, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
+	if err != nil {
+		return nil, fmt.Errorf("update booking: %w", err)
+	}
+	if !existing.TripID.Valid {
+		booking, err := s.queries.UpdateBooking(ctx, params)
+		if err != nil {
+			return nil, fmt.Errorf("update booking: %w", err)
+		}
+		return &booking, nil
+	}
+	var booking dbgen.Booking
+	err = s.onTrip(ctx, existing.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		var err error
+		if booking, err = q.UpdateBooking(ctx, params); err != nil {
+			return err
+		}
+		return syncPlanItems(ctx, q, tr, userID, bookingID, planBefore{parts: planParts(tr, existing)})
+	})
 	if err != nil {
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
@@ -725,18 +1139,50 @@ func (s *Service) GetByID(ctx context.Context, userID, bookingID uuid.UUID) (*db
 // When deleted is false and error is nil, the booking either did not exist
 // or belonged to a different user — callers should treat this as a no-op
 // (HTTP idempotent DELETE semantics) but may audit the miss.
+//
+// On a trip, the plan items that stand for the booking go with it and the
+// trip's dates follow, with the delete or not at all: deleting a booking
+// that moved the dates is how they are put back.
 func (s *Service) Delete(ctx context.Context, userID, bookingID uuid.UUID) (bool, error) {
-	rows, err := s.queries.DeleteBooking(ctx, dbgen.DeleteBookingParams{
-		ID:     bookingID,
-		UserID: userID,
-	})
+	args := dbgen.DeleteBookingParams{ID: bookingID, UserID: userID}
+	existing, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	return rows > 0, nil
+	if !existing.TripID.Valid {
+		rows, err := s.queries.DeleteBooking(ctx, args)
+		return rows > 0, err
+	}
+	var rows int64
+	err = s.onTrip(ctx, existing.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		// Before the booking goes: the foreign key would only unlink them.
+		if err := q.DeleteBookingItems(ctx, dbgen.DeleteBookingItemsParams{
+			BookingID: pgtype.UUID{Bytes: bookingID, Valid: true},
+			TripID:    tr.ID,
+		}); err != nil {
+			return err
+		}
+		var err error
+		rows, err = q.DeleteBooking(ctx, args)
+		return err
+	})
+	return rows > 0, err
 }
 
+// LinkToTrip moves a booking of userID's onto a trip they can edit. As with
+// an import, the booking is written first and what follows is best-effort:
+// its items go on that trip's plan and off the plan of the trip it left, and
+// each trip's dates follow.
 func (s *Service) LinkToTrip(ctx context.Context, userID, bookingID, tripID uuid.UUID) (*dbgen.Booking, error) {
+	// Read before the move for the trip it leaves. A miss is the gated
+	// update's to report.
+	before, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("link booking: %w", err)
+	}
 	// Authz-gated re-link (#361 P1 fix). The old LinkBookingToTrip
 	// query verified booking ownership but not the target trip, so
 	// any user could re-associate their own booking with a victim's
@@ -753,6 +1199,23 @@ func (s *Service) LinkToTrip(ctx context.Context, userID, bookingID, tripID uuid
 			return nil, trip.ErrNotOwnerOrEditor
 		}
 		return nil, fmt.Errorf("link booking: %w", err)
+	}
+	if before.TripID == booking.TripID {
+		return &booking, nil
+	}
+	if before.TripID.Valid {
+		err := s.onTrip(ctx, before.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+			return q.DeleteBookingItems(ctx, dbgen.DeleteBookingItemsParams{BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID})
+		})
+		if err != nil {
+			slog.WarnContext(ctx, "take booking off the trip it left failed", "user_id", userID, "booking_id", bookingID, "trip_id", uuid.UUID(before.TripID.Bytes), "error", err)
+		}
+	}
+	err = s.onTrip(ctx, tripID, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		return syncPlanItems(ctx, q, tr, userID, bookingID, planBefore{})
+	})
+	if err != nil {
+		slog.WarnContext(ctx, "put booking on its trip failed", "user_id", userID, "booking_id", bookingID, "trip_id", tripID, "error", err)
 	}
 	return &booking, nil
 }
@@ -824,6 +1287,13 @@ Return ONLY valid JSON, no other text.`,
 	return &result, nil
 }
 
+// WithClock makes s read the time from now. What an import does depends on
+// today's date, so a test that imports dated bookings pins it.
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
 func (s *Service) today() time.Time {
 	if s.now != nil {
 		return s.now()
@@ -831,24 +1301,21 @@ func (s *Service) today() time.Time {
 	return time.Now()
 }
 
-// tripWithDates returns the booking's trip when it has both dates. The lookup
-// is best-effort: a booking still parses without it.
-func (s *Service) tripWithDates(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID) (dbgen.Trip, bool) {
+// tripFor returns the booking's trip. The lookup is best-effort: a booking
+// still parses without it.
+func (s *Service) tripFor(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID) (dbgen.Trip, bool) {
 	if !tripUUID.Valid {
 		return dbgen.Trip{}, false
 	}
 	trip, err := s.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{ID: tripUUID.Bytes, UserID: userID})
-	if err != nil || !trip.StartDate.Valid || !trip.EndDate.Valid {
-		return dbgen.Trip{}, false
-	}
-	return trip, true
+	return trip, err == nil
 }
 
-// dateContext tells the parser today's date and the trip's dates, so it can
-// supply a year the text leaves out.
-func dateContext(today time.Time, trip dbgen.Trip, hasTrip bool) string {
+// dateContext tells the parser today's date and the trip's dates when it has
+// both, so it can supply a year the text leaves out.
+func dateContext(today time.Time, trip dbgen.Trip, dated bool) string {
 	out := "Today's date: " + today.Format("2006-01-02") + "."
-	if hasTrip {
+	if dated {
 		out += " The trip runs from " + trip.StartDate.Time.Format("2006-01-02") +
 			" to " + trip.EndDate.Time.Format("2006-01-02") + "."
 	}
@@ -859,8 +1326,15 @@ func dateContext(today time.Time, trip dbgen.Trip, hasTrip bool) string {
 // date already past that, one year on, falls inside its trip: the usual
 // result of a confirmation that omits the year. Anything else is left alone,
 // including every booking of a trip a year or longer, where both years can be
-// right.
+// right. A flight's legs then follow its start (legsNextYear).
 func correctLastYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
+	startNextYear(parsed, today, trip)
+	if start, ok := parseBookingTime(parsed.StartTime, parsed.Timezone); ok {
+		parsed.Details = legsNextYear(parsed.Type, parsed.Details, start)
+	}
+}
+
+func startNextYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
 	if !trip.EndDate.Time.Before(trip.StartDate.Time.AddDate(1, 0, 0)) {
 		return
 	}
@@ -884,6 +1358,48 @@ func correctLastYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
 	if end, ok := parseBookingTime(parsed.EndTime, parsed.Timezone); ok && end.Before(newStart) {
 		parsed.EndTime = nextYear(parsed.EndTime)
 	}
+}
+
+// legsNextYear moves forward one year each time of a flight's legs that is
+// more than half a year before start, the booking's own: no ticket runs that
+// long, so the leg was read into the year before. The legs are what dates
+// the booking on its trip. The other fields of details are kept as they came.
+func legsNextYear(bookingType string, details json.RawMessage, start time.Time) json.RawMessage {
+	var d map[string]json.RawMessage
+	var legs []map[string]json.RawMessage
+	if bookingType != "flight" || json.Unmarshal(details, &d) != nil || json.Unmarshal(d["legs"], &legs) != nil {
+		return details
+	}
+	moved := false
+	for _, leg := range legs {
+		for _, key := range []string{"departure_time", "arrival_time"} {
+			var s string
+			if json.Unmarshal(leg[key], &s) != nil {
+				continue
+			}
+			t, ok := legTime(s)
+			if !ok || !t.Before(start.AddDate(0, -6, 0)) {
+				continue
+			}
+			if _, ok := legTime(nextYear(s)); !ok {
+				continue
+			}
+			leg[key], _ = json.Marshal(nextYear(s))
+			moved = true
+		}
+	}
+	if !moved {
+		return details
+	}
+	var err error
+	if d["legs"], err = json.Marshal(legs); err != nil {
+		return details
+	}
+	out, err := json.Marshal(d)
+	if err != nil {
+		return details
+	}
+	return out
 }
 
 // nextYear adds one to the leading YYYY of an ISO 8601 date or datetime.

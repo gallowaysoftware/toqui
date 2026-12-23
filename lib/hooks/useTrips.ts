@@ -4,6 +4,7 @@ import { createClient } from "@connectrpc/connect";
 import { useTransport } from "@/lib/transport";
 import { useAuth } from "@/lib/auth";
 import { TripService } from "@gen/toqui/v1/trip_pb";
+import type { Trip } from "@gen/toqui/v1/trip_pb";
 
 export function useTrips() {
   const transport = useTransport();
@@ -79,6 +80,11 @@ export function useUpdateTrip() {
     },
     onSuccess: (trip) => {
       if (trip) {
+        // The settings form shows an unedited field from this query, so it must not lag the save.
+        // The answer to an update leaves the themes out.
+        queryClient.setQueryData<Trip>(["trip", trip.id], (cached) =>
+          cached ? { ...trip, themes: cached.themes } : trip,
+        );
         void queryClient.invalidateQueries({ queryKey: ["trip", trip.id] });
       }
       void queryClient.invalidateQueries({ queryKey: ["trips"] });

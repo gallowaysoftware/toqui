@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -12,12 +13,19 @@ import (
 // connection.
 const journeyGap = 24 * time.Hour
 
+// departureGap is the longest from one departure to the next that a flight
+// and a connection can take, for legs whose arrival is not known: no flight
+// is a day long.
+const departureGap = 24*time.Hour + journeyGap
+
 // FlightJourneys splits a booking's legs wherever more than journeyGap passes
 // between one leg landing and the next taking off, so a round trip or an
 // open-jaw booking yields its outbound and its return. The gap is measured
-// only from a known arrival, on the wall clock of the airport both times
-// belong to. Legs out of departure order are never split: the model may
-// list them any way, and a wrong split misplaces a flight.
+// from the arrival, on the wall clock of the airport both times belong to; an
+// arrival that is not known splits only departures more than departureGap
+// apart. Of a leg with a date and no time of day only the least gap is known,
+// and that is what counts. Legs out of departure order are never split: the
+// model may list them any way, and a wrong split misplaces a flight.
 func FlightJourneys(legs []FlightLeg) [][]FlightLeg {
 	if len(legs) == 0 {
 		return nil
@@ -27,14 +35,33 @@ func FlightJourneys(legs []FlightLeg) [][]FlightLeg {
 	}
 	journeys := [][]FlightLeg{{legs[0]}}
 	for i := 1; i < len(legs); i++ {
-		landed, ok1 := legTime(legs[i-1].ArrivalTime)
-		departs, ok2 := legTime(legs[i].DepartureTime)
-		if ok1 && ok2 && departs.Sub(landed) > journeyGap {
+		landed, gap := legs[i-1].ArrivalTime, journeyGap
+		if _, ok := legTime(landed); !ok {
+			landed, gap = legs[i-1].DepartureTime, departureGap
+		}
+		if wait, ok := leastWait(landed, legs[i].DepartureTime); ok && wait > gap {
 			journeys = append(journeys, nil)
 		}
 		journeys[len(journeys)-1] = append(journeys[len(journeys)-1], legs[i])
 	}
 	return journeys
+}
+
+// leastWait is the time from one leg time to another, both on one clock; the
+// least it can be, where either is a date alone.
+func leastWait(from, to string) (time.Duration, bool) {
+	a, ok1 := legTime(from)
+	b, ok2 := legTime(to)
+	if !ok1 || !ok2 {
+		return 0, false
+	}
+	if (onlyDate(from) || onlyDate(to)) && civilDate(a) == civilDate(b) {
+		return 0, true
+	}
+	if onlyDate(from) {
+		a = a.Add(24*time.Hour - time.Minute)
+	}
+	return b.Sub(a), true
 }
 
 // inDepartureOrder reports whether no leg departs before the one listed
@@ -43,33 +70,26 @@ func FlightJourneys(legs []FlightLeg) [][]FlightLeg {
 // the arrival is unknown are two departures compared, across zones.
 func inDepartureOrder(legs []FlightLeg) bool {
 	for i := 1; i < len(legs); i++ {
-		departs, ok := legTime(legs[i].DepartureTime)
-		if !ok {
-			continue
+		prev := legs[i-1].ArrivalTime
+		if _, ok := legTime(prev); !ok {
+			prev = legs[i-1].DepartureTime
 		}
-		prev, ok := legTime(legs[i-1].ArrivalTime)
-		if !ok {
-			prev, ok = legTime(legs[i-1].DepartureTime)
-		}
-		if ok && departs.Before(prev) {
+		if wait, ok := leastWait(prev, legs[i].DepartureTime); ok && wait < 0 {
 			return false
 		}
 	}
 	return true
 }
 
-// IsRoundTrip reports whether a flight booking's legs split into more than
-// one journey and end where they began.
+// IsRoundTrip reports whether a flight booking's legs end where they began.
+// It does not ask for the split into journeys, which needs arrival times the
+// parser may leave out.
 func IsRoundTrip(b dbgen.Booking) bool {
-	later := LaterJourneys(b)
-	if len(later) == 0 {
+	legs := FlightLegs(b)
+	if len(legs) < 2 {
 		return false
 	}
-	legs := FlightLegs(b)
-	home := strings.ToUpper(strings.TrimSpace(legs[0].DepartureAirport))
-	last := later[len(later)-1]
-	end := strings.ToUpper(strings.TrimSpace(last[len(last)-1].ArrivalAirport))
-	return home != "" && home == end
+	return sameAirport(legs[0].DepartureAirport, legs[len(legs)-1].ArrivalAirport)
 }
 
 // LaterJourneys returns every journey of a flight booking after the first:
@@ -84,15 +104,27 @@ func LaterJourneys(b dbgen.Booking) [][]FlightLeg {
 
 // FlightLegs returns a flight booking's segments. It decodes only the legs:
 // the model varies the shape of other fields (passengers as names or as
-// objects), which would fail a decode of the whole FlightDetails.
+// objects), which would fail a decode of the whole FlightDetails. A sole
+// flight with no time of its own leaves when the booking starts, once that is
+// known: the traveler can set the one and not the other.
 func FlightLegs(b dbgen.Booking) []FlightLeg {
-	if b.Type != "flight" || len(b.DetailsJson) == 0 {
+	legs := flightLegs(b.Type, b.DetailsJson)
+	if len(legs) == 1 && b.StartTime.Valid && !hasTime(legs[0].DepartureTime) {
+		if loc, ok := LoadZone(cmp.Or(legs[0].DepartureTimezone, b.Timezone.String)); ok {
+			legs[0].DepartureTime = b.StartTime.Time.In(loc).Format("2006-01-02T15:04:05")
+		}
+	}
+	return legs
+}
+
+func flightLegs(bookingType string, details []byte) []FlightLeg {
+	if bookingType != "flight" || len(details) == 0 {
 		return nil
 	}
 	var d struct {
 		Legs []FlightLeg `json:"legs"`
 	}
-	if err := json.Unmarshal(b.DetailsJson, &d); err != nil {
+	if err := json.Unmarshal(details, &d); err != nil {
 		return nil
 	}
 	return d.Legs
@@ -149,7 +181,7 @@ func LegClock(s string) string {
 // legTime reads a leg time as its wall clock, ignoring any offset.
 func legTime(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
+	if t, err := parseInstant(s); err == nil {
 		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC), true
 	}
 	for _, layout := range localTimeLayouts {

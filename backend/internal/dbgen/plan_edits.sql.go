@@ -11,62 +11,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const lockTripForPlanEdit = `-- name: LockTripForPlanEdit :one
-SELECT t.id, t.user_id, t.title, t.description, t.status, t.start_date, t.end_date, t.created_at, t.updated_at, t.destination_country, t.completed_at, t.archive_after, t.archived_at, t.share_token, t.destination_countries, t.expert_calls, t.search_vector, t.budget_cents, t.currency, t.notes, t.is_template, t.cover_image_url, t.timezone FROM trips t
-WHERE t.id = $1
-  AND (
-    t.user_id = $2
-    OR EXISTS (
-      SELECT 1 FROM trip_collaborators tc
-      WHERE tc.trip_id = t.id
-        AND tc.user_id = $2
-        AND tc.accepted_at IS NOT NULL
-        AND tc.role = 'editor'
-    )
-  )
-FOR NO KEY UPDATE OF t
-`
-
-type LockTripForPlanEditParams struct {
-	TripID uuid.UUID `json:"trip_id"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
-// Held while a move or removal renumbers a day, so two edits to one trip
-// cannot interleave. NO KEY: adding an item (a foreign key to this row) is
-// not held up. No row means the caller is neither the owner nor an accepted
-// editor, or the trip does not exist.
-func (q *Queries) LockTripForPlanEdit(ctx context.Context, arg LockTripForPlanEditParams) (Trip, error) {
-	row := q.db.QueryRow(ctx, lockTripForPlanEdit, arg.TripID, arg.UserID)
-	var i Trip
-	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Title,
-		&i.Description,
-		&i.Status,
-		&i.StartDate,
-		&i.EndDate,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DestinationCountry,
-		&i.CompletedAt,
-		&i.ArchiveAfter,
-		&i.ArchivedAt,
-		&i.ShareToken,
-		&i.DestinationCountries,
-		&i.ExpertCalls,
-		&i.SearchVector,
-		&i.BudgetCents,
-		&i.Currency,
-		&i.Notes,
-		&i.IsTemplate,
-		&i.CoverImageUrl,
-		&i.Timezone,
-	)
-	return i, err
-}
-
 const placeItineraryItems = `-- name: PlaceItineraryItems :execrows
 UPDATE itinerary_items ii
 SET day_number = p.day_number, order_in_day = p.order_in_day
@@ -86,7 +30,7 @@ type PlaceItineraryItemsParams struct {
 }
 
 // The three arrays are read in step, one item per index.
-// No access check of its own: only under LockTripForPlanEdit.
+// No access check of its own: only under LockTrip.
 func (q *Queries) PlaceItineraryItems(ctx context.Context, arg PlaceItineraryItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, placeItineraryItems,
 		arg.TripID,
@@ -110,7 +54,7 @@ type RemoveItineraryItemsParams struct {
 	Ids    []uuid.UUID `json:"ids"`
 }
 
-// No access check of its own: only under LockTripForPlanEdit.
+// No access check of its own: only under LockTrip.
 func (q *Queries) RemoveItineraryItems(ctx context.Context, arg RemoveItineraryItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, removeItineraryItems, arg.TripID, arg.Ids)
 	if err != nil {

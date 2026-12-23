@@ -35,6 +35,13 @@ export function RouteCard({ stops }: { stops: RouteStop[] }) {
     const at = stop.departs ?? stop.arrives;
     return at === null ? "" : clockDate(at, i18n.language);
   };
+  // The day is left out where it is already under the stop's code.
+  const leaves = (stop: RouteStop): string => {
+    if (stop.departs === null) return "";
+    if (!stop.departsDateOnly) return clockTime(stop.departs);
+    const day = clockDate(stop.departs, i18n.language);
+    return day === detail(stop) ? "" : day;
+  };
   const flight = (onward: NonNullable<RouteStop["onward"]>): string =>
     [
       onward.flights.join(", "),
@@ -100,11 +107,11 @@ export function RouteCard({ stops }: { stops: RouteStop[] }) {
                     },
                   ]}
                 />
-                {isWide && stop.onward && stop.departs !== null && (
+                {isWide && stop.onward && leaves(stop) !== "" && (
                   <Text
                     style={[styles.legTime, { color: colors.textSecondary }]}
                   >
-                    {clockTime(stop.departs)}
+                    {leaves(stop)}
                   </Text>
                 )}
               </View>

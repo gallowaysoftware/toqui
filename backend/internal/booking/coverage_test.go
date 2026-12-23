@@ -63,6 +63,27 @@ func TestAnalyzeCoverage_AccommodationButNoReturnFlight(t *testing.T) {
 	}
 }
 
+func TestAnalyzeCoverage_RoundTripBookingIsItsOwnReturn(t *testing.T) {
+	trip := mkTrip(t, time.Now(), time.Now().Add(72*time.Hour))
+	roundTrip := flightOf(t, cancunLegs)
+	if got := AnalyzeCoverage(trip, []dbgen.Booking{roundTrip, bk("hotel")}, 0); got == nil || got.Type != GapNoGroundTransport {
+		t.Errorf("round trip + hotel: got %+v, want the next gap down, no_ground_transport", got)
+	}
+
+	noArrivals := flightOf(t, []FlightLeg{
+		{DepartureAirport: "YOW", ArrivalAirport: "CUN", DepartureTime: "2027-03-13T09:05:00"},
+		{DepartureAirport: "CUN", ArrivalAirport: "YOW", DepartureTime: "2027-03-21T13:55:00"},
+	})
+	if got := AnalyzeCoverage(trip, []dbgen.Booking{noArrivals, bk("hotel")}, 0); got == nil || got.Type != GapNoGroundTransport {
+		t.Errorf("round trip with no arrival times + hotel: got %+v, want no_ground_transport", got)
+	}
+
+	oneWay := flightOf(t, cancunLegs[:2])
+	if got := AnalyzeCoverage(trip, []dbgen.Booking{oneWay, bk("hotel")}, 0); got == nil || got.Type != GapNoReturnTransport {
+		t.Errorf("one way with a connection + hotel: got %+v, want no_return_transport", got)
+	}
+}
+
 func TestAnalyzeCoverage_RoundTripNoGroundTransport(t *testing.T) {
 	trip := mkTrip(t, time.Now(), time.Now().Add(72*time.Hour))
 	bookings := []dbgen.Booking{bk("flight"), bk("flight"), bk("hotel")}

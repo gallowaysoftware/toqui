@@ -616,4 +616,18 @@ describe("routeTimeline", () => {
       null,
     ]);
   });
+
+  it("says which departures have a date and no time", () => {
+    const stops = routeTimeline([
+      flight("d", [
+        ["YOW", "CUN", "2027-03-13", ""],
+        ["CUN", "YOW", "2027-03-20T00:00", "2027-03-20T05:00"],
+      ]),
+    ]);
+    expect(stops.map((stop) => [stop.departs, stop.departsDateOnly])).toEqual([
+      [at("2027-03-13T00:00:00"), true],
+      [at("2027-03-20T00:00:00"), undefined],
+      [null, undefined],
+    ]);
+  });
 });

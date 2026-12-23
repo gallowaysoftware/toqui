@@ -282,6 +282,98 @@ describe("TripSettingsScreen", () => {
     expect(screen.queryByTestId("trip-settings-retry")).toBeNull();
   });
 
+  // The server sets a trip's dates from its bookings until a save changes one:
+  // that date is the person's, and the bookings no longer move it.
+  it("shows the dates the trip has now, and sends them only once the person edits one", async () => {
+    const { rerender } = render(tree());
+    state.trip = { ...mexico, startDate: "2027-03-18", endDate: "2027-03-29" };
+    rerender(tree());
+    expect(screen.getByLabelText("Start date")).toHaveValue("2027-03-18");
+    expect(screen.getByLabelText("End date")).toHaveValue("2027-03-29");
+
+    change("trip-settings-description", "Tulum");
+    fireEvent.click(screen.getByTestId("trip-settings-save"));
+    expect(update.mutate.mock.calls[0]![0]).toMatchObject({
+      startDate: "",
+      endDate: "",
+    });
+
+    fireEvent.change(screen.getByLabelText("Start date"), {
+      target: { value: "2027-03-17" },
+    });
+    state.trip = { ...mexico, startDate: "2027-03-16", endDate: "2027-03-30" };
+    rerender(tree());
+    expect(screen.getByLabelText("Start date")).toHaveValue("2027-03-17");
+    expect(screen.getByLabelText("End date")).toHaveValue("2027-03-30");
+
+    update.mutate.mockImplementationOnce((_vars, options) =>
+      options.onSuccess({ ...state.trip, startDate: "2027-03-17" }),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("trip-settings-save"));
+    });
+    expect(update.mutate.mock.calls[1]![0]).toMatchObject({
+      startDate: "2027-03-17",
+      endDate: "2027-03-30",
+    });
+
+    // Saved, the date is the trip's again and follows it.
+    state.trip = { ...mexico, startDate: "2027-03-15", endDate: "2027-03-30" };
+    rerender(tree());
+    expect(screen.getByLabelText("Start date")).toHaveValue("2027-03-15");
+  });
+
+  it("lets a date it has saved follow the trip again", async () => {
+    update.mutate.mockImplementationOnce((_vars, options) =>
+      options.onSuccess({ ...mexico, endDate: "2027-03-30" }),
+    );
+    const { rerender } = render(tree());
+    fireEvent.change(screen.getByLabelText("End date"), {
+      target: { value: "2027-03-30" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("trip-settings-save"));
+    });
+    state.trip = { ...mexico, startDate: "2027-03-18", endDate: "2027-04-02" };
+    rerender(tree());
+    expect(screen.getByLabelText("Start date")).toHaveValue("2027-03-18");
+    expect(screen.getByLabelText("End date")).toHaveValue("2027-04-02");
+  });
+
+  it("keeps a date edited while a save was out", async () => {
+    let finish: (saved: unknown) => void = () => {};
+    update.mutate.mockImplementationOnce((_vars, options) => {
+      finish = options.onSuccess;
+    });
+    render(tree());
+    const pick = (label: string, value: string) =>
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    pick("Start date", "2027-03-18");
+    pick("End date", "2027-03-30");
+    fireEvent.click(screen.getByTestId("trip-settings-save"));
+    pick("Start date", "2027-03-17");
+    pick("End date", "2027-03-31");
+    await act(async () =>
+      finish({ ...mexico, startDate: "2027-03-18", endDate: "2027-03-30" }),
+    );
+    expect(screen.getByLabelText("Start date")).toHaveValue("2027-03-17");
+    expect(screen.getByLabelText("End date")).toHaveValue("2027-03-31");
+  });
+
+  it("does not count a date put back to the trip's as edited", () => {
+    render(tree());
+    for (const value of ["2027-03-19", "2027-03-20"]) {
+      fireEvent.change(screen.getByLabelText("Start date"), {
+        target: { value },
+      });
+    }
+    fireEvent.click(screen.getByTestId("trip-settings-save"));
+    expect(update.mutate.mock.calls[0]![0]).toMatchObject({
+      startDate: "",
+      endDate: "",
+    });
+  });
+
   it("starts over for another trip", () => {
     const { rerender } = render(tree());
     change("trip-settings-title", "Half typed");

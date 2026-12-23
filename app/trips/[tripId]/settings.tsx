@@ -123,8 +123,13 @@ function TripDetails({ trip, canEdit }: { trip: Trip; canEdit: boolean }) {
   const update = useUpdateTrip();
   const [title, setTitle] = useState(trip.title);
   const [description, setDescription] = useState(trip.description);
-  const [startDate, setStartDate] = useState(trip.startDate);
-  const [endDate, setEndDate] = useState(trip.endDate);
+  // A date the person has not edited is the trip's own, which its bookings
+  // can move while this form is open. Dates are sent only once one is edited:
+  // a date a save changes is the person's, and bookings stop setting it.
+  const [startEdit, setStartEdit] = useState<string | null>(null);
+  const [endEdit, setEndEdit] = useState<string | null>(null);
+  const startDate = startEdit ?? trip.startDate;
+  const endDate = endEdit ?? trip.endDate;
   const [outcome, setOutcome] = useState<"saved" | "failed" | null>(null);
   // "Changes saved" beside an edit made while the save was out would be untrue of that edit.
   const editedSinceSave = useRef(false);
@@ -143,11 +148,19 @@ function TripDetails({ trip, canEdit }: { trip: Trip; canEdit: boolean }) {
       set(value);
     };
 
+  // The native picker reports a cancel as a choice of the date it showed.
+  const editDate =
+    (set: (value: string | null) => void, tripDate: string) =>
+    (value: string) =>
+      edit(set)(value === tripDate ? null : value);
+
   const save = () => {
     if (!canSave) return;
     setOutcome(null);
     editedSinceSave.current = false;
-    const sent = { title, description, startDate, endDate };
+    const sent = { title, description, startEdit, endEdit };
+    // Both or neither, so the server measures the pair this form measured.
+    const datesEdited = startEdit !== null || endEdit !== null;
     // The server keeps the old value where it is sent an empty one, so a field
     // shows what the server holds now, unless it was edited while the save was out.
     const settle =
@@ -159,16 +172,16 @@ function TripDetails({ trip, canEdit }: { trip: Trip; canEdit: boolean }) {
         id: trip.id,
         title: title.trim(),
         description: description.trim(),
-        startDate,
-        endDate,
+        startDate: datesEdited ? startDate : "",
+        endDate: datesEdited ? endDate : "",
       },
       {
         onSuccess: (saved) => {
           if (saved) {
             setTitle(settle(sent.title, saved.title));
             setDescription(settle(sent.description, saved.description));
-            setStartDate(settle(sent.startDate, saved.startDate));
-            setEndDate(settle(sent.endDate, saved.endDate));
+            setStartEdit(settle(sent.startEdit, null));
+            setEndEdit(settle(sent.endEdit, null));
           }
           if (!editedSinceSave.current) setOutcome("saved");
         },
@@ -206,7 +219,7 @@ function TripDetails({ trip, canEdit }: { trip: Trip; canEdit: boolean }) {
             <DatePicker
               label={t("tripSettings.editStartDate")}
               value={startDate}
-              onChange={edit(setStartDate)}
+              onChange={editDate(setStartEdit, trip.startDate)}
               placeholder="YYYY-MM-DD"
             />
           </View>
@@ -214,7 +227,7 @@ function TripDetails({ trip, canEdit }: { trip: Trip; canEdit: boolean }) {
             <DatePicker
               label={t("tripSettings.editEndDate")}
               value={endDate}
-              onChange={edit(setEndDate)}
+              onChange={editDate(setEndEdit, trip.endDate)}
               placeholder="YYYY-MM-DD"
             />
           </View>

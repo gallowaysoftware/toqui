@@ -76,14 +76,14 @@ func AnalyzeCoverage(trip dbgen.Trip, bookings []dbgen.Booking, itineraryItemCou
 		}
 	}
 
-	// Priority 2: has accommodation AND at least one flight, but only
-	// one. Common after a one-way flight import; the user usually wants
+	// Priority 2: has accommodation AND at least one flight, but none
+	// back. Common after a one-way flight import; the user usually wants
 	// the loop closed. Gating on hasFlight (not just hasAccommodation)
 	// avoids the false positive where a user with accommodation + train
 	// gets told "find a return flight" — they may not be flying at all.
 	// Detecting missing return transport for non-flight modes is a
 	// follow-up; we'd rather stay quiet than nag with the wrong hint.
-	if hasFlight && hasAccommodation && countFlights(bookings) < 2 {
+	if hasFlight && hasAccommodation && !hasReturnFlight(bookings) {
 		return &CoverageGap{
 			Type:           GapNoReturnTransport,
 			Priority:       2,
@@ -117,15 +117,20 @@ func AnalyzeCoverage(trip dbgen.Trip, bookings []dbgen.Booking, itineraryItemCou
 	return nil
 }
 
-// countFlights returns the number of flight bookings.
-func countFlights(bookings []dbgen.Booking) int {
-	n := 0
+// hasReturnFlight reports whether the flights bring the traveler back: a
+// second flight booking, or one booking whose legs go out and come home.
+func hasReturnFlight(bookings []dbgen.Booking) bool {
+	flights := 0
 	for _, b := range bookings {
-		if b.Type == "flight" {
-			n++
+		if b.Type != "flight" {
+			continue
+		}
+		flights++
+		if flights == 2 || IsRoundTrip(b) {
+			return true
 		}
 	}
-	return n
+	return false
 }
 
 // tripDays returns the number of days the trip covers (end_date -

@@ -272,9 +272,29 @@ describe("useRemoveCollaborator", () => {
     );
   });
 
+  it("refreshes the collaborators and the trip, whose dates the server sets again", async () => {
+    mockAuthFetch.mockResolvedValue(mockJsonResponse({}, true));
+    const { wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const { result } = renderHook(() => useRemoveCollaborator(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ tripId: "trip-1", email: "bob@example.com" });
+    });
+
+    expect(invalidateSpy.mock.calls.map(([arg]) => arg?.queryKey)).toEqual([
+      ["collaborators", "trip-1"],
+      ["trip", "trip-1"],
+      ["trips"],
+      ["itinerary", "trip-1"],
+    ]);
+  });
+
   it("throws when API returns non-ok response", async () => {
     mockAuthFetch.mockResolvedValue(mockJsonResponse(null, false));
-    const { wrapper } = createWrapper();
+    const { wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useRemoveCollaborator(), { wrapper });
 
@@ -283,6 +303,7 @@ describe("useRemoveCollaborator", () => {
         await result.current.mutateAsync({ tripId: "trip-1", email: "bob@example.com" });
       }),
     ).rejects.toThrow("Failed to remove collaborator");
+    expect(invalidateSpy).not.toHaveBeenCalled();
   });
 });
 

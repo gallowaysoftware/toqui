@@ -168,7 +168,7 @@ func (q *Queries) ListCollaborators(ctx context.Context, tripID uuid.UUID) ([]Tr
 }
 
 const listSharedTrips = `-- name: ListSharedTrips :many
-SELECT t.id, t.user_id, t.title, t.description, t.status, t.start_date, t.end_date, t.created_at, t.updated_at, t.destination_country, t.completed_at, t.archive_after, t.archived_at, t.share_token, t.destination_countries, t.expert_calls, t.search_vector, t.budget_cents, t.currency, t.notes, t.is_template, t.cover_image_url, t.timezone FROM trips t
+SELECT t.id, t.user_id, t.title, t.description, t.status, t.start_date, t.end_date, t.created_at, t.updated_at, t.destination_country, t.completed_at, t.archive_after, t.archived_at, t.share_token, t.destination_countries, t.expert_calls, t.search_vector, t.budget_cents, t.currency, t.notes, t.is_template, t.cover_image_url, t.timezone, t.dates_from_bookings FROM trips t
 INNER JOIN trip_collaborators tc ON tc.trip_id = t.id
 WHERE tc.user_id = $1 AND tc.accepted_at IS NOT NULL
 ORDER BY t.created_at DESC
@@ -207,6 +207,7 @@ func (q *Queries) ListSharedTrips(ctx context.Context, userID pgtype.UUID) ([]Tr
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -218,9 +219,10 @@ func (q *Queries) ListSharedTrips(ctx context.Context, userID pgtype.UUID) ([]Tr
 	return items, nil
 }
 
-const removeCollaborator = `-- name: RemoveCollaborator :execrows
+const removeCollaborator = `-- name: RemoveCollaborator :many
 DELETE FROM trip_collaborators
 WHERE trip_id = $1 AND email = $2
+RETURNING user_id
 `
 
 type RemoveCollaboratorParams struct {
@@ -228,10 +230,24 @@ type RemoveCollaboratorParams struct {
 	Email  string    `json:"email"`
 }
 
-func (q *Queries) RemoveCollaborator(ctx context.Context, arg RemoveCollaboratorParams) (int64, error) {
-	result, err := q.db.Exec(ctx, removeCollaborator, arg.TripID, arg.Email)
+// Returns the user each removed row named, NULL for an invitation nobody
+// accepted: booking.Service.ChangeMembers takes their bookings off the trip.
+func (q *Queries) RemoveCollaborator(ctx context.Context, arg RemoveCollaboratorParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, removeCollaborator, arg.TripID, arg.Email)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []pgtype.UUID{}
+	for rows.Next() {
+		var user_id pgtype.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

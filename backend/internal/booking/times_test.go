@@ -2,6 +2,7 @@ package booking
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -150,7 +151,7 @@ func TestIngest_FlightArrivalNeedsAnOffset(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			flight := `{"type": "flight", "provider": "Air Canada", "start_time": "2027-03-20T09:00:00",
+			flight := `{"type": "flight", "provider": "Air Canada", "start_time": "2027-03-20T09:00:00", "details": {"flight_number": "AC 1"},
 				"end_time": "` + c.endTime + `", "timezone": "America/Vancouver"}`
 			q := &stubQueries{tb: t,
 				findBookingFuzzyFn: func(context.Context, dbgen.FindBookingFuzzyParams) (dbgen.Booking, error) {
@@ -234,5 +235,247 @@ func TestFuzzyMatch_SameCodeDifferentCaseStillMerges(t *testing.T) {
 	}
 	if !merged {
 		t.Error("the same code in another case was treated as a different booking")
+	}
+}
+
+func TestTimesFromLegs(t *testing.T) {
+	legsJSON := func(legs []FlightLeg) json.RawMessage {
+		b, err := json.Marshal(FlightDetails{Legs: legs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	noZones := make([]FlightLeg, len(cancunLegs))
+	for i, l := range cancunLegs {
+		l.DepartureTimezone = ""
+		noZones[i] = l
+	}
+	lateFromCancun := []FlightLeg{
+		{DepartureAirport: "CUN", ArrivalAirport: "YYZ", DepartureTime: "2027-03-13T22:00:00", ArrivalTime: "2027-03-14T03:25:00", DepartureTimezone: "America/Cancun"},
+		{DepartureAirport: "YYZ", ArrivalAirport: "YOW", DepartureTime: "2027-03-14T07:00:00", ArrivalTime: "2027-03-14T08:05:00", DepartureTimezone: "America/Toronto"},
+	}
+
+	cases := []struct {
+		name               string
+		in                 ParsedBooking
+		start, end, wantTZ string
+	}{
+		{
+			name:  "no top-level time or zone: the outbound's departure and arrival",
+			in:    ParsedBooking{Type: "flight", Details: legsJSON(cancunLegs)},
+			start: "2027-03-13T11:10:00Z", end: "2027-03-13T17:40:00Z", wantTZ: "America/Toronto",
+		},
+		{
+			name:  "top-level local time with no zone",
+			in:    ParsedBooking{Type: "flight", StartTime: "2027-03-13T06:10:00", EndTime: "2027-03-13T12:40:00", Details: legsJSON(cancunLegs)},
+			start: "2027-03-13T11:10:00Z", end: "2027-03-13T17:40:00Z", wantTZ: "America/Toronto",
+		},
+		{
+			name:  "evening departure keeps its own zone",
+			in:    ParsedBooking{Type: "flight", Details: legsJSON(lateFromCancun)},
+			start: "2027-03-14T03:00:00Z", wantTZ: "America/Cancun",
+		},
+		{
+			name:  "a leg with no zone is read in the booking's",
+			in:    ParsedBooking{Type: "flight", Timezone: "America/Toronto", Details: legsJSON(noZones)},
+			start: "2027-03-13T11:10:00Z", wantTZ: "America/Toronto",
+		},
+		{
+			name: "no zone anywhere: no time",
+			in:   ParsedBooking{Type: "flight", StartTime: "2027-03-13T06:10:00", Details: legsJSON(noZones)},
+		},
+		{
+			name:  "a readable top-level time is kept",
+			in:    ParsedBooking{Type: "flight", StartTime: "2027-03-13T06:00:00", Timezone: "America/Halifax", Details: legsJSON(cancunLegs)},
+			start: "2027-03-13T10:00:00Z", end: "2027-03-13T17:40:00Z", wantTZ: "America/Halifax",
+		},
+		{
+			name: "an arrival with its own offset needs no zone",
+			in: ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{
+				{DepartureAirport: "CUN", ArrivalAirport: "YYZ", DepartureTime: "2027-03-13T22:00:00", ArrivalTime: "2027-03-14T03:25:00-04:00", DepartureTimezone: "America/Cancun"},
+			})},
+			start: "2027-03-14T03:00:00Z", end: "2027-03-14T07:25:00Z", wantTZ: "America/Cancun",
+		},
+		{
+			name: "a connection with no arrival time may be the return: no end",
+			in: ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{
+				{DepartureAirport: "YOW", ArrivalAirport: "CUN", DepartureTime: "2027-03-13T09:05:00", DepartureTimezone: "America/Toronto"},
+				{DepartureAirport: "CUN", ArrivalAirport: "YOW", DepartureTime: "2027-03-21T13:55:00", ArrivalTime: "2027-03-21T19:20:00", DepartureTimezone: "America/Cancun"},
+			})},
+			start: "2027-03-13T14:05:00Z", wantTZ: "America/Toronto",
+		},
+		{
+			name:  "a readable top-level end is kept too",
+			in:    ParsedBooking{Type: "flight", StartTime: "2027-03-13T06:00:00", EndTime: "2027-03-13T13:00:00-03:00", Timezone: "America/Halifax", Details: legsJSON(cancunLegs)},
+			start: "2027-03-13T10:00:00Z", end: "2027-03-13T16:00:00Z", wantTZ: "America/Halifax",
+		},
+		{
+			name: "an arrival that is not after the departure is no end",
+			in: ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{
+				{DepartureAirport: "CDG", ArrivalAirport: "LYS", DepartureTime: "2027-06-10T10:00:00+02:00", ArrivalTime: "2027-06-10T08:00:00+02:00"},
+			})},
+			start: "2027-06-10T08:00:00Z",
+		},
+		{
+			name: "nor is one more than two days after it: a return the legs could not be split at",
+			in: ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{
+				{DepartureAirport: "CDG", ArrivalAirport: "LYS", DepartureTime: "2027-06-10T10:00:00+02:00", ArrivalTime: "2027-06-12T10:00:01+02:00"},
+			})},
+			start: "2027-06-10T08:00:00Z",
+		},
+		{
+			name: "two days to the second is one",
+			in: ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{
+				{DepartureAirport: "CDG", ArrivalAirport: "LYS", DepartureTime: "2027-06-10T10:00:00+02:00", ArrivalTime: "2027-06-12T10:00:00+02:00"},
+			})},
+			start: "2027-06-10T08:00:00Z", end: "2027-06-12T08:00:00Z",
+		},
+		{
+			name: "legs out of order do not say which is first",
+			in:   ParsedBooking{Type: "flight", Details: legsJSON([]FlightLeg{cancunLegs[2], cancunLegs[3], cancunLegs[0], cancunLegs[1]})},
+		},
+		{
+			name: "legs of another kind of booking are not read",
+			in:   ParsedBooking{Type: "train", Details: legsJSON(cancunLegs)},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := c.in
+			timesFromLegs(&p)
+			if p.Timezone != c.wantTZ {
+				t.Errorf("timezone = %q, want %q", p.Timezone, c.wantTZ)
+			}
+			for _, f := range []struct {
+				field string
+				got   pgtype.Timestamptz
+				want  string
+			}{
+				{"start", bookingTimestamptz(p.StartTime, p.Timezone), c.start},
+				{"end", bookingTimestamptz(p.EndTime, endTimezone(&p)), c.end},
+			} {
+				if f.want == "" {
+					if f.got.Valid {
+						t.Errorf("%s = %s, want none", f.field, f.got.Time.UTC().Format(time.RFC3339))
+					}
+					continue
+				}
+				wantUTC(t, f.field, f.got.Time, f.got.Valid, f.want)
+			}
+		})
+	}
+}
+
+func TestIngest_FlightTimesFallBackToItsLegs(t *testing.T) {
+	details, err := json.Marshal(FlightDetails{Legs: cancunLegs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed := `{"type": "flight", "confirmation_code": "QX7RTM", "details": ` + string(details) + `}`
+	q := &stubQueries{tb: t,
+		findBookingByConfirmationCodeFn: func(context.Context, dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error) {
+			return dbgen.Booking{}, pgx.ErrNoRows
+		},
+		findBookingFuzzyFn: func(_ context.Context, arg dbgen.FindBookingFuzzyParams) (dbgen.Booking, error) {
+			wantUTC(t, "fuzzy StartTime", arg.StartTime.Time, arg.StartTime.Valid, "2027-03-13T11:10:00Z")
+			return dbgen.Booking{}, pgx.ErrNoRows
+		},
+		createBookingForOwnerOrEditorFn: func(_ context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
+			wantUTC(t, "StartTime", arg.StartTime.Time, arg.StartTime.Valid, "2027-03-13T11:10:00Z")
+			wantUTC(t, "EndTime", arg.EndTime.Time, arg.EndTime.Valid, "2027-03-13T17:40:00Z")
+			if arg.Timezone.String != "America/Toronto" {
+				t.Errorf("Timezone = %q, want America/Toronto", arg.Timezone.String)
+			}
+			return dbgen.Booking{ID: uuid.New(), Type: "flight"}, nil
+		},
+	}
+	svc := newTestService(q, &stubAIProvider{tb: t, chatStream: streamingResponse(parsed)})
+	if _, err := svc.IngestText(context.Background(), uuid.New(), uuid.New().String(), "", "raw"); err != nil {
+		t.Fatal(err)
+	}
+	if len(q.createBookingCalls) != 1 {
+		t.Fatalf("CreateBooking called %d times, want 1", len(q.createBookingCalls))
+	}
+}
+
+// The start and the first leg are one departure, and either may have come with
+// no time of day.
+func TestTimesFromLegs_TheOneWithATimeCounts(t *testing.T) {
+	for _, tc := range []struct{ start, zone, leg, wantStart, wantLeg string }{
+		{"2027-03-13", "America/Toronto", "2027-03-13T08:00", "2027-03-13T08:00", "2027-03-13T08:00"},
+		{"2027-02-05", "America/Toronto", "2027-03-13T08:00", "2027-03-13T08:00", "2027-03-13T08:00"},
+		{"2027-03-13T08:00", "America/Toronto", "2027-03-13", "2027-03-13T08:00", "2027-03-13T08:00"},
+		{"2027-03-13T13:00:00Z", "America/Toronto", "2027-03-13", "2027-03-13T13:00:00Z", "2027-03-13T08:00"},
+		{"2027-02-05T08:00", "America/Toronto", "2027-03-13", "2027-02-05T08:00", "2027-03-13"},
+		{"2027-03-13", "America/Toronto", "2027-03-13", "2027-03-13", "2027-03-13"},
+		{"2027-03-13", "America/Toronto", "Saturday", "2027-03-13", "Saturday"},
+	} {
+		p := ParsedBooking{Type: "flight", StartTime: tc.start, Timezone: tc.zone, Details: withLegs(nil, []FlightLeg{{DepartureTime: tc.leg}}, false)}
+		timesFromLegs(&p)
+		if got := flightLegs("flight", p.Details)[0].DepartureTime; p.StartTime != tc.wantStart || got != tc.wantLeg {
+			t.Errorf("%s and leg %s: %s and %s, want %s and %s", tc.start, tc.leg, p.StartTime, got, tc.wantStart, tc.wantLeg)
+		}
+	}
+}
+
+// A mail's date alone is no news of a time the booking has.
+func TestKeepKnownTimes(t *testing.T) {
+	at := func(s string) pgtype.Timestamptz { return bookingTimestamptz(s, "America/Cancun") }
+	hotel := dbgen.Booking{Type: "hotel", StartTime: at("2027-03-13T22:00"), EndTime: at("2027-03-20T11:00"), Timezone: pgtype.Text{String: "America/Cancun", Valid: true}}
+	for _, tc := range []struct{ start, end, wantStart, wantEnd string }{
+		{"2027-03-13", "2027-03-20", "", ""},
+		{"2027-03-14", "2027-03-21", "2027-03-14", "2027-03-21"},
+		{"2027-03-13T16:00", "2027-03-20T12:00", "2027-03-13T16:00", "2027-03-20T12:00"},
+	} {
+		p := ParsedBooking{Type: "hotel", StartTime: tc.start, EndTime: tc.end, Timezone: "America/Cancun"}
+		keepKnownTimes(hotel, &p)
+		if p.StartTime != tc.wantStart || p.EndTime != tc.wantEnd {
+			t.Errorf("%s to %s: takes %q to %q, want %q to %q", tc.start, tc.end, p.StartTime, p.EndTime, tc.wantStart, tc.wantEnd)
+		}
+	}
+	// In the mail's zone where the booking has none.
+	hotel.Timezone.Valid, hotel.Timezone.String = false, ""
+	p := ParsedBooking{Type: "hotel", StartTime: "2027-03-13", Timezone: "America/Cancun"}
+	if keepKnownTimes(hotel, &p); p.StartTime != "" {
+		t.Errorf("takes %q", p.StartTime)
+	}
+	p = ParsedBooking{Type: "hotel", StartTime: "2027-03-13", Timezone: "America/Cancun"}
+	if keepKnownTimes(dbgen.Booking{Type: "hotel"}, &p); p.StartTime == "" {
+		t.Error("a booking with no start did not take one")
+	}
+}
+
+func TestAsBooked(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		mail                 ParsedBooking
+		wantStart, wantLeg   string
+		wantArrival, wantEnd string
+	}{
+		{"a flight on a date", ParsedBooking{Type: "flight", StartTime: "2027-03-13", EndTime: "2027-03-14", Timezone: "UTC", Details: []byte(`{"flight_number":"M1"}`)}, "", "2027-03-13", "2027-03-14", "2027-03-14"},
+		{"a flight with a time", ParsedBooking{Type: "flight", StartTime: "2027-03-13T08:00", Details: []byte(`{"flight_number":"M1"}`)}, "2027-03-13T08:00", "", "", ""},
+		{"legs with a date of their own", ParsedBooking{Type: "flight", StartTime: "2027-03-12", Details: []byte(`{"legs":[{"departure_time":"2027-03-13"}]}`)}, "", "2027-03-13", "", ""},
+		{"legs with no date", ParsedBooking{Type: "flight", StartTime: "2027-03-12", Details: []byte(`{"legs":[{"flight_number":"M1","arrival_time":"2027-03-13"}]}`)}, "", "2027-03-12", "2027-03-13", ""},
+		{"a receipt", ParsedBooking{Type: "flight", StartTime: "2027-02-05T10:00", EndTime: "2027-02-05T11:00Z"}, "", "", "", ""},
+		{"a hotel", ParsedBooking{Type: "hotel", StartTime: "2027-03-13", EndTime: "2027-03-14"}, "2027-03-13", "", "", "2027-03-14"},
+	} {
+		got := tc.mail.asBooked()
+		var leg FlightLeg
+		if legs := flightLegs(got.Type, got.Details); len(legs) > 0 {
+			leg = legs[0]
+		}
+		if got.StartTime != tc.wantStart || got.EndTime != tc.wantEnd || leg.DepartureTime != tc.wantLeg || leg.ArrivalTime != tc.wantArrival {
+			t.Errorf("%s: %q to %q, legs %s", tc.name, got.StartTime, got.EndTime, got.Details)
+		}
+	}
+}
+
+func TestLegTime_AnOffsetWithNoSeconds(t *testing.T) {
+	if got, ok := legTime("2027-03-13T08:00-05:00"); !ok || got.Hour() != 8 {
+		t.Errorf("read as %v, %v", got, ok)
+	}
+	if got, ok := parseBookingTime("2027-03-13T08:00-05:00", ""); !ok || got.UTC().Hour() != 13 {
+		t.Errorf("read as %v, %v", got, ok)
 	}
 }

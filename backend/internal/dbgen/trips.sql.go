@@ -13,6 +13,18 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearTripDatesFromBookings = `-- name: ClearTripDatesFromBookings :exec
+UPDATE trips
+SET start_date = NULL, end_date = NULL, dates_from_bookings = FALSE, updated_at = NOW()
+WHERE id = $1
+`
+
+// No access check of its own: only under LockTrip.
+func (q *Queries) ClearTripDatesFromBookings(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearTripDatesFromBookings, id)
+	return err
+}
+
 const countActiveTrips = `-- name: CountActiveTrips :one
 SELECT COUNT(*) FROM trips WHERE status = 'active'
 `
@@ -65,7 +77,7 @@ func (q *Queries) CountTripsByUserAndStatus(ctx context.Context, arg CountTripsB
 const createTrip = `-- name: CreateTrip :one
 INSERT INTO trips (user_id, title, description, start_date, end_date)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone
+RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings
 `
 
 type CreateTripParams struct {
@@ -109,6 +121,7 @@ func (q *Queries) CreateTrip(ctx context.Context, arg CreateTripParams) (Trip, e
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }
@@ -150,7 +163,7 @@ const enableTripSharing = `-- name: EnableTripSharing :one
 UPDATE trips SET share_token = COALESCE(share_token, $1),
     updated_at = CASE WHEN share_token IS NULL THEN NOW() ELSE updated_at END
 WHERE id = $2 AND user_id = $3
-RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone
+RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings
 `
 
 type EnableTripSharingParams struct {
@@ -188,6 +201,7 @@ func (q *Queries) EnableTripSharing(ctx context.Context, arg EnableTripSharingPa
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }
@@ -210,7 +224,7 @@ func (q *Queries) GetExpertCalls(ctx context.Context, arg GetExpertCallsParams) 
 }
 
 const getTripByID = `-- name: GetTripByID :one
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips WHERE id = $1 AND user_id = $2
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips WHERE id = $1 AND user_id = $2
 `
 
 type GetTripByIDParams struct {
@@ -245,12 +259,13 @@ func (q *Queries) GetTripByID(ctx context.Context, arg GetTripByIDParams) (Trip,
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }
 
 const getTripByIDOrCollaborator = `-- name: GetTripByIDOrCollaborator :one
-SELECT t.id, t.user_id, t.title, t.description, t.status, t.start_date, t.end_date, t.created_at, t.updated_at, t.destination_country, t.completed_at, t.archive_after, t.archived_at, t.share_token, t.destination_countries, t.expert_calls, t.search_vector, t.budget_cents, t.currency, t.notes, t.is_template, t.cover_image_url, t.timezone FROM trips t
+SELECT t.id, t.user_id, t.title, t.description, t.status, t.start_date, t.end_date, t.created_at, t.updated_at, t.destination_country, t.completed_at, t.archive_after, t.archived_at, t.share_token, t.destination_countries, t.expert_calls, t.search_vector, t.budget_cents, t.currency, t.notes, t.is_template, t.cover_image_url, t.timezone, t.dates_from_bookings FROM trips t
 WHERE t.id = $1
   AND (t.user_id = $2 OR EXISTS (
     SELECT 1 FROM trip_collaborators tc
@@ -290,12 +305,13 @@ func (q *Queries) GetTripByIDOrCollaborator(ctx context.Context, arg GetTripByID
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }
 
 const getTripByShareToken = `-- name: GetTripByShareToken :one
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips WHERE share_token = $1
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips WHERE share_token = $1
 `
 
 func (q *Queries) GetTripByShareToken(ctx context.Context, shareToken pgtype.Text) (Trip, error) {
@@ -325,6 +341,7 @@ func (q *Queries) GetTripByShareToken(ctx context.Context, shareToken pgtype.Tex
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }
@@ -348,7 +365,7 @@ func (q *Queries) IncrementExpertCalls(ctx context.Context, arg IncrementExpertC
 }
 
 const listTripTemplates = `-- name: ListTripTemplates :many
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips
 WHERE is_template = TRUE
 ORDER BY created_at DESC
 LIMIT $1 OFFSET $2
@@ -392,6 +409,7 @@ func (q *Queries) ListTripTemplates(ctx context.Context, arg ListTripTemplatesPa
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -404,7 +422,7 @@ func (q *Queries) ListTripTemplates(ctx context.Context, arg ListTripTemplatesPa
 }
 
 const listTripsByUser = `-- name: ListTripsByUser :many
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips
 WHERE user_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -449,6 +467,7 @@ func (q *Queries) ListTripsByUser(ctx context.Context, arg ListTripsByUserParams
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -461,7 +480,7 @@ func (q *Queries) ListTripsByUser(ctx context.Context, arg ListTripsByUserParams
 }
 
 const listTripsByUserAndStatus = `-- name: ListTripsByUserAndStatus :many
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips
 WHERE user_id = $1 AND status = $2
 ORDER BY created_at DESC
 LIMIT $3 OFFSET $4
@@ -512,6 +531,7 @@ func (q *Queries) ListTripsByUserAndStatus(ctx context.Context, arg ListTripsByU
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -523,8 +543,50 @@ func (q *Queries) ListTripsByUserAndStatus(ctx context.Context, arg ListTripsByU
 	return items, nil
 }
 
+const lockTrip = `-- name: LockTrip :one
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips WHERE id = $1 FOR NO KEY UPDATE
+`
+
+// The one lock on a trip's plan and dates: held by a plan edit, by a person's
+// change of the start, and by what follows from a booking or from a change in
+// who can edit the trip. No access check of its own: each of them makes one.
+// NO KEY: a plan item being inserted holds a key-share lock on its trip, and
+// an itinerary replace that has deleted the items this transaction goes on
+// to move would otherwise deadlock with it.
+func (q *Queries) LockTrip(ctx context.Context, id uuid.UUID) (Trip, error) {
+	row := q.db.QueryRow(ctx, lockTrip, id)
+	var i Trip
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.StartDate,
+		&i.EndDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DestinationCountry,
+		&i.CompletedAt,
+		&i.ArchiveAfter,
+		&i.ArchivedAt,
+		&i.ShareToken,
+		&i.DestinationCountries,
+		&i.ExpertCalls,
+		&i.SearchVector,
+		&i.BudgetCents,
+		&i.Currency,
+		&i.Notes,
+		&i.IsTemplate,
+		&i.CoverImageUrl,
+		&i.Timezone,
+		&i.DatesFromBookings,
+	)
+	return i, err
+}
+
 const searchTripsByUser = `-- name: SearchTripsByUser :many
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips
 WHERE user_id = $1
   AND search_vector @@ plainto_tsquery('english', $2)
 ORDER BY ts_rank(search_vector, plainto_tsquery('english', $2)) DESC
@@ -570,6 +632,7 @@ func (q *Queries) SearchTripsByUser(ctx context.Context, arg SearchTripsByUserPa
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -582,7 +645,7 @@ func (q *Queries) SearchTripsByUser(ctx context.Context, arg SearchTripsByUserPa
 }
 
 const searchTripsByUserILIKE = `-- name: SearchTripsByUserILIKE :many
-SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone FROM trips
+SELECT id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings FROM trips
 WHERE user_id = $1
   AND (title ILIKE '%' || $2 || '%' OR description ILIKE '%' || $2 || '%')
 ORDER BY created_at DESC
@@ -630,6 +693,7 @@ func (q *Queries) SearchTripsByUserILIKE(ctx context.Context, arg SearchTripsByU
 			&i.IsTemplate,
 			&i.CoverImageUrl,
 			&i.Timezone,
+			&i.DatesFromBookings,
 		); err != nil {
 			return nil, err
 		}
@@ -639,6 +703,53 @@ func (q *Queries) SearchTripsByUserILIKE(ctx context.Context, arg SearchTripsByU
 		return nil, err
 	}
 	return items, nil
+}
+
+const setTripDatesFromBookings = `-- name: SetTripDatesFromBookings :one
+UPDATE trips
+SET start_date = $1, end_date = $2,
+    dates_from_bookings = TRUE, updated_at = NOW()
+WHERE id = $3
+RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings
+`
+
+type SetTripDatesFromBookingsParams struct {
+	StartDate pgtype.Date `json:"start_date"`
+	EndDate   pgtype.Date `json:"end_date"`
+	ID        uuid.UUID   `json:"id"`
+}
+
+// No access check of its own: only under LockTrip.
+func (q *Queries) SetTripDatesFromBookings(ctx context.Context, arg SetTripDatesFromBookingsParams) (Trip, error) {
+	row := q.db.QueryRow(ctx, setTripDatesFromBookings, arg.StartDate, arg.EndDate, arg.ID)
+	var i Trip
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Title,
+		&i.Description,
+		&i.Status,
+		&i.StartDate,
+		&i.EndDate,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DestinationCountry,
+		&i.CompletedAt,
+		&i.ArchiveAfter,
+		&i.ArchivedAt,
+		&i.ShareToken,
+		&i.DestinationCountries,
+		&i.ExpertCalls,
+		&i.SearchVector,
+		&i.BudgetCents,
+		&i.Currency,
+		&i.Notes,
+		&i.IsTemplate,
+		&i.CoverImageUrl,
+		&i.Timezone,
+		&i.DatesFromBookings,
+	)
+	return i, err
 }
 
 const setTripTemplate = `-- name: SetTripTemplate :execresult
@@ -668,9 +779,14 @@ SET title = COALESCE(NULLIF($1::text, ''), title),
     notes = COALESCE($8, notes),
     cover_image_url = COALESCE(NULLIF($9::text, ''), cover_image_url),
     timezone = COALESCE(NULLIF($10::text, ''), timezone),
+    -- A date a person changes is theirs from then on. One sent back as it
+    -- stands is not a change: a client may send both with every save.
+    dates_from_bookings = dates_from_bookings
+        AND COALESCE($4, start_date) IS NOT DISTINCT FROM start_date
+        AND COALESCE($5, end_date) IS NOT DISTINCT FROM end_date,
     updated_at = NOW()
 WHERE id = $11 AND user_id = $12
-RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone
+RETURNING id, user_id, title, description, status, start_date, end_date, created_at, updated_at, destination_country, completed_at, archive_after, archived_at, share_token, destination_countries, expert_calls, search_vector, budget_cents, currency, notes, is_template, cover_image_url, timezone, dates_from_bookings
 `
 
 type UpdateTripParams struct {
@@ -728,6 +844,7 @@ func (q *Queries) UpdateTrip(ctx context.Context, arg UpdateTripParams) (Trip, e
 		&i.IsTemplate,
 		&i.CoverImageUrl,
 		&i.Timezone,
+		&i.DatesFromBookings,
 	)
 	return i, err
 }

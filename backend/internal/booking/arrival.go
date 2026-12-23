@@ -91,8 +91,8 @@ func journeyDepartingAt(b dbgen.Booking, journeys [][]FlightLeg, departs time.Ti
 // lands where the outbound took off), unless those legs disagree. With no
 // zone, or with only a date, there is no instant.
 //
-// FlightJourneys cannot split at a leg whose arrival it cannot read, so a
-// journey with such a leg before its last may be two journeys, and its last
+// FlightJourneys splits only days apart at a leg whose arrival it cannot read,
+// so a journey with such a leg before its last may be two journeys, and its last
 // arrival is not reported.
 func JourneyArrival(j, all []FlightLeg) (time.Time, bool) {
 	for i := 1; i < len(j); i++ {

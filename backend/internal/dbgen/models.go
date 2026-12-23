@@ -35,6 +35,7 @@ type Booking struct {
 	Currency          pgtype.Text        `json:"currency"`
 	Timezone          pgtype.Text        `json:"timezone"`
 	UpdatedAt         time.Time          `json:"updated_at"`
+	ApartKey          string             `json:"apart_key"`
 }
 
 type ChatMessage struct {
@@ -123,6 +124,8 @@ type ItineraryItem struct {
 	Timezone           pgtype.Text        `json:"timezone"`
 	LocationName       pgtype.Text        `json:"location_name"`
 	LocationCheckedAt  pgtype.Timestamptz `json:"location_checked_at"`
+	BookingPart        pgtype.Int2        `json:"booking_part"`
+	BookingDate        pgtype.Date        `json:"booking_date"`
 }
 
 type PlaceLookup struct {
@@ -181,6 +184,7 @@ type Trip struct {
 	IsTemplate           bool               `json:"is_template"`
 	CoverImageUrl        pgtype.Text        `json:"cover_image_url"`
 	Timezone             pgtype.Text        `json:"timezone"`
+	DatesFromBookings    bool               `json:"dates_from_bookings"`
 }
 
 type TripCollaborator struct {

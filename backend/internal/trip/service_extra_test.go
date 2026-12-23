@@ -290,9 +290,9 @@ func (s *stubQueries) WithTx(_ pgx.Tx) *dbgen.Queries {
 // internal/payment/stripe_test.go and internal/subscription/service_extra_test.go.
 //
 // Pool stays nil because none of the unit tests in this file exercise tx
-// paths (CreateWithStatus non-default status, CloneTrip, and
-// ReplaceItineraryForOwnerOrEditor all call pool.Begin and so live in
-// integration tests).
+// paths (CreateWithStatus non-default status, CloneTrip,
+// ReplaceItineraryForOwnerOrEditor, Update with a start date and
+// FollowBookings all call pool.Begin and so live in integration tests).
 func newTestService(t *testing.T, q *stubQueries) *Service {
 	t.Helper()
 	svc := &Service{

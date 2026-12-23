@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
@@ -32,9 +33,12 @@ func TestFlightJourneys(t *testing.T) {
 		{"unreadable time never splits", []FlightLeg{
 			{ArrivalTime: "20 Mar"}, {DepartureTime: "2027-03-28T14:10:00"},
 		}, []int{2}},
-		{"missing arrival never splits", []FlightLeg{
-			{DepartureTime: "2027-03-20T23:40:00"}, {DepartureTime: "2027-03-22T11:00:00"},
+		{"no arrival, departures two days apart", []FlightLeg{
+			{DepartureTime: "2027-03-20T11:00:00"}, {DepartureTime: "2027-03-22T11:00:00"},
 		}, []int{2}},
+		{"no arrival, departures further apart", []FlightLeg{
+			{DepartureTime: "2027-03-20T11:00:00"}, {DepartureTime: "2027-03-22T11:01:00"},
+		}, []int{1, 1}},
 		{"return across the date line eastward", []FlightLeg{
 			{DepartureAirport: "YVR", ArrivalAirport: "SYD", DepartureTime: "2027-03-20T23:00:00", ArrivalTime: "2027-03-22T09:00:00"},
 			{DepartureAirport: "SYD", ArrivalAirport: "YVR", DepartureTime: "2027-03-28T11:00:00", ArrivalTime: "2027-03-28T06:00:00"},
@@ -43,6 +47,13 @@ func TestFlightJourneys(t *testing.T) {
 		{"legs out of order never split", []FlightLeg{
 			openJaw[0], openJaw[2], openJaw[1], openJaw[3],
 		}, []int{4}},
+		{"dates alone, a day apart", []FlightLeg{{ArrivalTime: "2027-03-20"}, {DepartureTime: "2027-03-21"}}, []int{2}},
+		{"dates alone, two days apart", []FlightLeg{{ArrivalTime: "2027-03-20"}, {DepartureTime: "2027-03-22"}}, []int{1, 1}},
+		{"an arrival's date alone, a day before", []FlightLeg{{ArrivalTime: "2027-03-20"}, {DepartureTime: "2027-03-21T20:00"}}, []int{2}},
+		{"a departure's date alone, a day after", []FlightLeg{{ArrivalTime: "2027-03-20T07:00"}, {DepartureTime: "2027-03-21"}}, []int{2}},
+		{"a departure's date alone, two days after", []FlightLeg{{ArrivalTime: "2027-03-20T07:00"}, {DepartureTime: "2027-03-22"}}, []int{1, 1}},
+		{"no arrival, departures' dates two apart", []FlightLeg{{DepartureTime: "2027-03-20"}, {DepartureTime: "2027-03-22"}}, []int{2}},
+		{"no arrival, departures' dates three apart", []FlightLeg{{DepartureTime: "2027-03-20"}, {DepartureTime: "2027-03-23"}}, []int{1, 1}},
 		{"rfc3339 times", []FlightLeg{
 			{ArrivalTime: "2027-03-20T11:45:00-06:00"}, {DepartureTime: "2027-03-28T14:10:00-05:00"},
 		}, []int{1, 1}},
@@ -135,6 +146,24 @@ func TestIsRoundTrip(t *testing.T) {
 	if !IsRoundTrip(home) {
 		t.Error("open jaw that ends at its origin: want round trip")
 	}
+	noArrivals := flightWithLegs(t, `{"legs":[
+		{"departure_airport":"YOW","arrival_airport":"CUN","departure_time":"2027-03-13T09:05:00"},
+		{"departure_airport":"CUN","arrival_airport":"YOW","departure_time":"2027-03-21T13:55:00"}]}`)
+	if !IsRoundTrip(noArrivals) {
+		t.Error("out and back with no arrival times to split on: want round trip")
+	}
+	named := flightWithLegs(t, `{"legs":[
+		{"departure_airport":"Ottawa (YOW)","arrival_airport":"CUN","departure_time":"2027-03-13T09:05:00"},
+		{"departure_airport":"CUN","arrival_airport":"YOW","departure_time":"2027-03-21T13:55:00"}]}`)
+	if !IsRoundTrip(named) {
+		t.Error("home named once with its city and once by its code alone: want round trip")
+	}
+	if IsRoundTrip(flightWithLegs(t, `{"legs":[{"departure_airport":"YOW","arrival_airport":"YOW"}]}`)) {
+		t.Error("a single leg: want not a round trip")
+	}
+	if IsRoundTrip(flightWithLegs(t, `{"legs":[{"departure_time":"2027-03-13T09:05:00"},{"departure_time":"2027-03-21T13:55:00"}]}`)) {
+		t.Error("legs that name no airports: want not a round trip")
+	}
 	stopover := flightWithLegs(t, `{"legs":[
 		{"departure_airport":"YYZ","arrival_airport":"KEF","departure_time":"2027-03-20T21:00:00","arrival_time":"2027-03-21T06:30:00"},
 		{"departure_airport":"KEF","arrival_airport":"CDG","departure_time":"2027-03-24T07:40:00","arrival_time":"2027-03-24T13:00:00"}]}`)
@@ -172,5 +201,42 @@ func TestLegClock(t *testing.T) {
 		if got := LegClock(in); got != want {
 			t.Errorf("LegClock(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A date alone is not midnight: a flight that day is not before one that
+// landed that morning.
+func TestInDepartureOrder_DatesAlone(t *testing.T) {
+	for _, tc := range []struct {
+		landed, departs string
+		want            bool
+	}{
+		{"2027-03-20T07:00", "2027-03-20", true}, {"2027-03-20", "2027-03-20T07:00", true}, {"2027-03-20", "2027-03-20", true},
+		{"2027-03-20T07:00", "2027-03-19", false}, {"2027-03-20", "2027-03-19T23:00", false}, {"2027-03-20T07:00", "2027-03-20T06:59", false},
+	} {
+		if got := inDepartureOrder([]FlightLeg{{ArrivalTime: tc.landed}, {DepartureTime: tc.departs}}); got != tc.want {
+			t.Errorf("landed %s, departs %s: in order %v, want %v", tc.landed, tc.departs, got, tc.want)
+		}
+	}
+}
+
+// The one flight of a booking is known by its date in its legs until the
+// traveler gives the booking a start.
+func TestFlightLegs_ASoleFlightTakesTheBookingsStart(t *testing.T) {
+	b := dbgen.Booking{Type: "flight", Timezone: pgtype.Text{String: "America/Toronto", Valid: true}, DetailsJson: []byte(`{"legs":[{"departure_time":"2027-03-13"}]}`)}
+	if got := FlightLegs(b)[0].DepartureTime; got != "2027-03-13" {
+		t.Errorf("with no start it leaves %s", got)
+	}
+	b.StartTime = pgtype.Timestamptz{Time: time.Date(2027, 3, 14, 13, 0, 0, 0, time.UTC), Valid: true}
+	if got := FlightLegs(b)[0].DepartureTime; got != "2027-03-14T09:00:00" {
+		t.Errorf("with a start it leaves %s", got)
+	}
+	b.DetailsJson = []byte(`{"legs":[{"flight_number":"M1"}]}`)
+	if got := FlightLegs(b)[0].DepartureTime; got != "2027-03-14T09:00:00" {
+		t.Errorf("with a start and no date it leaves %q", got)
+	}
+	b.DetailsJson = []byte(`{"legs":[{"departure_time":"2027-03-13T08:00"}]}`)
+	if got := FlightLegs(b)[0].DepartureTime; got != "2027-03-13T08:00" {
+		t.Errorf("a time on the ticket gave way to the start: %s", got)
 	}
 }

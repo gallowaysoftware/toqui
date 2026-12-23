@@ -14,9 +14,12 @@ SET user_id = $2, accepted_at = NOW()
 WHERE invite_token = $1 AND accepted_at IS NULL
 RETURNING *;
 
--- name: RemoveCollaborator :execrows
+-- name: RemoveCollaborator :many
+-- Returns the user each removed row named, NULL for an invitation nobody
+-- accepted: booking.Service.ChangeMembers takes their bookings off the trip.
 DELETE FROM trip_collaborators
-WHERE trip_id = sqlc.arg(trip_id) AND email = sqlc.arg(email);
+WHERE trip_id = sqlc.arg(trip_id) AND email = sqlc.arg(email)
+RETURNING user_id;
 
 -- name: GetCollaboratorByToken :one
 SELECT * FROM trip_collaborators

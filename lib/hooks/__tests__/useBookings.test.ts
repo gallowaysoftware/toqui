@@ -46,6 +46,18 @@ import { useBookings, useBooking, useIngestBooking, useDeleteBooking } from "../
 
 // ---------- helpers ----------
 
+// What a booking written or removed makes stale: the server may have moved
+// the trip's dates and every item on its plan.
+const staleAfterBookingChange = (tripId: string) => [
+  ["bookings", tripId],
+  ["itinerary", tripId],
+  ["trip", tripId],
+  ["trips"],
+];
+
+const invalidated = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.map(([arg]) => (arg as { queryKey: unknown[] }).queryKey);
+
 function createWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -188,7 +200,7 @@ describe("useIngestBooking", () => {
     mockAuth.accessToken = "test-token";
   });
 
-  it("calls ingestBooking and invalidates bookings for the correct trip", async () => {
+  it("calls ingestBooking and refreshes the trip, the trips list, the plan and the bookings", async () => {
     const newBooking = { id: "b-new", tripId: "t1", title: "New Hotel" };
     const conflicts = [{ message: "Check-in is before the flight lands." }];
     mockIngestBooking.mockResolvedValue({
@@ -217,9 +229,40 @@ describe("useIngestBooking", () => {
       });
     });
 
-    // Must invalidate bookings for the specific trip from the variables, not the response
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["bookings", "t1"] });
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["itinerary", "t1"] });
+    expect(invalidated(invalidateSpy)).toEqual(staleAfterBookingChange("t1"));
+  });
+
+  it("refreshes them after a merge into a booking the trip already had", async () => {
+    mockIngestBooking.mockResolvedValue({
+      booking: { id: "b-1", tripId: "t1" },
+      wasUpdated: true,
+      previousBookingId: "b-1",
+      conflicts: [],
+    });
+    const { wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useIngestBooking(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ tripId: "t1", type: 1, rawText: "corrected" });
+    });
+
+    expect(invalidated(invalidateSpy)).toEqual(staleAfterBookingChange("t1"));
+  });
+
+  it("refreshes nothing when the import fails", async () => {
+    mockIngestBooking.mockRejectedValue(new Error("unreadable"));
+    const { wrapper, queryClient } = createWrapper();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(() => useIngestBooking(), { wrapper });
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ tripId: "t1", type: 1, rawText: "text" }),
+      ).rejects.toThrow("unreadable");
+    });
+
+    expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -322,7 +365,7 @@ describe("useDeleteBooking", () => {
     expect(mockDeleteBooking).toHaveBeenCalledWith({ id: "b1" });
   });
 
-  it("invalidates the bookings list for the correct trip on success", async () => {
+  it("refreshes the trip, the trips list, the plan and the bookings on success", async () => {
     mockDeleteBooking.mockResolvedValue({});
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -333,25 +376,21 @@ describe("useDeleteBooking", () => {
       await result.current.mutateAsync({ id: "b1", tripId: "t1" });
     });
 
-    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["bookings", "t1"] });
+    expect(invalidated(invalidateSpy)).toEqual(staleAfterBookingChange("t1"));
   });
 
-  it("does NOT invalidate bookings for a different trip", async () => {
-    mockDeleteBooking.mockResolvedValue({});
+  it("refreshes nothing when the delete fails", async () => {
+    mockDeleteBooking.mockRejectedValue(new Error("offline"));
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
     const { result } = renderHook(() => useDeleteBooking(), { wrapper });
 
     await act(async () => {
-      await result.current.mutateAsync({ id: "b1", tripId: "t1" });
+      await expect(result.current.mutateAsync({ id: "b1", tripId: "t1" })).rejects.toThrow("offline");
     });
 
-    // Only invalidates bookings for t1, not any other trip
-    const allInvalidations = invalidateSpy.mock.calls.map(
-      ([arg]) => (arg as { queryKey: unknown[] }).queryKey,
-    );
-    expect(allInvalidations).toEqual([["bookings", "t1"]]);
+    expect(invalidateSpy).not.toHaveBeenCalled();
   });
 
   it("passes tripId through the mutation return so onSuccess can access it via variables", async () => {

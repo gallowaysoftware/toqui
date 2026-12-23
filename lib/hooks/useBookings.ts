@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { createClient } from "@connectrpc/connect";
 import { create } from "@bufbuild/protobuf";
 import { useTransport } from "@/lib/transport";
@@ -12,6 +13,19 @@ import {
   DeleteBookingRequestSchema,
 } from "@gen/toqui/v1/booking_pb";
 import type { BookingType } from "@gen/toqui/v1/booking_pb";
+
+// The server sets a trip's dates from its bookings and puts each booking on
+// the plan, so a booking written or removed leaves all of these stale.
+function refreshTripOfBooking(queryClient: QueryClient, tripId: string) {
+  for (const queryKey of [
+    ["bookings", tripId],
+    ["itinerary", tripId],
+    ["trip", tripId],
+    ["trips"],
+  ]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}
 
 export function useBookings(tripId: string) {
   const transport = useTransport();
@@ -69,11 +83,7 @@ export function useIngestBooking() {
         conflicts: res.conflicts,
       };
     },
-    onSuccess: (_result, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["bookings", variables.tripId] });
-      // The server also puts a new booking on the plan.
-      void queryClient.invalidateQueries({ queryKey: ["itinerary", variables.tripId] });
-    },
+    onSuccess: (_result, variables) => refreshTripOfBooking(queryClient, variables.tripId),
   });
 }
 
@@ -87,8 +97,6 @@ export function useDeleteBooking() {
       await client.deleteBooking(create(DeleteBookingRequestSchema, { id: params.id }));
       return params;
     },
-    onSuccess: (_result, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["bookings", variables.tripId] });
-    },
+    onSuccess: (_result, variables) => refreshTripOfBooking(queryClient, variables.tripId),
   });
 }
