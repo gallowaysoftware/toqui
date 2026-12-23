@@ -119,8 +119,8 @@ OUTPUT=$(go run ./cmd/testctl create-user \
   --email "$USER_EMAIL" \
   --ttl "$TTL" 2>&1)
 
-USER_ID=$(echo "$OUTPUT" | grep -o '"user_id":"[^"]*"' | cut -d'"' -f4)
-TOKEN=$(echo "$OUTPUT" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+USER_ID=$(echo "$OUTPUT" | grep -o '"user_id": *"[^"]*"' | cut -d'"' -f4)
+TOKEN=$(echo "$OUTPUT" | grep -o '"token": *"[^"]*"' | cut -d'"' -f4)
 
 if [[ -z "$TOKEN" || -z "$USER_ID" ]]; then
   log_err "Failed to create test user. Output:"
@@ -147,11 +147,8 @@ echo "// refresh call that will wipe all auth state on failure."
 echo "localStorage.setItem('toqui_user', JSON.stringify({"
 echo "  id: '${USER_ID}',"
 echo "  email: '${USER_EMAIL}',"
-echo "  name: '${USER_NAME}',"
-echo "  tier: 'free'"
+echo "  name: '${USER_NAME}'"
 echo "}));"
-echo "localStorage.setItem('toqui_age_verified', 'true');"
-echo "localStorage.setItem('toqui_age_synced', 'true');"
 echo -e "window.location.reload();${NC}"
 echo ""
 

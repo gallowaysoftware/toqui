@@ -94,8 +94,6 @@ go run ./cmd/testctl create-user \
 # {"user_id": "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", "token": "eyJ..."}
 ```
 
-`testctl` creates the user in Postgres and sets `age_verified_at = NOW()` — this satisfies the backend's age interceptor without needing the `POST /auth/verify-age` flow.
-
 ### Use the script instead (recommended)
 
 ```bash
@@ -122,11 +120,8 @@ localStorage.setItem('toqui_access_token', '<token from testctl>');
 localStorage.setItem('toqui_user', JSON.stringify({
   id: '<user_id from testctl>',
   email: 'kyle-qa@toqui-test.local',
-  name: 'Kyle QA',
-  tier: 'free'
+  name: 'Kyle QA'
 }));
-localStorage.setItem('toqui_age_verified', 'true');
-localStorage.setItem('toqui_age_synced', 'true');
 window.location.reload();
 ```
 
@@ -137,7 +132,6 @@ Or use the standalone file in `toqui/scripts/qa-inject.js` — fill in the value
 | Pitfall | Detail |
 |---------|--------|
 | **Refresh token trap** | Setting `toqui_refresh_token` to ANY value causes `refreshTokens()` to call the backend, fail (invalid token), and wipe ALL auth state including the access token. **Leave it unset entirely.** |
-| **Age gate** | Requires BOTH `toqui_age_verified=true` in localStorage AND `age_verified_at` in the DB. `testctl` sets the DB side; the snippet sets the client side. |
 | **CORS** | Fixed in `env/.env.local` — both `:3000` and `:8081` are allowed. No extra flags needed for `make run`. |
 | **Token TTL** | testctl generates access tokens only (no refresh). Use `--ttl 8h` for a full workday. |
 
@@ -281,12 +275,6 @@ grpcurl -plaintext -H "Authorization: Bearer $TOKEN" \
 ### REST endpoints
 
 ```bash
-# Usage limits
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/usage
-
-# Referral
-curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/referral
-
 # Share trip (owner only; a trip already shared answers with the link it has)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -359,7 +347,6 @@ Walk through these flows after injecting the token:
 
 - [ ] App loads without redirect to login
 - [ ] User name appears in settings/profile
-- [ ] Age gate does NOT appear (age_verified=true)
 - [ ] No console errors on first load
 
 ### Trip creation
@@ -402,7 +389,6 @@ Walk through these flows after injecting the token:
 
 - [ ] Theme toggle (light/dark) persists
 - [ ] Feedback modal submits without error
-- [ ] Usage counter shows correct values
 
 ---
 

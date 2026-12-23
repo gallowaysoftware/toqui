@@ -466,11 +466,11 @@ Other subcommands: `run-persona` (single-persona replay — see `make agentic-pe
 
 **Critical**: `testctl` generates access tokens only (no refresh token). Do **not** set `toqui_refresh_token` in localStorage — any value causes `refreshTokens()` to fail and wipe all auth state.
 
-### Persona Catalog (32 personas: 8 regression + 24 edge/gap)
+### Persona Catalog (34 personas: 8 regression + 26 edge/gap)
 
 **Regression suite (R-\*)**: R-02 family (Costa Rica), R-03 returning multi-trip user, R-05 craft-beer + hiking (CZ + Iceland), R-06 booking-heavy (Barcelona), R-07 UpdateTrip COALESCE (structural, no AI), R-11 food blogger (Mexico City), R-16 history professor (Greece + Turkey), R-20 luxury (Maldives + Dubai).
 
-**Edge & gap coverage (N-\*)**: N-01 companion power user, N-02 chat history integrity, N-03 REST endpoint exerciser, N-04 booking field extraction, N-05 sharing lifecycle, N-06 budget enforcement, N-07 dietary stress test, N-08 adversarial edge cases, N-09 rapid-fire conversation, N-10 last-minute traveler, N-11 lifecycle CRUD stress, N-12 cultural sensitivity, N-13 companion info-query guardrail, N-14 status machine enforcement, N-15 UpdateItinerary round-trip, N-16 fabrication detection, N-17 GDPR data rights, N-18 collaboration lifecycle, N-19 location-aware companion, N-20 free-tier limits (legacy name; limits are gone — persona verifies absence), N-21 trip context regression canary, N-22 launch readiness, N-23 unicode/international, N-24 error recovery.
+**Edge & gap coverage (N-\*)**: N-01 companion power user, N-02 chat history integrity, N-03 REST endpoint exerciser, N-04 booking field extraction, N-05 sharing lifecycle, N-06 budget enforcement, N-07 dietary stress test, N-08 adversarial edge cases, N-09 rapid-fire conversation, N-10 last-minute traveler, N-11 lifecycle CRUD stress, N-12 cultural sensitivity, N-13 companion info-query guardrail, N-14 status machine enforcement, N-15 UpdateItinerary round-trip, N-16 fabrication detection, N-17 GDPR data rights, N-18 collaboration lifecycle, N-19 location-aware companion, N-20 free-tier limits (legacy name; limits are gone — persona verifies absence), N-21 trip context regression canary, N-22 launch readiness, N-23 unicode/international, N-24 error recovery, N-25 family pasting already-made bookings into an undated trip, N-26 re-planner (what the chat says it changed against what is stored).
 
 Add new personas as `tests/agentic/personas/NN-name.md` following the existing format (Background, Your Trip, What to Test, Booking Artifacts, Special Attention).
 

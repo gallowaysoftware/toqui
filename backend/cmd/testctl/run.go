@@ -91,7 +91,6 @@ func runPersonaPrompt(args []string) {
 	fmt.Fprintln(&b)
 
 	fmt.Fprintf(&b, "Environment setup:\n```bash\n")
-	fmt.Fprintf(&b, "export PATH=\"/opt/homebrew/bin:$PATH\"\n")
 	fmt.Fprintf(&b, "cd %s\n", absRepoRoot)
 	fmt.Fprintf(&b, "export TOKEN=\"%s\"\n", *token)
 	fmt.Fprintf(&b, "export HOST=\"%s\"\n", *host)

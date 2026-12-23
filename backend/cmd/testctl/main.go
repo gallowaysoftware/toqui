@@ -67,7 +67,7 @@ func main() {
 
 	switch os.Args[1] {
 	case "create-user":
-		createUser(ctx, queries, cfg, pool, os.Args[2:])
+		createUser(ctx, queries, cfg, os.Args[2:])
 	case "cleanup-user":
 		cleanupUser(ctx, pool, os.Args[2:])
 	default:
@@ -81,7 +81,7 @@ type createUserResult struct {
 	Token  string `json:"token"`
 }
 
-func createUser(ctx context.Context, queries *dbgen.Queries, cfg *config.Config, pool *pgxpool.Pool, args []string) {
+func createUser(ctx context.Context, queries *dbgen.Queries, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("create-user", flag.ExitOnError)
 	name := fs.String("name", "Test User", "user display name")
 	email := fs.String("email", "", "user email (required)")
@@ -102,12 +102,6 @@ func createUser(ctx context.Context, queries *dbgen.Queries, cfg *config.Config,
 	})
 	if err != nil {
 		log.Fatalf("create user: %v", err)
-	}
-
-	// Set age_verified_at to pass the age gate interceptor.
-	_, err = pool.Exec(ctx, "UPDATE users SET age_verified_at = NOW() WHERE id = $1", user.ID)
-	if err != nil {
-		log.Fatalf("set age verification: %v", err)
 	}
 
 	// Generate token with configurable TTL (default 8h for agentic tests).
