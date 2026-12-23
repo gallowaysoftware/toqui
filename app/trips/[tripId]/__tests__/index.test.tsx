@@ -704,6 +704,19 @@ describe("trip page", () => {
       expect(screen.queryByText("Couldn't load this trip")).toBeNull();
     });
 
+    it("offers no sharing from the saved copy: a link is made and read on the server", () => {
+      state.offline = true;
+      state.tripError = new Error("Failed to fetch");
+      state.stored = savedCopy("owner-1");
+      state.nudgeDismissed = false;
+      state.sharing = { link: null };
+      show();
+      expect(screen.getByText("Acropolis at opening")).toBeTruthy();
+      expect(screen.queryByTestId("trip-share")).toBeNull();
+      expect(screen.queryByTestId("share-nudge")).toBeNull();
+      expect(sharingAskedFor).toHaveBeenLastCalledWith("t1", false);
+    });
+
     it("shows nothing of a copy someone else saved on the device", () => {
       state.offline = true;
       state.tripError = new Error("Failed to fetch");
