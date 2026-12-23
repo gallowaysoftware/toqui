@@ -556,6 +556,33 @@
     "nudgeDismissed": "Dismissed",
     "button": "Share"
   },
+  "sharing": {
+    "title": "Share by link",
+    "description": "Anyone with the link can see this trip's name, description, country, dates and plan, without signing in.",
+    "on": "Shared",
+    "off": "Not shared",
+    "linkLabel": "Public link",
+    "start": "Create a public link",
+    "starting": "Creating link…",
+    "startConfirmTitle": "Share this trip by link?",
+    "startConfirmMessage": "Anyone with the link will be able to see this trip's name, description, country, dates and plan, without signing in. You can stop sharing in the trip's settings.",
+    "startConfirm": "Create link",
+    "startError": "The link couldn't be created. Please try again.",
+    "copy": "Copy link",
+    "copied": "Link copied",
+    "copyError": "The link couldn't be copied. Select it above and copy it by hand.",
+    "stop": "Stop sharing",
+    "stopping": "Stopping…",
+    "stopConfirmTitle": "Stop sharing this trip?",
+    "stopConfirmMessage": "The link will stop working for everyone who has it. Sharing the trip again makes a new link.",
+    "stopConfirm": "Stop sharing",
+    "stopError": "Sharing couldn't be stopped. While the link is shown here it still works; please try again.",
+    "stopped": "Sharing is off. The old link no longer works.",
+    "loadError": "Couldn't check whether this trip is shared.",
+    "shareError": "This trip couldn't be shared. Please try again.",
+    "linkReady": "The link is ready",
+    "linkInSettings": "Find it in this trip's settings, under Share by link."
+  },
   "collaborators": {
     "title": "People",
     "role": {

@@ -63,11 +63,11 @@ app/                          Expo Router pages (file-based routing)
     invite.tsx                Accept an invitation to a trip
     [tripId]/
       _layout.tsx             Trip detail stack navigator
-      index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px
+      index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px; Share for the owner
       chat.tsx                AI chat for trip planning
       bookings.tsx            A trip's bookings: add one by pasting its confirmation, delete one
       members.tsx             People on the trip: the list (owner and editors only), and for the owner inviting and removing
-      settings.tsx            Trip settings: details and deletion for the owner, a link to the people; read-only for others
+      settings.tsx            Trip settings: details, the public link and deletion for the owner, a link to the people; read-only for others
   auth/
     callback.tsx              Google OAuth callback handler
     email-login.tsx           Sign-in screen: passkey, or email + password
@@ -82,7 +82,6 @@ components/                   Shared UI components
   ErrorBoundary.tsx           React error boundary with console logging
   LocationPermission.tsx      Location permission request flow
   OfflineBanner.tsx           Network status banner (offline/reconnecting)
-  ShareButton.tsx             Native/web share sheet integration
   auth/
     AIDisclaimerGate.tsx      One-time AI disclaimer acknowledgement modal
     AuthShell.tsx             Frame of the sign-in, create-account, first-run and server-setup screens (dark name panel beside the form on wide screens), plus its error box, divider and switch line
@@ -130,6 +129,7 @@ components/                   Shared UI components
     StartTripCard.tsx         "Where to next?": one line that opens the new-trip form filled in
     TemplateBrowser.tsx       Browse and select trip templates
     TripCard.tsx              Trips home: one of the other trips
+    TripSharingSection.tsx    Trip settings, owner only: whether the trip has a public link, the link, and making or stopping it after a confirmation
     tripDatesLabel.ts         A trip's dates as one line, for both cards
   ui/
     BrandMark.tsx             The mark and the name, as the rail and the signed-out screens show them
@@ -172,6 +172,7 @@ lib/                          Shared utilities
     useLocation.ts            Device location permission + tracking
     useWeather.ts             Current weather for trip destination (Open-Meteo)
     useCollaborators.ts       Trip collaborator management
+    useTripSharing.ts         A trip's public link: read it, make it, stop it; useShareTrip() is what every Share button calls
     useOnboarding.ts          Onboarding flow state
     useNetworkStatus.ts       Online/offline detection, reconnection handling
     useIsWide.ts              True from the wide breakpoint up, or from a breakpoint given
@@ -322,6 +323,7 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 - **Styling**: `StyleSheet.create`, with colours from `useTheme()` and the rest from `lib/design.ts`. New code adds no colour literals other than `transparent` and the fixed fill of the logo mark; the ones already in screens go as each screen is reworked.
 - **Text**: import `Text` and `TextInput` from `@/components/ui/Text`, never from `react-native`. Each font weight is a separate file (Inter for body, Space Grotesk for headings via `fonts.display`, IBM Plex Mono for times and codes via `fonts.mono`), and the wrapper turns a `fontWeight` or an italic `fontStyle` into the matching family. The platform `Text` falls back to the system font. One italic is loaded, so text asking for bold and italic gets one of them, never both.
 - **Buttons**: use `Button` from `@/components/ui/Button`; its text colour follows its fill, so it reads in both themes.
+- **Sharing a trip**: a link is public the moment it exists, so nothing makes one without asking first. Every Share control calls `useShareTrip()` and is shown to the trip's owner only (the server refuses everyone else); the link is stopped from the trip's settings, also after a confirmation. Do not call `POST /api/trips/share` from a screen. The token in the link's address is its whole secret, so `nginx.conf` keeps a share link out of the web container's logs whether it serves the request or refuses it as malformed (a line nginx cannot parse is matched as text, so a deliberately misspelled one such as `/%73hared/x%` can still be logged), keeps no referer in its access log, and every page is served with `Referrer-Policy: strict-origin` (`security-headers.conf`): a path is never sent as a referer, while the map's tile server still gets the origin it requires.
 - **Form fields**: use `Field` from `@/components/ui/Field` for a labelled input. A field whose Enter key submits must refuse it while the request is out, as its button does (`onSubmitEditing={busy ? undefined : submit}`): a disabled button does not stop the key.
 - **Layout**: `useShowRail()` decides the navigation: from `WIDE_BREAKPOINT` up, a signed-in user outside the sign-in, onboarding, server-setup and shared pages gets `SideRail`, and the bottom tabs hide whenever it shows. From the same width `app/_layout.tsx` caps the content at `CONTENT_MAX_WIDTH`, except on the screens framed by `AuthShell` (sign-in, create account, onboarding, server setup), which reach the window's edges. Use `useIsWide()` for anything else that changes at that width.
 
@@ -353,6 +355,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
 | `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status |
+| `useTripSharing` | REST (`authFetch`) | Whether a trip has a public link (`GET /api/trips/share?trip_id=`, owner only), with `useStartSharing` and `useStopSharing`. `useShareTrip` is the Share button's action: it reads the state afresh, asks before making a link, then opens the share sheet (or copies the link where there is none) |
 | `useOnboarding` | Local state | Onboarding flow state (age gate, template selection, first trip) |
 | `useNetworkStatus` | expo-network | Online/offline detection, reconnection handling |
 | `useFeedback` | REST | Submit user feedback (`POST /api/feedback`) |

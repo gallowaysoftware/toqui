@@ -551,7 +551,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 ### Public (no auth)
 - `GET /api/guides`, `GET /api/guides/{slug}` — destination guides
 - `GET /api/destinations/search` — destination autocomplete
-- `GET /shared/{token}` — public shared-trip view. Every title and note it sends passes through `confirmationRedactor` (`shared_redact.go`) first, which blanks the confirmation codes of the trip's bookings (four letters and digits or more, in any case, with or without spaces and dashes) and drops the booking import's "(confirmation: …" note. It is a text search with stated limits (see the file), not a guarantee about free text
+- `GET /shared/{token}` — public shared-trip view; 404 once the owner stops sharing, and `no-store` so that no proxy's copy outlives that. It answers with what the shared page reads (`lib/sharedTrip.ts`) and nothing else: the trip's `title`, `description`, `destination_country`, `start_date` and `end_date`, and each plan item's `title`, `type` and `description` by `day_number`. No bookings, status, budget or ids; a field is added only when the page starts showing it (`TestSharedView_SendsOnlyWhatThePageReads` pins the list). Every text it sends passes through `confirmationRedactor` (`shared_redact.go`) first, which blanks the confirmation codes of the trip's bookings (four letters and digits or more, in any case, with or without spaces and dashes) and drops the booking import's "(confirmation: …" note. It is a text search with stated limits (see the file), not a guarantee about free text
 - `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` — deep linking
 
 ### Authenticated REST
@@ -559,7 +559,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 - `GET|PUT /api/preferences` — user preferences (fed into chat context)
 - `GET /api/search/itinerary`, `GET /api/search/bookings` — cross-trip search
 - `GET /api/export/{...}` — GDPR data export download
-- `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing
+- `GET /api/trips/share?trip_id=`, `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing, for the trip's owner only (anyone else gets 404, as for a trip that does not exist). GET answers `{shared, share_token}`; POST share makes the link, or returns the one the trip already has, so asking twice never breaks a link in use (and then changes nothing: no `updated_at` bump, no audit event); POST unshare clears the token (on a trip with none it likewise changes nothing and still answers 200), and sharing again makes a new one
 - `POST /api/trips/accept-invite`, `POST /api/trips/{id}/invite`, `GET /api/trips/{id}/collaborators`, `DELETE /api/trips/{id}/collaborators/{userId}` — collaboration (invite emails via Resend when configured)
 - `GET /api/trips/{id}/export/ical`, `GET /api/trips/{id}/export/pdf` — itinerary exports
 - `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + the asker's own bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`; `no-store`, since one address answers each person differently)
@@ -588,7 +588,7 @@ Request → [otelhttp*] → recovery → requestID → requestLogging → securi
 
 - **Recovery**: panic recovery with structured error logging
 - **Request ID**: unique request IDs, `X-Request-ID` response header
-- **Request logging**: method, path, status, duration via slog (skips health probes)
+- **Request logging**: method, path, status, duration via slog (skips health probes). The path is `telemetry.RecordedPath`, which writes `/shared/:token` for a share link: the token is the link's whole secret. It tests the cleaned path, because the mux redirects `//shared/x` and `/a/../shared/x` to the link. Every other line that names a request's path uses it too (panic recovery, the IP and auth limiters, CSRF refusals), as does the metrics' `http.route` label, and otelhttp does not trace those requests (`telemetry.Traced`), since a span records the path. Never log `r.URL.Path` itself, and a new route that carries a secret in its path is added to `RecordedPath`
 - **Security headers**: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy: default-src 'none'`, HSTS on HTTPS
 - **CORS**: strict allowlist (`CORS_ALLOWED_ORIGINS`, falling back to `FRONTEND_URL`), echoes matched origin with `Access-Control-Allow-Credentials: true`
 - **Cookie auth**: bridges `toqui_access` cookie → `Authorization: Bearer`; passthrough if the header is already present

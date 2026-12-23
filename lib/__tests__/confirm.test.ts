@@ -124,6 +124,32 @@ describe("confirmDestructive on native", () => {
     await expect(promise).resolves.toBe(true);
   });
 
+  it("leaves the button unreddened for a step that is asked about but not destructive", async () => {
+    type AlertButton = { text: string; style?: string; onPress?: () => void };
+    let capturedButtons: AlertButton[] = [];
+    vi.doMock("react-native", () => ({
+      Platform: { OS: "ios" },
+      Alert: {
+        alert: (_t: string, _m: string, buttons: AlertButton[]) => {
+          capturedButtons = buttons;
+        },
+      },
+    }));
+
+    const { confirmDestructive } = await import("../confirm");
+    const promise = confirmDestructive({
+      title: "Share?",
+      message: "Anyone with the link can see it.",
+      confirmLabel: "Create link",
+      destructive: false,
+    });
+
+    const confirmButton = capturedButtons.find((b) => b.text === "Create link");
+    expect(confirmButton?.style).toBe("default");
+    confirmButton?.onPress?.();
+    await expect(promise).resolves.toBe(true);
+  });
+
   it("resolves false when the cancel Alert button is pressed", async () => {
     type AlertButton = { text: string; style?: string; onPress?: () => void };
     let capturedButtons: AlertButton[] = [];

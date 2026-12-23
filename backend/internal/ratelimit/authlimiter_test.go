@@ -1,8 +1,11 @@
 package ratelimit
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -122,5 +125,29 @@ func TestAuthLimiter_MiddlewareAllowsUnblocked(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("expected 200, got %d", rec.Code)
+	}
+}
+
+func TestAuthLimiter_LogsNoShareToken(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	al := NewAuthLimiter(2, time.Minute, time.Minute)
+	defer al.Stop()
+	req := httptest.NewRequest(http.MethodGet, "/shared/9OeSAcFqarTMHvPMtlEZNI", nil)
+	for range 2 {
+		al.RecordFailure(ExtractClientIP(req))
+	}
+	rec := httptest.NewRecorder()
+	al.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", rec.Code)
+	}
+	out := logged.String()
+	if strings.Contains(out, "9OeSAcFqarTMHvPMtlEZNI") || !strings.Contains(out, `"path":"/shared/:token"`) {
+		t.Errorf("the lockout log should name /shared/:token and no token:\n%s", out)
 	}
 }

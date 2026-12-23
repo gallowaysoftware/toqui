@@ -2,7 +2,9 @@ package telemetry
 
 import (
 	"net/http"
+	"path"
 	"strconv"
+	"strings"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -63,6 +65,29 @@ func (w *statusWriter) Flush() {
 	}
 }
 
+const sharedPathPrefix = "/shared/"
+
+// The mux redirects "//shared/x" and "/a/../shared/x" to the share link, so
+// those paths carry its token too: the test is on the cleaned path.
+func isSharedPath(requestPath string) bool {
+	return strings.HasPrefix(path.Clean("/"+requestPath)+"/", sharedPathPrefix)
+}
+
+// RecordedPath is a request's path as logs and metrics may keep it. The token
+// in a share link is the whole of the link's secret, and it lasts until the
+// owner stops sharing: it is left out.
+func RecordedPath(requestPath string) string {
+	if isSharedPath(requestPath) {
+		return sharedPathPrefix + ":token"
+	}
+	return requestPath
+}
+
+// Traced reports whether a request may become a span: a span keeps the path.
+func Traced(r *http.Request) bool {
+	return !isSharedPath(r.URL.Path)
+}
+
 // Middleware returns an http.Handler that records request duration and count
 // metrics for every HTTP request. It should wrap the outermost layer of the
 // middleware chain (or just inside otelhttp) so it captures all requests.
@@ -79,7 +104,7 @@ func Middleware(m *Metrics, next http.Handler) http.Handler {
 		duration := time.Since(start).Seconds()
 		attrs := metric.WithAttributes(
 			attribute.String("http.request.method", r.Method),
-			attribute.String("http.route", r.URL.Path),
+			attribute.String("http.route", RecordedPath(r.URL.Path)),
 			attribute.String("http.response.status_code", strconv.Itoa(sw.status)),
 		)
 		m.RequestDuration.Record(r.Context(), duration, attrs)

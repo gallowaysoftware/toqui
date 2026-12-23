@@ -247,11 +247,15 @@ curl -s -X POST http://$HOST/toqui.v1.AuthService/GetCurrentUser \
 #### Trip Sharing
 
 ```bash
-# Enable sharing
+# Enable sharing (a trip already shared keeps its token)
 curl -s -X POST http://$HOST/api/trips/share \
   -H "Authorization: Bearer $TOKEN" -H "Origin: $ORIGIN" \
   -H "Content-Type: application/json" \
   -d '{"trip_id": "UUID"}'
+
+# Is it shared? (owner only)
+curl -s "http://$HOST/api/trips/share?trip_id=UUID" \
+  -H "Authorization: Bearer $TOKEN" -H "Origin: $ORIGIN"
 
 # View shared trip (no auth needed)
 curl -s http://$HOST/shared/SHARE_TOKEN
@@ -375,6 +379,7 @@ Note: companion responses should be more concise than planning responses.
 
 ### Step 7: Trip Sharing
 - Enable: `POST /api/trips/share`
+- Status: `GET /api/trips/share?trip_id=` (owner only)
 - View public: `GET /shared/{token}` (no auth)
 - Disable: `POST /api/trips/unshare`
 

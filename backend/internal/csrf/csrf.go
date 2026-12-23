@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/telemetry"
 )
 
 // Middleware validates Origin/Referer headers on state-changing requests
@@ -73,7 +75,7 @@ func Middleware(next http.Handler, allowedOrigins []string, exemptPrefixes []str
 			if strings.EqualFold(origin, "null") {
 				slog.Warn("CSRF: rejected null origin",
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", telemetry.RecordedPath(r.URL.Path),
 				)
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
@@ -85,7 +87,7 @@ func Middleware(next http.Handler, allowedOrigins []string, exemptPrefixes []str
 			slog.Warn("CSRF: rejected untrusted origin",
 				"origin", origin,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", telemetry.RecordedPath(r.URL.Path),
 			)
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
@@ -101,7 +103,7 @@ func Middleware(next http.Handler, allowedOrigins []string, exemptPrefixes []str
 			slog.Warn("CSRF: rejected untrusted referer",
 				"referer", referer,
 				"method", r.Method,
-				"path", r.URL.Path,
+				"path", telemetry.RecordedPath(r.URL.Path),
 			)
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
@@ -113,7 +115,7 @@ func Middleware(next http.Handler, allowedOrigins []string, exemptPrefixes []str
 		// use Bearer token auth which bypasses cookie-based CSRF risk.
 		slog.Warn("CSRF: rejected request with no Origin or Referer",
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", telemetry.RecordedPath(r.URL.Path),
 		)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 	})

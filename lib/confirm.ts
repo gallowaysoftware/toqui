@@ -46,6 +46,8 @@ export interface ConfirmOptions {
   confirmLabel?: string;
   /** Label on the cancel button. Defaults to "Cancel". */
   cancelLabel?: string;
+  /** False for a step that is asked about but can be undone; the phones then leave its button unreddened. */
+  destructive?: boolean;
 }
 
 export function confirmDestructive(opts: ConfirmOptions): Promise<boolean> {
@@ -72,7 +74,11 @@ export function confirmDestructive(opts: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     Alert.alert(opts.title, opts.message, [
       { text: cancelLabel, style: "cancel", onPress: () => resolve(false) },
-      { text: confirmLabel, style: "destructive", onPress: () => resolve(true) },
+      {
+        text: confirmLabel,
+        style: opts.destructive === false ? "default" : "destructive",
+        onPress: () => resolve(true),
+      },
     ]);
   });
 }
