@@ -596,7 +596,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
   - **Every event has a SUMMARY.** An untitled item takes its booking's title, then its provider, then its type (`Car rental`); an untitled booking its provider, then its type. With none of those (the catch-all types `other` and `booking` name nothing) it is left out
   - Every event has a `DTSTAMP` (the time of the export) and a `UID` made from the item's or booking's id, the same on every export. A booking's event and its item's event have different UIDs, so a calendar that imported the booking's event keeps it when a later export has the item's instead
   - Confirmation codes are in the file: in the description of an item made from a booking, and in a booking event's `DESCRIPTION`. The item's description is the plan's own text, so someone sharing the trip gets the code of another member's booking there, as they do on the plan
-  - The app's own "export calendar" button does not call this route; it builds its file in `lib/export/calendar-export.ts`
+  - The app's Export Calendar button downloads this route (`lib/export/calendar-export.ts`) and reads the body as text, so long lines are folded between characters, never inside one (`writeICSLine`)
 - `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + the asker's own bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`; `no-store`, since one address answers each person differently)
 
 ### Debug (local only)

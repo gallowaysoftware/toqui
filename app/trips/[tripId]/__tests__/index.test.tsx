@@ -233,9 +233,17 @@ vi.mock("@/lib/hooks/useTripSharing", () => ({
   },
 }));
 vi.mock("@/lib/export/pdf-export", () => ({ exportItineraryPDF: vi.fn() }));
-vi.mock("@/lib/export/calendar-export", async (original) => ({
-  ...(await original<typeof import("@/lib/export/calendar-export")>()),
-  exportItineraryICal: vi.fn(),
+const calendar = {
+  start: vi.fn(),
+  isPending: false,
+  problem: null as "empty" | "failed" | null,
+};
+const calendarAskedFor = vi.fn();
+vi.mock("@/lib/hooks/useCalendarExport", () => ({
+  useCalendarExport: (trip: { id: string } | undefined) => {
+    calendarAskedFor(trip?.id);
+    return calendar;
+  },
 }));
 vi.mock("@/components/map/ItineraryMap", () => ({
   ItineraryMap: () => createElement("div", { "data-testid": "itinerary-map" }),
@@ -256,6 +264,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 21, 12));
   vi.clearAllMocks();
   router.canGoBack.mockReturnValue(true);
+  Object.assign(calendar, { isPending: false, problem: null });
   Object.assign(state, {
     wide: false,
     twoColumn: false,
@@ -302,6 +311,59 @@ describe("trip page", () => {
     expect(screen.queryByTestId("empty-trip-cta")).toBeNull();
     expect(screen.getByText("Export PDF")).toBeTruthy();
     expect(screen.getByText("Export Calendar")).toBeTruthy();
+  });
+
+  describe("exporting the calendar", () => {
+    const button = () =>
+      screen.getByRole("button", { name: "Export Calendar" });
+
+    it("starts the export of this trip when pressed", () => {
+      show();
+      expect(calendarAskedFor).toHaveBeenLastCalledWith("t1");
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.click(button());
+      expect(calendar.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("cannot be pressed again while an export is under way", () => {
+      calendar.isPending = true;
+      show();
+      expect(button().getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(button());
+      expect(calendar.start).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        "empty",
+        "Nothing on this trip has a date yet, so there is nothing to put in a calendar.",
+      ],
+      ["failed", "The calendar couldn't be prepared. Please try again."],
+    ] as const)("says why no file was saved: %s", (problem, words) => {
+      calendar.problem = problem;
+      show();
+      expect(screen.getByRole("alert").textContent).toBe(words);
+    });
+
+    it("says it after the row of buttons, so none of them moves", () => {
+      calendar.problem = "failed";
+      show();
+      const after = (label: string) =>
+        screen
+          .getByRole("button", { name: label })
+          .compareDocumentPosition(screen.getByRole("alert")) &
+        Node.DOCUMENT_POSITION_FOLLOWING;
+      expect(after("Export Calendar")).toBeTruthy();
+      expect(after("Start Trip")).toBeTruthy();
+    });
+
+    it("keeps an old export's message off a plan that no longer offers one", () => {
+      calendar.problem = "empty";
+      state.itinerary = create(ItinerarySchema, { days: [] });
+      show();
+      expect(screen.queryByText("Export Calendar")).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
   });
 
   it("opens the chat asking about the open days", () => {
@@ -643,7 +705,7 @@ describe("trip page", () => {
     expect(screen.queryByText("Export Calendar")).toBeNull();
   });
 
-  it("offers the calendar for an undated trip when everything on the plan has its own times", () => {
+  it("offers the calendar for an undated trip when something on the plan has its own time", () => {
     state.trip = create(TripSchema, {
       id: "t1",
       title: "Someday",
@@ -723,6 +785,16 @@ describe("trip page", () => {
       expect(screen.queryByTestId("trip-share")).toBeNull();
       expect(screen.queryByTestId("share-nudge")).toBeNull();
       expect(sharingAskedFor).toHaveBeenLastCalledWith("t1", false);
+    });
+
+    it("offers the PDF from the saved copy but not the calendar, which the server writes", () => {
+      state.offline = true;
+      state.tripError = new Error("Failed to fetch");
+      state.stored = savedCopy("owner-1");
+      show();
+      expect(screen.getByText("Acropolis at opening")).toBeTruthy();
+      expect(screen.getByText("Export PDF")).toBeTruthy();
+      expect(screen.queryByText("Export Calendar")).toBeNull();
     });
 
     it("shows nothing of a copy someone else saved on the device", () => {

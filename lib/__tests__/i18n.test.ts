@@ -106,6 +106,8 @@ const KEYS_USED_IN_APP: string[] = [
   "tripDetail.companion.subtitle",
   "tripDetail.exportPdf",
   "tripDetail.exportCalendar",
+  "tripDetail.calendarEmpty",
+  "tripDetail.calendarFailed",
   "tripDetail.startTrip",
   "tripDetail.completeTrip",
   "collaborators.membersButton",

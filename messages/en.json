@@ -321,6 +321,8 @@
     "completeTrip": "Complete Trip",
     "exportPdf": "Export PDF",
     "exportCalendar": "Export Calendar",
+    "calendarEmpty": "Nothing on this trip has a date yet, so there is nothing to put in a calendar.",
+    "calendarFailed": "The calendar couldn't be prepared. Please try again.",
     "travelGuide": "{{destination}} Travel Guide",
     "guideAuthor": "By {{name}} — {{specialty}}",
     "failedToCreate": "Failed to create trip",

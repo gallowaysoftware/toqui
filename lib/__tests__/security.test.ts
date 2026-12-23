@@ -1,19 +1,14 @@
 /**
  * Security-focused tests for Toqui frontend.
  *
- * Covers: XSS prevention (escapeHtml), ICS injection (escapeICSText),
- * token storage isolation, OAuth configuration, URL scheme validation,
+ * Covers: XSS prevention (escapeHtml), token storage isolation, OAuth configuration, URL scheme validation,
  * and sensitive-data-in-error-message checks.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ---------------------------------------------------------------------------
-// We import the source functions directly. escapeHtml and escapeICSText are
-// module-private, so we test them indirectly through the public builders that
-// use them. For escapeHtml we use buildItineraryHTML (not exported directly),
-// so we need to reach them via the PDF export module internals.
-// Instead, we replicate the exact implementation to unit-test the algorithm,
-// then also test the integrated output.
+// escapeHtml is module-private in pdf-export.ts, so the exact implementation is
+// replicated here to unit-test the algorithm.
 // ---------------------------------------------------------------------------
 
 // ---- Replicated escapeHtml (must stay in sync with pdf-export.ts:5-12) ----
@@ -24,28 +19,6 @@ function escapeHtml(str: string): string {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#x27;");
-}
-
-// ---- Replicated escapeICSText (must stay in sync with calendar-export.ts:20-22) ----
-function escapeICSText(text: string): string {
-  return text
-    .replace(/\\/g, "\\\\")
-    .replace(/;/g, "\\;")
-    .replace(/,/g, "\\,")
-    .replace(/\n/g, "\\n");
-}
-
-// ---- Replicated foldLine (calendar-export.ts:24-33) ----
-function foldLine(line: string): string {
-  const MAX = 75;
-  if (line.length <= MAX) return line;
-  const parts: string[] = [line.substring(0, MAX)];
-  let remaining = line.substring(MAX);
-  while (remaining.length > 0) {
-    parts.push(" " + remaining.substring(0, MAX - 1));
-    remaining = remaining.substring(MAX - 1);
-  }
-  return parts.join("\r\n");
 }
 
 // ===========================================================================
@@ -155,129 +128,6 @@ describe("escapeHtml — XSS prevention", () => {
     const result = escapeHtml(input);
     expect(result).not.toContain("<script>");
     expect(result).not.toContain("<!");
-  });
-});
-
-// ===========================================================================
-// 2. ICS INJECTION — escapeICSText
-// ===========================================================================
-describe("escapeICSText — ICS injection prevention", () => {
-  it("escapes backslashes first (order matters)", () => {
-    // If backslash isn't escaped first, a ; would become \\; then the
-    // second pass would double-escape it.
-    expect(escapeICSText("\\;")).toBe("\\\\\\;");
-  });
-
-  it("escapes semicolons to prevent parameter injection", () => {
-    // An unescaped semicolon in ICS starts a new parameter
-    const payload = "Meeting;ATTENDEE:mailto:evil@example.com";
-    const result = escapeICSText(payload);
-    expect(result).toBe("Meeting\\;ATTENDEE:mailto:evil@example.com");
-    expect(result).not.toMatch(/(?<!\\);/); // no unescaped semicolons
-  });
-
-  it("escapes commas to prevent multi-value injection", () => {
-    const payload = "Trip,ORGANIZER:mailto:attacker@evil.com";
-    const result = escapeICSText(payload);
-    expect(result).toBe("Trip\\,ORGANIZER:mailto:attacker@evil.com");
-  });
-
-  it("escapes newlines to prevent new-property injection", () => {
-    // A raw newline in ICS starts a new property line — critical injection vector
-    const payload = "Dinner\nBEGIN:VEVENT\nSUMMARY:Phishing Event";
-    const result = escapeICSText(payload);
-    expect(result).toBe("Dinner\\nBEGIN:VEVENT\\nSUMMARY:Phishing Event");
-    expect(result).not.toContain("\n");
-  });
-
-  it("prevents VEVENT injection via title field", () => {
-    // Attacker tries to inject an entirely new event via the title
-    const maliciousTitle =
-      "Legit Event\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Phishing Meeting\r\nDTSTART:20260401T090000Z\r\nATTENDEE:mailto:victim@example.com";
-    const result = escapeICSText(maliciousTitle);
-    // \r is not escaped by this function, but \n is, which breaks the injection
-    // because ICS requires CRLF line endings — the \n escaping prevents valid property lines
-    expect(result).not.toMatch(/\nBEGIN:VEVENT/);
-    expect(result).not.toMatch(/\nSUMMARY:/);
-    expect(result).not.toMatch(/\nATTENDEE:/);
-  });
-
-  it("handles description with all dangerous characters combined", () => {
-    const input = "Line1\\;Value,More\nLine2";
-    const result = escapeICSText(input);
-    expect(result).toBe("Line1\\\\\\;Value\\,More\\nLine2");
-  });
-
-  it("handles empty string", () => {
-    expect(escapeICSText("")).toBe("");
-  });
-
-  it("does not modify safe alphanumeric + space content", () => {
-    const safe = "Tokyo Day Trip 2026";
-    expect(escapeICSText(safe)).toBe(safe);
-  });
-
-  it("handles colons (allowed unescaped in ICS text values)", () => {
-    // Colons are significant in ICS property lines but allowed in TEXT values
-    const input = "Meeting at 10:00 AM";
-    expect(escapeICSText(input)).toBe("Meeting at 10:00 AM");
-  });
-
-  // IMPORTANT: escapeICSText does NOT escape \r — verify this is not exploitable
-  it("does not escape carriage returns alone (but newlines are escaped)", () => {
-    // A lone \r without \n is not a valid ICS line ending (RFC 5545 requires CRLF)
-    // So a \r alone cannot inject a new property
-    const input = "test\rvalue";
-    const result = escapeICSText(input);
-    // \r passes through — this is acceptable because \r alone is not a line terminator in ICS
-    expect(result).toContain("\r");
-    // But verify that \r\n together still gets the \n escaped
-    const crlfInput = "test\r\nBEGIN:VEVENT";
-    const crlfResult = escapeICSText(crlfInput);
-    expect(crlfResult).not.toMatch(/\nBEGIN/);
-  });
-
-  it("escapes content that could create an ATTENDEE property injection", () => {
-    const payload = "event\nATTENDEE;CN=Hacker:mailto:hacker@evil.com";
-    const result = escapeICSText(payload);
-    expect(result).not.toContain("\nATTENDEE");
-  });
-
-  it("escapes content that could create an ALARM injection", () => {
-    const payload = "event\nBEGIN:VALARM\nACTION:DISPLAY\nDESCRIPTION:You've been hacked\nEND:VALARM";
-    const result = escapeICSText(payload);
-    expect(result).not.toContain("\nBEGIN:VALARM");
-    expect(result).not.toContain("\nACTION:");
-  });
-});
-
-// ===========================================================================
-// 3. ICS foldLine — long-line folding must not break security boundaries
-// ===========================================================================
-describe("foldLine — ICS line folding safety", () => {
-  it("does not introduce raw newlines that could be misinterpreted", () => {
-    // Folded lines use CRLF + space — never bare LF
-    const long = "SUMMARY:" + "A".repeat(200);
-    const result = foldLine(long);
-    // All newlines must be \r\n followed by a space (continuation)
-    const lines = result.split("\r\n");
-    for (let i = 1; i < lines.length; i++) {
-      expect(lines[i]![0]).toBe(" "); // continuation lines start with space
-    }
-    // No bare \n without preceding \r
-    expect(result.replace(/\r\n/g, "")).not.toContain("\n");
-  });
-
-  it("does not split in the middle of an escape sequence", () => {
-    // Build a string where \\n lands exactly at the fold boundary
-    const prefix = "SUMMARY:";
-    // Create content so that a backslash lands at position 74 (the last char before fold)
-    const padding = "X".repeat(75 - prefix.length - 1); // leaves room for 1 more char at pos 74
-    const input = prefix + padding + "\\n";
-    const result = foldLine(input);
-    // After unfolding (removing \r\n + space), we should get the original back
-    const unfolded = result.replace(/\r\n /g, "");
-    expect(unfolded).toBe(input);
   });
 });
 
@@ -509,37 +359,6 @@ describe("Shared trip token — path traversal prevention", () => {
   it("accepts legitimate base64url tokens", () => {
     expect(isValidShareToken("abc123_-XYZ")).toBe(true);
     expect(isValidShareToken("a1b2c3d4e5f6")).toBe(true);
-  });
-});
-
-// ===========================================================================
-// 10. INTEGRATED ICS OUTPUT — verify end-to-end injection resistance
-// ===========================================================================
-describe("buildICSContent integration — injection resistance", () => {
-  // We simulate what buildICSContent does with malicious input
-  it("malicious trip title cannot inject new VCALENDAR properties", () => {
-    const maliciousTitle = "Trip\nX-MALICIOUS:evil\nBEGIN:VEVENT";
-    const escaped = escapeICSText(maliciousTitle);
-    const calNameLine = `X-WR-CALNAME:${escaped} - Toqui Itinerary`;
-    // The output should be a single logical ICS line (possibly folded)
-    expect(calNameLine).not.toContain("\nX-MALICIOUS");
-    expect(calNameLine).not.toContain("\nBEGIN:VEVENT");
-  });
-
-  it("malicious item description cannot inject ATTENDEE property", () => {
-    const maliciousDesc = "Nice hotel\nATTENDEE;CN=Hacker:mailto:h@evil.com\nX-PWNED:true";
-    const escaped = escapeICSText(`Day 1: ${maliciousDesc}`);
-    const descLine = `DESCRIPTION:${escaped}`;
-    expect(descLine).not.toContain("\nATTENDEE");
-    expect(descLine).not.toContain("\nX-PWNED");
-  });
-
-  it("malicious item type tag cannot break SUMMARY property", () => {
-    const maliciousType = "food]\nATTENDEE:mailto:evil@example.com\nSUMMARY:Phishing";
-    const typeTag = ` [${maliciousType}]`;
-    const escaped = escapeICSText(typeTag);
-    expect(escaped).not.toContain("\nATTENDEE");
-    expect(escaped).not.toContain("\nSUMMARY");
   });
 });
 
