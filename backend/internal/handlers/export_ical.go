@@ -54,11 +54,9 @@ func (h *ICalExportHandler) HandleExportICal(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	// Load trip (verifies ownership)
-	t, err := h.tripSvc.GetByID(r.Context(), userID, tripID)
+	t, _, err := h.tripSvc.Authorize(r.Context(), userID, tripID, trip.RoleViewer)
 	if err != nil {
-		slog.Warn("ical export: trip not found or not owned", "trip_id", tripID, "user_id", userID, "error", err)
-		http.Error(w, "trip not found", http.StatusNotFound)
+		writeTripErr(w, r, "ical export: authorize", err, "access denied")
 		return
 	}
 

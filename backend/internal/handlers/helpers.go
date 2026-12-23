@@ -36,6 +36,10 @@ func internalError(ctx context.Context, operation string, err error) *connect.Er
 // CodeInternal, turning a 403 into a confusing 500 (#347).
 func mapTripErr(ctx context.Context, op string, err error) *connect.Error {
 	switch {
+	case errors.Is(err, trip.ErrTripNotFound):
+		return connect.NewError(connect.CodeNotFound, fmt.Errorf("trip not found"))
+	case errors.Is(err, trip.ErrNotOwner):
+		return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("only the trip owner can do this"))
 	case errors.Is(err, trip.ErrNotOwnerOrEditor):
 		return connect.NewError(connect.CodePermissionDenied, fmt.Errorf("editor access required"))
 	case errors.Is(err, trip.ErrInvalidStatusTransition):
@@ -48,6 +52,20 @@ func mapTripErr(ctx context.Context, op string, err error) *connect.Error {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	default:
 		return internalError(ctx, op, err)
+	}
+}
+
+// writeTripErr is mapTripErr for the REST routes. denied is the 403 text for
+// a member whose role is too low.
+func writeTripErr(w http.ResponseWriter, r *http.Request, op string, err error, denied string) {
+	switch {
+	case errors.Is(err, trip.ErrTripNotFound):
+		http.Error(w, "trip not found", http.StatusNotFound)
+	case errors.Is(err, trip.ErrNotOwner), errors.Is(err, trip.ErrNotOwnerOrEditor):
+		http.Error(w, denied, http.StatusForbidden)
+	default:
+		slog.Error(op, "error", err, "request_id", requestid.FromContext(r.Context()))
+		http.Error(w, "internal error", http.StatusInternalServerError)
 	}
 }
 

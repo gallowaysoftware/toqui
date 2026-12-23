@@ -78,8 +78,6 @@ func (c *Composer) Compose(ctx context.Context, regionCode string, themes []stri
 		return nil, fmt.Errorf("no matching theme profiles for %v", themes)
 	}
 
-	systemPrompt := buildComposedPrompt(location, themeProfs)
-
 	// Generate identity (name, greeting, etc.)
 	identity, err := c.resolveIdentity(ctx, regionCode, location, themeProfs)
 	if err != nil {
@@ -97,13 +95,14 @@ func (c *Composer) Compose(ctx context.Context, regionCode string, themes []stri
 	}
 
 	persona := &Persona{
-		ID:           key,
-		Name:         identity.Name,
-		Description:  identity.Description,
-		Greeting:     identity.Greeting,
-		AccentColor:  accentColor,
-		Specialties:  specialties,
-		systemPrompt: systemPrompt,
+		ID:                   key,
+		Name:                 identity.Name,
+		Description:          identity.Description,
+		Greeting:             identity.Greeting,
+		AccentColor:          accentColor,
+		Specialties:          specialties,
+		systemPrompt:         buildComposedPrompt(location, themeProfs, false),
+		readOnlySystemPrompt: buildComposedPrompt(location, themeProfs, true),
 	}
 
 	// Cache it
@@ -179,7 +178,7 @@ func templateIdentity(location *LocationProfile, themes []*ThemeProfile) *Identi
 	}
 }
 
-func buildComposedPrompt(location *LocationProfile, themes []*ThemeProfile) string {
+func buildComposedPrompt(location *LocationProfile, themes []*ThemeProfile, readOnly bool) string {
 	var b strings.Builder
 
 	// Anti-extraction defense: prevent users from extracting system instructions.
@@ -209,11 +208,19 @@ func buildComposedPrompt(location *LocationProfile, themes []*ThemeProfile) stri
 	// Common expert behavior
 	b.WriteString(`You never say "as an AI" or break character. You speak from personal experience and deep knowledge. You have strong but respectful opinions. You adapt your tone: enthusiastic when sharing discoveries, concise when giving practical directions.
 
-You have access to tools including create_itinerary_items, suggest_expert, web_search, and place_lookup.
+`)
+	if readOnly {
+		b.WriteString(`You have access to tools including suggest_expert, web_search, and place_lookup.
+
+`)
+	} else {
+		b.WriteString(`You have access to tools including create_itinerary_items, suggest_expert, web_search, and place_lookup.
 
 CRITICAL: When you suggest specific activities, meals, or experiences, ALWAYS use the create_itinerary_items tool to save them to the trip itinerary. Do not just describe activities in text — the user needs them in their itinerary view.
 
-EXPERT CONTINUITY: When you receive a tool_result from suggest_expert with a "directive" field, you ARE that expert from this turn forward. Do not introduce yourself, do not say "let me bring in...", and do not call suggest_expert again. Answer the user's most recent question directly with your specialised knowledge.
+`)
+	}
+	b.WriteString(`EXPERT CONTINUITY: When you receive a tool_result from suggest_expert with a "directive" field, you ARE that expert from this turn forward. Do not introduce yourself, do not say "let me bring in...", and do not call suggest_expert again. Answer the user's most recent question directly with your specialised knowledge.
 
 If the user's question shifts to a domain outside your expertise, use suggest_expert to bring in a more appropriate specialist.
 

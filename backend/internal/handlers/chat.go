@@ -122,76 +122,79 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 	var tripCurrency string
 	var isCollaboratorEditor bool // true if user is an editor collaborator (not owner)
 	var tripOwnerID uuid.UUID     // populated from the loaded trip row; feeds ownership gate in BuildPlanningAndCompanionTools
-	if !isSelection {
-		if tripID, err := uuid.Parse(req.Msg.TripId); err == nil {
-			if t, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID); err == nil {
-				tripTitle = t.Title
-				tripStatus = t.Status
-				if t.Description.Valid {
-					tripDescription = t.Description.String
-				}
-				if t.DestinationCountry.Valid {
-					destinationCountry = t.DestinationCountry.String
-				}
-				// Multi-country trips: load all destinations for the system prompt (#133)
-				if len(t.DestinationCountries) > 0 {
-					destinationCountries = t.DestinationCountries
-				} else if destinationCountry != "" {
-					destinationCountries = []string{destinationCountry}
-				}
-				if t.StartDate.Valid {
-					tripStartDate = t.StartDate.Time.Format(dateFormatLong)
-				}
-				if t.EndDate.Valid {
-					tripEndDate = t.EndDate.Time.Format(dateFormatLong)
-				}
-				if t.BudgetCents.Valid {
-					tripBudgetCents = &t.BudgetCents.Int64
-				}
-				if t.Currency.Valid && t.Currency.String != "" {
-					tripCurrency = t.Currency.String
-				}
-				// Pass the trip's owner ID through to the tool builder,
-				// which derives owner-vs-editor gating from a direct
-				// comparison against userID. Editor-collaborator status
-				// is resolved here and also passed through. These are
-				// mutually exclusive by construction. Fail closed on
-				// transient DB errors so a flapping Postgres revokes
-				// write tools rather than accidentally granting them
-				// (#348).
-				tripOwnerID = t.UserID
-				if t.UserID != userID {
-					isEditor, editorErr := h.tripSvc.IsEditorCollaborator(ctx, userID, tripID)
-					if editorErr != nil {
-						slog.ErrorContext(ctx, "check editor collaborator", "error", editorErr, "user_id", userID, "trip_id", tripID)
-						isEditor = false
-					}
-					isCollaboratorEditor = isEditor
-				}
+	var readOnly bool             // a viewer: no write tools, and the prompt says so
+
+	// Every mode that names a trip, selection included: the session row and
+	// the model's context are both keyed on it. The store gets the trip's own
+	// id, not the request's spelling of it, which may be upper-case and would
+	// file the session where trip deletion never looks.
+	var t *dbgen.Trip
+	var storeTripID string
+	if req.Msg.TripId != "" {
+		var role trip.Role
+		var err error
+		t, role, err = h.authorizeChatTrip(ctx, userID, req.Msg.TripId)
+		if err != nil {
+			return err
+		}
+		storeTripID = t.ID.String()
+		isCollaboratorEditor = role == trip.RoleEditor
+		readOnly = role == trip.RoleViewer
+	}
+
+	if !isSelection && t != nil {
+		tripID := t.ID
+		tripTitle = t.Title
+		tripStatus = t.Status
+		if t.Description.Valid {
+			tripDescription = t.Description.String
+		}
+		if t.DestinationCountry.Valid {
+			destinationCountry = t.DestinationCountry.String
+		}
+		// Multi-country trips: load all destinations for the system prompt (#133)
+		if len(t.DestinationCountries) > 0 {
+			destinationCountries = t.DestinationCountries
+		} else if destinationCountry != "" {
+			destinationCountries = []string{destinationCountry}
+		}
+		if t.StartDate.Valid {
+			tripStartDate = t.StartDate.Time.Format(dateFormatLong)
+		}
+		if t.EndDate.Valid {
+			tripEndDate = t.EndDate.Time.Format(dateFormatLong)
+		}
+		if t.BudgetCents.Valid {
+			tripBudgetCents = &t.BudgetCents.Int64
+		}
+		if t.Currency.Valid && t.Currency.String != "" {
+			tripCurrency = t.Currency.String
+		}
+		// BuildPlanningAndCompanionTools derives owner-vs-editor gating
+		// from a direct comparison of this against userID.
+		tripOwnerID = t.UserID
+		if h.themeSvc != nil {
+			if themes, err := h.themeSvc.GetTripThemes(ctx, tripID); err == nil {
+				tripThemes = themes
 			}
-			if h.themeSvc != nil {
-				if themes, err := h.themeSvc.GetTripThemes(ctx, tripID); err == nil {
-					tripThemes = themes
-				}
+		}
+		// Load existing itinerary items for AI context
+		if items, err := h.tripSvc.GetItinerary(ctx, tripID); err == nil {
+			existingItinerary = items
+		}
+		// Load existing bookings for AI context
+		if h.queries != nil {
+			if bk, err := h.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{
+				TripID: pgtype.UUID{Bytes: tripID, Valid: true},
+				UserID: userID,
+			}); err == nil {
+				existingBookings = bk
 			}
-			// Load existing itinerary items for AI context
-			if items, err := h.tripSvc.GetItinerary(ctx, tripID); err == nil {
-				existingItinerary = items
-			}
-			// Load existing bookings for AI context
-			if h.queries != nil {
-				if bk, err := h.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{
-					TripID: pgtype.UUID{Bytes: tripID, Valid: true},
-					UserID: userID,
-				}); err == nil {
-					existingBookings = bk
-				}
-			}
-			// Load collaborator count for AI context
-			if h.queries != nil {
-				if count, err := h.queries.CountCollaboratorsByTrip(ctx, tripID); err == nil {
-					collaboratorCount = count
-				}
+		}
+		// Load collaborator count for AI context
+		if h.queries != nil {
+			if count, err := h.queries.CountCollaboratorsByTrip(ctx, tripID); err == nil {
+				collaboratorCount = count
 			}
 		}
 	}
@@ -208,7 +211,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 
 	params := chat.SendMessageParams{
 		UserID:             userID,
-		TripID:             req.Msg.TripId,
+		TripID:             storeTripID,
 		SessionID:          req.Msg.SessionId,
 		Content:            req.Msg.Content,
 		Mode:               mode,
@@ -216,6 +219,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 		DestinationCountry: destinationCountry,
 		TripThemes:         tripThemes,
 		Attachments:        attachments,
+		ReadOnly:           readOnly,
 	}
 
 	// Inject ephemeral location (companion mode only).
@@ -360,7 +364,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 		params.ExtraSystemContext = h.buildSelectionContext(ctx, userID)
 	} else {
 		// Planning/companion mode: inject trip metadata so the AI knows what trip it's working on
-		params.ExtraSystemContext = buildTripContext(tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency)
+		params.ExtraSystemContext = buildTripContext(tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, readOnly)
 	}
 
 	// Inject user preferences into the system context (all modes).
@@ -426,6 +430,9 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 				connect.CodeResourceExhausted,
 				errors.New("we're experiencing high demand, please try again later"),
 			)
+		}
+		if errors.Is(err, chatstore.ErrNotFound) {
+			return connect.NewError(connect.CodeNotFound, errors.New("chat session not found"))
 		}
 		return internalError(ctx, "send message", err)
 	}
@@ -712,7 +719,7 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 	}
 	var deleteTool tools.Tool = deleteToolBase
 
-	var reorderTool tools.Tool = NewReorderItineraryTool(h.queries, tripID, userID)
+	var reorderTool tools.Tool = NewReorderItineraryTool(h.tripSvc, tripID, userID)
 
 	if mode == "companion" && h.aiProvider != nil {
 		getUserMsg := func() string { return userMessage }
@@ -893,9 +900,11 @@ func bookingLegs(b dbgen.Booking) string {
 	return strings.Join(parts, "; ")
 }
 
+const viewOnlyContext = "\n\nVIEW-ONLY ACCESS: The person you are talking to is a viewer on this trip. They can read the plan but cannot change it — only the trip's owner or an editor can. You have NO tools for adding, removing, moving, or editing itinerary items or trip details in this conversation, so NEVER attempt such a tool call and NEVER write one out as text. If they ask you to change the plan, tell them in one sentence that they have view-only access and that the trip's owner or an editor can make the change, then help in text: answer questions about the plan and offer suggestions they can pass on."
+
 // buildTripContext returns system prompt context for planning/companion mode:
 // the trip's metadata so the AI knows what it's helping with.
-func buildTripContext(title, description, destinationCountry string, destinationCountries []string, startDate, endDate, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string) string {
+func buildTripContext(title, description, destinationCountry string, destinationCountries []string, startDate, endDate, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string, readOnly bool) string {
 	if title == "" && description == "" && destinationCountry == "" && len(destinationCountries) == 0 {
 		return ""
 	}
@@ -1098,7 +1107,11 @@ func buildTripContext(title, description, destinationCountry string, destination
 	// In planning mode, the AI should proactively create items. In companion mode
 	// (status=active), the user is traveling and asking questions — only create
 	// items when they explicitly ask (Run 19 N-13 regression).
-	if strings.EqualFold(status, "active") {
+	// A viewer is given none of those tools, so telling them to use one gets
+	// the call written out as text.
+	if readOnly {
+		sb.WriteString(viewOnlyContext)
+	} else if strings.EqualFold(status, "active") {
 		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items or delete_itinerary_items when the user EXPLICITLY asks to add or remove something from their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
 	} else {
 		sb.WriteString("\n\nITINERARY TOOL USAGE: ALWAYS use the create_itinerary_items tool when you suggest specific activities, meals, sightseeing, or experiences for the trip. If you mention a concrete place or activity the traveler should do, save it to the itinerary — don't just describe it in prose. The user expects items to appear in their itinerary view. Only skip the tool for abstract questions about transport logistics, safety, budgets, or general destination info where no specific activity is being recommended.")
@@ -1165,10 +1178,18 @@ func (h *ChatHandler) GetChatHistory(ctx context.Context, req *connect.Request[t
 		return nil, connect.NewError(connect.CodeUnauthenticated, nil)
 	}
 
+	t, _, err := h.authorizeChatTrip(ctx, userID, req.Msg.TripId)
+	if err != nil {
+		return nil, err
+	}
+
 	limit := int(clampPageSize(req.Msg.GetPagination().GetPageSize(), 50, 100))
 
-	messages, err := h.chatSvc.GetHistory(ctx, userID, req.Msg.TripId, req.Msg.SessionId, limit)
+	messages, err := h.chatSvc.GetHistory(ctx, userID, t.ID.String(), req.Msg.SessionId, limit)
 	if err != nil {
+		if errors.Is(err, chatstore.ErrNotFound) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("chat session not found"))
+		}
 		return nil, internalError(ctx, "get chat history", err)
 	}
 
@@ -1195,6 +1216,21 @@ func (h *ChatHandler) GetChatHistory(ctx context.Context, req *connect.Request[t
 	return connect.NewResponse(&toquiv1.GetChatHistoryResponse{
 		Messages: protoMessages,
 	}), nil
+}
+
+// authorizeChatTrip refuses a trip the caller cannot open. Chat rows are keyed
+// on the user and a trip id that nothing ties to the trips table, so without
+// this a removed collaborator still reads the chat they had on the trip.
+func (h *ChatHandler) authorizeChatTrip(ctx context.Context, userID uuid.UUID, tripID string) (*dbgen.Trip, trip.Role, error) {
+	id, err := uuid.Parse(tripID)
+	if err != nil {
+		return nil, 0, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	t, role, err := h.tripSvc.Authorize(ctx, userID, id, trip.RoleViewer)
+	if err != nil {
+		return nil, 0, mapTripErr(ctx, "authorize chat trip", err)
+	}
+	return t, role, nil
 }
 
 // isToolLoopIntermediate reports whether a stored chat message is an
@@ -1230,9 +1266,14 @@ func (h *ChatHandler) ListChatSessions(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeUnauthenticated, nil)
 	}
 
+	t, _, err := h.authorizeChatTrip(ctx, userID, req.Msg.TripId)
+	if err != nil {
+		return nil, err
+	}
+
 	limit := int(clampPageSize(req.Msg.GetPagination().GetPageSize(), 20, 100))
 
-	sessions, err := h.chatSvc.ListSessions(ctx, userID, req.Msg.TripId, limit)
+	sessions, err := h.chatSvc.ListSessions(ctx, userID, t.ID.String(), limit)
 	if err != nil {
 		return nil, internalError(ctx, "list sessions", err)
 	}

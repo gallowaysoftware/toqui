@@ -53,10 +53,9 @@ func (h *PDFExportHandler) HandleExportPDF(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	t, err := h.tripSvc.GetByID(r.Context(), userID, tripID)
+	t, _, err := h.tripSvc.Authorize(r.Context(), userID, tripID, trip.RoleViewer)
 	if err != nil {
-		slog.Warn("pdf export: trip not found", "trip_id", tripID, "error", err)
-		http.Error(w, "trip not found", http.StatusNotFound)
+		writeTripErr(w, r, "pdf export: authorize", err, "access denied")
 		return
 	}
 

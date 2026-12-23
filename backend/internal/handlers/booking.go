@@ -354,6 +354,9 @@ func (h *BookingHandler) ExtractBookingField(ctx context.Context, req *connect.R
 
 	result, err := h.bookingSvc.ExtractField(ctx, userID, bookingID, req.Msg.Question)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("booking not found"))
+		}
 		return nil, aiAwareError(ctx, "booking extract field", err)
 	}
 

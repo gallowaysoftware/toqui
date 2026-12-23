@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -20,6 +19,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/email"
 	"github.com/gallowaysoftware/toqui/backend/internal/ratelimit"
+	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
 // maxInvitesPerTrip is the maximum number of collaborators allowed per trip.
@@ -28,6 +28,7 @@ const maxInvitesPerTrip = 10
 // CollaborateHandler handles trip collaboration endpoints.
 type CollaborateHandler struct {
 	authSvc       *auth.Service
+	tripSvc       *trip.Service
 	queries       *dbgen.Queries
 	emailSvc      *email.Sender
 	appURL        string
@@ -38,6 +39,7 @@ type CollaborateHandler struct {
 func NewCollaborateHandler(authSvc *auth.Service, pool *pgxpool.Pool, emailSvc *email.Sender, appURL string) *CollaborateHandler {
 	return &CollaborateHandler{
 		authSvc:       authSvc,
+		tripSvc:       trip.NewService(pool),
 		queries:       dbgen.New(pool),
 		emailSvc:      emailSvc,
 		appURL:        appURL,
@@ -73,7 +75,7 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 		http.Error(w, "email is required", http.StatusBadRequest)
 		return
 	}
-	req.Email = strings.TrimSpace(strings.ToLower(req.Email))
+	req.Email = normalizeInviteEmail(req.Email)
 	if req.Role == "" {
 		req.Role = "editor"
 	}
@@ -84,14 +86,9 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 
 	ctx := r.Context()
 
-	// Only trip owner can invite
-	ownerID, err := h.queries.GetTripOwner(ctx, tripID)
+	invitedTrip, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleOwner)
 	if err != nil {
-		http.Error(w, "trip not found", http.StatusNotFound)
-		return
-	}
-	if ownerID != userID {
-		http.Error(w, "only the trip owner can invite collaborators", http.StatusForbidden)
+		writeTripErr(w, r, "authorize invite", err, "only the trip owner can invite collaborators")
 		return
 	}
 
@@ -147,7 +144,6 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 	emailSent := false
 	if h.emailSvc != nil {
 		inviter, _ := h.queries.GetUserByID(ctx, userID)
-		trip, _ := h.queries.GetTripByID(ctx, dbgen.GetTripByIDParams{ID: tripID, UserID: userID})
 
 		inviterName := "Someone"
 		if inviter.Name.Valid && inviter.Name.String != "" {
@@ -157,8 +153,8 @@ func (h *CollaborateHandler) HandleInvite(w http.ResponseWriter, r *http.Request
 		}
 
 		tripTitle := "a trip"
-		if trip.Title != "" {
-			tripTitle = trip.Title
+		if invitedTrip.Title != "" {
+			tripTitle = invitedTrip.Title
 		}
 
 		if err := h.emailSvc.SendCollabInvite(req.Email, inviterName, tripTitle, acceptURL); err != nil {
@@ -256,7 +252,7 @@ func (h *CollaborateHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.R
 	}
 
 	// Fetch the trip to return details
-	trip, err := h.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{
+	joined, err := h.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{
 		ID:     accepted.TripID,
 		UserID: userID,
 	})
@@ -274,10 +270,10 @@ func (h *CollaborateHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.R
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"trip_id":     trip.ID.String(),
-		"title":       trip.Title,
-		"description": trip.Description.String,
-		"status":      trip.Status,
+		"trip_id":     joined.ID.String(),
+		"title":       joined.Title,
+		"description": joined.Description.String,
+		"status":      joined.Status,
 		"role":        accepted.Role,
 	})
 }
@@ -303,9 +299,8 @@ func (h *CollaborateHandler) HandleListCollaborators(w http.ResponseWriter, r *h
 
 	ctx := r.Context()
 
-	// Check access: must be owner or editor
-	if !h.hasAccess(ctx, tripID, userID, "editor") {
-		http.Error(w, "access denied", http.StatusForbidden)
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleEditor); err != nil {
+		writeTripErr(w, r, "authorize collaborator list", err, "access denied")
 		return
 	}
 
@@ -378,6 +373,7 @@ func (h *CollaborateHandler) HandleRemoveCollaborator(w http.ResponseWriter, r *
 		return
 	}
 
+	emailStr = normalizeInviteEmail(emailStr)
 	if emailStr == "" {
 		http.Error(w, "email is required", http.StatusBadRequest)
 		return
@@ -385,23 +381,22 @@ func (h *CollaborateHandler) HandleRemoveCollaborator(w http.ResponseWriter, r *
 
 	ctx := r.Context()
 
-	// Only trip owner can remove collaborators
-	ownerID, err := h.queries.GetTripOwner(ctx, tripID)
-	if err != nil {
-		http.Error(w, "trip not found", http.StatusNotFound)
-		return
-	}
-	if ownerID != userID {
-		http.Error(w, "only the trip owner can remove collaborators", http.StatusForbidden)
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleOwner); err != nil {
+		writeTripErr(w, r, "authorize collaborator removal", err, "only the trip owner can remove collaborators")
 		return
 	}
 
-	if err := h.queries.RemoveCollaborator(ctx, dbgen.RemoveCollaboratorParams{
+	removed, err := h.queries.RemoveCollaborator(ctx, dbgen.RemoveCollaboratorParams{
 		TripID: tripID,
 		Email:  emailStr,
-	}); err != nil {
+	})
+	if err != nil {
 		slog.Error("remove collaborator failed", "error", err, "trip_id", tripID, "email", maskEmail(emailStr))
 		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if removed == 0 {
+		http.Error(w, "collaborator not found", http.StatusNotFound)
 		return
 	}
 
@@ -414,40 +409,10 @@ func (h *CollaborateHandler) HandleRemoveCollaborator(w http.ResponseWriter, r *
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// hasAccess checks if a user has at least the specified role level on a trip.
-// "viewer" means any role, "editor" means editor or owner, "owner" means owner only.
-func (h *CollaborateHandler) hasAccess(ctx context.Context, tripID, userID uuid.UUID, minRole string) bool {
-	// Check if user is the trip owner
-	ownerID, err := h.queries.GetTripOwner(ctx, tripID)
-	if err != nil {
-		return false
-	}
-	if ownerID == userID {
-		return true
-	}
-
-	// Check collaborator access
-	collab, err := h.queries.GetCollaboratorAccess(ctx, dbgen.GetCollaboratorAccessParams{
-		TripID: tripID,
-		UserID: pgtype.UUID{Bytes: userID, Valid: true},
-	})
-	if err != nil {
-		return false
-	}
-	if !collab.AcceptedAt.Valid {
-		return false
-	}
-
-	switch minRole {
-	case "viewer":
-		return true // any accepted collaborator
-	case "editor":
-		return collab.Role == "editor" || collab.Role == "owner"
-	case "owner":
-		return collab.Role == "owner"
-	default:
-		return false
-	}
+// normalizeInviteEmail is the form an invited address is stored in. Removal
+// looks the row up by it, so both sides fold case by the same rule.
+func normalizeInviteEmail(email string) string {
+	return strings.TrimSpace(strings.ToLower(email))
 }
 
 // parseTripIDFromPath extracts a UUID from a URL path between a prefix and suffix.

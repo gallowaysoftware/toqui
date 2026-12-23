@@ -27,15 +27,16 @@ Execute as User B (collaborator):
 
 Execute as User A (owner):
 10. **Verify User B's additions**: GetItinerary should show both User A's and User B's items.
-11. **Remove collaborator**: Call `DELETE /api/trips/{id}/collaborators/{userB_id}`.
+11. **Remove collaborator**: Call `DELETE /api/trips/{id}/collaborators/{userB_email}` (the invited email, URL-encoded; letter case does not matter). Expect 204. The route takes an email, not a user id: User B's user id, or an address nobody was invited with, must answer 404 and leave User B on the trip.
 12. **Verify removal**: `GET /api/trips/{id}/collaborators` should show empty list.
 
 Execute as User B (removed):
-13. **Verify access revoked**: `GetTrip` for the trip should fail with not found or permission denied.
+13. **Verify access revoked**: `GetTrip` for the trip should fail with not found, as it does for a trip id that does not exist. So should `GetItinerary`, the exports, and `SendMessage`, `GetChatHistory` and `ListChatSessions` with that trip id; `SendMessage` must not answer with a plan.
 
 ## Special Attention
 
 - **Editor can modify itinerary**: This is the core test for #263. If User B cannot add itinerary items via chat, that's a P1 regression.
-- **Viewer cannot modify**: If time permits, test inviting a second user as "viewer" and verify they can read but not modify.
+- **Viewer cannot modify**: If time permits, test inviting a second user as "viewer" and verify they can read but not modify. A viewer who asks the assistant for a change should be told in a sentence that they have view-only access and that the owner or an editor can make it; raw tool-call markup as the reply is a bug.
+- **Refusals**: someone on the trip without the right gets permission denied (403); someone who cannot see the trip gets not found (404), the same as for a random trip id. A 500 for a refusal is a bug.
 - **Owner retains control**: User A should always be able to modify regardless of collaborator state.
 - **Removal is immediate**: After removal, User B should have zero access.

@@ -521,52 +521,6 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 	return items, nil
 }
 
-const moveItineraryItem = `-- name: MoveItineraryItem :one
-UPDATE itinerary_items
-SET day_number = $1, order_in_day = $2
-WHERE itinerary_items.id = $3
-  AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $4)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
-`
-
-type MoveItineraryItemParams struct {
-	DayNumber  pgtype.Int4 `json:"day_number"`
-	OrderInDay pgtype.Int4 `json:"order_in_day"`
-	ID         uuid.UUID   `json:"id"`
-	UserID     uuid.UUID   `json:"user_id"`
-}
-
-func (q *Queries) MoveItineraryItem(ctx context.Context, arg MoveItineraryItemParams) (ItineraryItem, error) {
-	row := q.db.QueryRow(ctx, moveItineraryItem,
-		arg.DayNumber,
-		arg.OrderInDay,
-		arg.ID,
-		arg.UserID,
-	)
-	var i ItineraryItem
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.DayNumber,
-		&i.OrderInDay,
-		&i.Type,
-		&i.Title,
-		&i.Description,
-		&i.Location,
-		&i.StartTime,
-		&i.EndTime,
-		&i.Metadata,
-		&i.CreatedAt,
-		&i.EstimatedCostCents,
-		&i.CostCurrency,
-		&i.BookingID,
-		&i.Timezone,
-		&i.LocationName,
-		&i.LocationCheckedAt,
-	)
-	return i, err
-}
-
 const moveItineraryItemForOwnerOrEditor = `-- name: MoveItineraryItemForOwnerOrEditor :one
 UPDATE itinerary_items ii
 SET day_number = $1, order_in_day = $2
@@ -593,13 +547,9 @@ type MoveItineraryItemForOwnerOrEditorParams struct {
 	UserID     uuid.UUID   `json:"user_id"`
 }
 
-// Authz-gated reorder used by ReorderItineraryItem RPC (#361 P2 fix).
-// The handler pre-checks via CanEditTrip which returns true for
-// editor-role collaborators too, but the old MoveItineraryItem SQL
-// filtered only on trips.user_id = $caller — so editors hit zero
-// rows and the handler surfaced a confusing CodeNotFound. This
-// query matches the #263 owner-or-accepted-editor pattern used by
-// DeleteItineraryItemByOwnerOrEditor so editors can reorder.
+// The one move query, for the ReorderItineraryItem RPC and the chat tool
+// alike: an owner-only variant made an editor's move match zero rows.
+// Same owner-or-accepted-editor pattern as DeleteItineraryItemByOwnerOrEditor (#263).
 func (q *Queries) MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg MoveItineraryItemForOwnerOrEditorParams) (ItineraryItem, error) {
 	row := q.db.QueryRow(ctx, moveItineraryItemForOwnerOrEditor,
 		arg.DayNumber,
@@ -634,7 +584,10 @@ func (q *Queries) MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg Mov
 const searchItineraryItems = `-- name: SearchItineraryItems :many
 SELECT ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at FROM itinerary_items ii
 JOIN trips t ON t.id = ii.trip_id
-WHERE t.user_id = $1
+WHERE (t.user_id = $1 OR EXISTS (
+    SELECT 1 FROM trip_collaborators tc
+    WHERE tc.trip_id = t.id AND tc.user_id = $1 AND tc.accepted_at IS NOT NULL
+  ))
   AND (ii.title ILIKE '%' || $2 || '%' OR ii.description ILIKE '%' || $2 || '%')
 ORDER BY ii.created_at DESC
 LIMIT $3
@@ -646,6 +599,7 @@ type SearchItineraryItemsParams struct {
 	MaxResults int32       `json:"max_results"`
 }
 
+// Every trip the caller can read, as GetTripByIDOrCollaborator decides it.
 func (q *Queries) SearchItineraryItems(ctx context.Context, arg SearchItineraryItemsParams) ([]ItineraryItem, error) {
 	rows, err := q.db.Query(ctx, searchItineraryItems, arg.UserID, arg.Query, arg.MaxResults)
 	if err != nil {

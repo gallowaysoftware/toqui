@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -79,6 +80,16 @@ func TestMapTripErr(t *testing.T) {
 			wantCode: connect.CodePermissionDenied,
 		},
 		{
+			name:     "ErrTripNotFound → NotFound",
+			err:      trip.ErrTripNotFound,
+			wantCode: connect.CodeNotFound,
+		},
+		{
+			name:     "ErrNotOwner → PermissionDenied",
+			err:      fmt.Errorf("authorize: %w", trip.ErrNotOwner),
+			wantCode: connect.CodePermissionDenied,
+		},
+		{
 			name:     "ErrInvalidStatusTransition → FailedPrecondition",
 			err:      trip.ErrInvalidStatusTransition,
 			wantCode: connect.CodeFailedPrecondition,
@@ -131,6 +142,46 @@ func TestMapTripErr(t *testing.T) {
 				if msg := got.Message(); msg != "an internal error occurred" {
 					t.Errorf("internal error message leaked underlying detail: %q", msg)
 				}
+			}
+		})
+	}
+}
+
+// A stranger learns nothing from a refusal: the answer for a real trip is the
+// one for an id that was never issued, with no database text in either.
+func TestMapTripErr_DenialsCarryNoDetail(t *testing.T) {
+	for err, want := range map[error]string{
+		trip.ErrTripNotFound:     "trip not found",
+		trip.ErrNotOwner:         "only the trip owner can do this",
+		trip.ErrNotOwnerOrEditor: "editor access required",
+	} {
+		got := mapTripErr(context.Background(), "test op", fmt.Errorf("update trip: %w", err))
+		if got.Message() != want {
+			t.Errorf("%v: message = %q, want %q", err, got.Message(), want)
+		}
+	}
+}
+
+func TestWriteTripErr(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantBody   string
+	}{
+		{"a trip the caller cannot see", trip.ErrTripNotFound, http.StatusNotFound, "trip not found"},
+		{"a member who is not the owner", trip.ErrNotOwner, http.StatusForbidden, "owners only"},
+		{"a viewer where an editor is needed", trip.ErrNotOwnerOrEditor, http.StatusForbidden, "owners only"},
+		{"a database failure", errors.New("pq: no rows in result set"), http.StatusInternalServerError, "internal error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			writeTripErr(rec, httptest.NewRequest(http.MethodGet, "/", nil), "test op", tc.err, "owners only")
+			if rec.Code != tc.wantStatus {
+				t.Errorf("status = %d, want %d", rec.Code, tc.wantStatus)
+			}
+			if body := strings.TrimSpace(rec.Body.String()); body != tc.wantBody {
+				t.Errorf("body = %q, want %q", body, tc.wantBody)
 			}
 		})
 	}
