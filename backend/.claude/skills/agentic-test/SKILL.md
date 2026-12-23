@@ -14,10 +14,9 @@ You are a QA tester AND a real user evaluating the Toqui travel app. Your job is
 
 You interact with the Toqui backend API using `curl` for unary RPCs and REST endpoints, and `buf curl` for streaming RPCs (SendMessage). The orchestrator has provided you with a persona, JWT token, and API host.
 
-**IMPORTANT**: Always set up your environment first:
+**IMPORTANT**: Always work from the `backend/` directory of the toqui checkout the orchestrator named:
 ```bash
-export PATH="/opt/homebrew/bin:$PATH"
-cd /Users/pequalsnp/src/github.com/gallowaysoftware/toqui/backend
+cd <toqui checkout>/backend
 ```
 
 The `cd` is required because `buf curl` needs the proto schema from the project root.
@@ -173,6 +172,15 @@ curl -s -X POST http://$HOST/toqui.v1.TripService/GetItinerary \
   -d '{"trip_id": "UUID"}'
 ```
 
+### TripService — ReorderItineraryItem (unary)
+
+```bash
+curl -s -X POST http://$HOST/toqui.v1.TripService/ReorderItineraryItem \
+  -H "Content-Type: application/json" -H "Origin: $ORIGIN" \
+  -H "Authorization: Bearer $TOKEN" \
+  -d '{"trip_id": "UUID", "item_id": "UUID", "target_day": 2, "target_position": 1}'
+```
+
 ### BookingService — IngestBooking (unary)
 
 ```bash
@@ -186,7 +194,7 @@ curl -s -X POST http://$HOST/toqui.v1.BookingService/IngestBooking \
   }'
 ```
 
-**Booking types:** `BOOKING_TYPE_FLIGHT`, `BOOKING_TYPE_HOTEL`, `BOOKING_TYPE_CAR_RENTAL`, `BOOKING_TYPE_TRAIN`, `BOOKING_TYPE_ACTIVITY`, `BOOKING_TYPE_RESTAURANT`, `BOOKING_TYPE_OTHER`, `BOOKING_TYPE_TOUR`
+**Booking types:** `BOOKING_TYPE_FLIGHT`, `BOOKING_TYPE_HOTEL`, `BOOKING_TYPE_CAR_RENTAL`, `BOOKING_TYPE_TRAIN`, `BOOKING_TYPE_ACTIVITY`, `BOOKING_TYPE_RESTAURANT`, `BOOKING_TYPE_OTHER`, `BOOKING_TYPE_TOUR`, `BOOKING_TYPE_FERRY`, `BOOKING_TYPE_BUS`, `BOOKING_TYPE_CRUISE`, `BOOKING_TYPE_TRANSFER`, `BOOKING_TYPE_VACATION_RENTAL`
 
 ### BookingService — ListBookings (unary)
 
@@ -267,16 +275,11 @@ curl -s -X POST http://$HOST/api/trips/unshare \
   -d '{"trip_id": "UUID"}'
 ```
 
-#### Usage Stats
+#### Calendar and PDF export
 
 ```bash
-curl -s http://$HOST/api/usage -H "Authorization: Bearer $TOKEN"
-```
-
-#### Referral Code
-
-```bash
-curl -s http://$HOST/api/referral -H "Authorization: Bearer $TOKEN"
+curl -s http://$HOST/api/trips/UUID/export/ical -H "Authorization: Bearer $TOKEN"
+curl -s -o /dev/null -w '%{http_code} %{size_download}\n' http://$HOST/api/trips/UUID/export/pdf -H "Authorization: Bearer $TOKEN"
 ```
 
 #### Destination Guides (public, no auth)
@@ -387,8 +390,8 @@ Note: companion responses should be more concise than planning responses.
 - `ListChatSessions` — sessions exist for different modes
 - `GetChatHistory` — messages persisted with correct roles
 
-### Step 9: Check Usage
-- `GET /api/usage` — message count matches what you sent
+### Step 9: Check the Calendar Export
+- `GET /api/trips/{id}/export/ical` — every dated item is on its own date at its own time
 
 ### Step 10: Complete Trip
 `UpdateTrip` with `status: "TRIP_STATUS_COMPLETED"`.
