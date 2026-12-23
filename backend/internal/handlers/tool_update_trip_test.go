@@ -3,7 +3,14 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 func TestUpdateTripTool_Definition(t *testing.T) {
@@ -144,5 +151,116 @@ func TestUpdateTripArgs_ParseAllFields(t *testing.T) {
 	}
 	if len(args.DestinationCountries) != 3 {
 		t.Errorf("expected 3 countries, got %d", len(args.DestinationCountries))
+	}
+}
+
+func TestUpdateTripTool_Execute_RefusesBadDatesBeforeSaving(t *testing.T) {
+	// A nil trip service: a refusal that came after the save would panic.
+	tool := NewUpdateTripTool(nil, [16]byte{}, [16]byte{}, nil)
+	tests := []struct {
+		name, args, wantError string
+	}{
+		{"start is prose", `{"start_date":"next Friday"}`, "invalid_start_date"},
+		{"end is not a calendar day", `{"end_date":"2027-02-30"}`, "invalid_end_date"},
+		{"end before start", `{"start_date":"2026-12-24","end_date":"2026-12-23"}`, "end_before_start"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			raw, err := tool.Execute(context.Background(), json.RawMessage(tt.args))
+			if err != nil {
+				t.Fatalf("Execute: %v", err)
+			}
+			var result map[string]string
+			if err := json.Unmarshal(raw, &result); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			if result["error"] != tt.wantError {
+				t.Errorf("error = %q, want %q", result["error"], tt.wantError)
+			}
+		})
+	}
+}
+
+// stubTripUpdater holds one trip and applies update_trip's dates to it the way
+// the UpdateTrip query does: a date that is not sent is kept.
+type stubTripUpdater struct {
+	trip  dbgen.Trip
+	calls int
+}
+
+func (s *stubTripUpdater) Update(_ context.Context, _, _ uuid.UUID, title, _, _ string, startDate, endDate *time.Time, _ *int64, _, _, _, _ string) (*dbgen.Trip, error) {
+	s.calls++
+	if title != "" {
+		s.trip.Title = title
+	}
+	if startDate != nil {
+		s.trip.StartDate = pgtype.Date{Time: *startDate, Valid: true}
+	}
+	if endDate != nil {
+		s.trip.EndDate = pgtype.Date{Time: *endDate, Valid: true}
+	}
+	updated := s.trip
+	return &updated, nil
+}
+
+func (s *stubTripUpdater) SetDestinations(context.Context, uuid.UUID, uuid.UUID, []string) error {
+	return nil
+}
+
+func runUpdateTrip(t *testing.T, svc *stubTripUpdater, args string) map[string]string {
+	t.Helper()
+	tool := &UpdateTripTool{tripSvc: svc, tripID: svc.trip.ID, userID: uuid.New()}
+	raw, err := tool.Execute(context.Background(), json.RawMessage(args))
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	var result map[string]string
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("result is not a flat JSON object: %v\n%s", err, raw)
+	}
+	return result
+}
+
+func TestUpdateTripTool_MovingTheDatesSaysTheNewDaysReplaceThePrompts(t *testing.T) {
+	svc := &stubTripUpdater{trip: dbgen.Trip{ID: uuid.New(), Title: "Mexico", StartDate: pgDay(t, "2027-03-13"), EndDate: pgDay(t, "2027-03-21")}}
+
+	// Only the end is sent: the table still starts from the stored start.
+	result := runUpdateTrip(t, svc, `{"end_date":"2027-03-15"}`)
+	if rows := dayRows(result["trip_days"]); len(rows) != 3 || rows[0] != "Day 1: Sat Mar 13 2027" || rows[2] != "Day 3: Mon Mar 15 2027" {
+		t.Errorf("trip_days rows = %q, want the three days from Sat Mar 13 2027", rows)
+	}
+	want := `Trip updated successfully. The trip's dates changed: for the rest of this turn trip_days in this result replaces the "Trip days" list and the day labels on the existing itinerary in your instructions, which show the dates as they were before.`
+	if result["message"] != want {
+		t.Errorf("message = %q\nwant      %q", result["message"], want)
+	}
+
+	result = runUpdateTrip(t, svc, `{"start_date":"2027-03-14"}`)
+	if rows := dayRows(result["trip_days"]); len(rows) != 2 || rows[0] != "Day 1: Sun Mar 14 2027" {
+		t.Errorf("trip_days rows = %q, want the two days from Sun Mar 14 2027", rows)
+	}
+	if !strings.Contains(result["message"], "replaces the \"Trip days\" list") {
+		t.Errorf("message = %q, want the note that these days replace the prompt's", result["message"])
+	}
+}
+
+func TestUpdateTripTool_ARenameLeavesThePromptsDaysStanding(t *testing.T) {
+	svc := &stubTripUpdater{trip: dbgen.Trip{ID: uuid.New(), Title: "Mexico", StartDate: pgDay(t, "2027-03-13"), EndDate: pgDay(t, "2027-03-21")}}
+	result := runUpdateTrip(t, svc, `{"title":"Mexico Family Week"}`)
+	if svc.calls != 1 || result["title"] != "Mexico Family Week" {
+		t.Fatalf("rename did not go through: %v", result)
+	}
+	if _, ok := result["trip_days"]; ok {
+		t.Errorf("a rename returned a day table, which tells the model the dates moved: %v", result)
+	}
+	if result["message"] != "Trip updated successfully." {
+		t.Errorf("message = %q", result["message"])
+	}
+}
+
+func TestUpdateTripTool_RefusesATripLongerThanTenYears(t *testing.T) {
+	svc := &stubTripUpdater{trip: dbgen.Trip{ID: uuid.New()}}
+	result := runUpdateTrip(t, svc, `{"start_date":"2027-03-13","end_date":"2207-03-21"}`)
+	if result["error"] != "trip_too_long" || svc.calls != 0 {
+		t.Errorf("result = %v after %d saves, want a trip_too_long refusal and no save", result, svc.calls)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
@@ -198,7 +199,7 @@ func (h *BundleHandler) HandleBundle(w http.ResponseWriter, r *http.Request) {
 			coordsMap[c.ID] = c
 		}
 	}
-	itinerary := buildBundleItinerary(items, coordsMap)
+	itinerary := buildBundleItinerary(t.StartDate, items, coordsMap)
 
 	// Bookings.
 	var bookings []bundleBooking
@@ -419,7 +420,7 @@ func buildBundleTripInfo(t *dbgen.Trip, themes []string) *bundleTripInfo {
 }
 
 // buildBundleItinerary groups itinerary items into days for the bundle.
-func buildBundleItinerary(items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]trip.ItineraryItemCoords) []bundleDay {
+func buildBundleItinerary(start pgtype.Date, items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]trip.ItineraryItemCoords) []bundleDay {
 	dayMap := make(map[int32]*bundleDay)
 	var dayOrder []int32
 
@@ -432,7 +433,7 @@ func buildBundleItinerary(items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]t
 		day, ok := dayMap[dayNum]
 		if !ok {
 			summary := ""
-			date := ""
+			date := tripDayDate(start, dayNum)
 			if len(item.Metadata) > 0 {
 				var md map[string]json.RawMessage
 				if err := json.Unmarshal(item.Metadata, &md); err == nil {
@@ -444,7 +445,7 @@ func buildBundleItinerary(items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]t
 					}
 					if raw, ok := md["day_date"]; ok {
 						var v string
-						if json.Unmarshal(raw, &v) == nil {
+						if json.Unmarshal(raw, &v) == nil && !start.Valid {
 							date = v
 						}
 					}

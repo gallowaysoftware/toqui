@@ -10,15 +10,21 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
+
+type tripUpdater interface {
+	Update(ctx context.Context, userID, tripID uuid.UUID, title, description, status string, startDate, endDate *time.Time, budgetCents *int64, currency, notes, coverImageURL, timezone string) (*dbgen.Trip, error)
+	SetDestinations(ctx context.Context, userID, tripID uuid.UUID, countryCodes []string) error
+}
 
 // UpdateTripTool is a chat tool that lets the AI modify a trip's title,
 // description, or destination countries through conversation. It's injected
 // into planning and companion modes so the AI can say "Let me update that
 // for you" when the user wants to change trip details.
 type UpdateTripTool struct {
-	tripSvc   *trip.Service
+	tripSvc   tripUpdater
 	tripID    uuid.UUID
 	userID    uuid.UUID
 	onUpdated func(tripID, title, description string, countries []string)
@@ -31,6 +37,8 @@ type updateTripArgs struct {
 	StartDate            string   `json:"start_date"`
 	EndDate              string   `json:"end_date"`
 }
+
+const tripDaysSupersede = `The trip's dates changed: for the rest of this turn trip_days in this result replaces the "Trip days" list and the day labels on the existing itinerary in your instructions, which show the dates as they were before.`
 
 func NewUpdateTripTool(
 	tripSvc *trip.Service,
@@ -93,27 +101,9 @@ func (t *UpdateTripTool) Execute(ctx context.Context, args json.RawMessage) (jso
 		})
 	}
 
-	// Parse dates if provided.
-	var startDate, endDate *time.Time
-	if params.StartDate != "" {
-		t, err := time.Parse("2006-01-02", params.StartDate)
-		if err != nil {
-			return json.Marshal(map[string]string{
-				"error":   "invalid_start_date",
-				"message": fmt.Sprintf("start_date must be in YYYY-MM-DD format, got: %s", params.StartDate),
-			})
-		}
-		startDate = &t
-	}
-	if params.EndDate != "" {
-		t, err := time.Parse("2006-01-02", params.EndDate)
-		if err != nil {
-			return json.Marshal(map[string]string{
-				"error":   "invalid_end_date",
-				"message": fmt.Sprintf("end_date must be in YYYY-MM-DD format, got: %s", params.EndDate),
-			})
-		}
-		endDate = &t
+	startDate, endDate, problem := parseTripDateArgs(params.StartDate, params.EndDate)
+	if problem != nil {
+		return json.Marshal(problem)
 	}
 
 	// Update title/description/dates via the trip service. The Update method
@@ -156,10 +146,17 @@ func (t *UpdateTripTool) Execute(ctx context.Context, args json.RawMessage) (jso
 		result["destination_countries"] = params.DestinationCountries
 	}
 	if updated.StartDate.Valid {
-		result["start_date"] = updated.StartDate.Time.Format("2006-01-02")
+		result["start_date"] = updated.StartDate.Time.Format(dateFormatISO)
 	}
 	if updated.EndDate.Valid {
-		result["end_date"] = updated.EndDate.Time.Format("2006-01-02")
+		result["end_date"] = updated.EndDate.Time.Format(dateFormatISO)
+	}
+	// The system prompt is not rebuilt inside a turn, so after the dates move
+	// the model holds the old day table beside this one and has to be told
+	// which to believe.
+	if startDate != nil || endDate != nil {
+		result["trip_days"] = tripCalendar(dateOrNil(updated.StartDate), dateOrNil(updated.EndDate))
+		result["message"] = "Trip updated successfully. " + tripDaysSupersede
 	}
 	return json.Marshal(result)
 }

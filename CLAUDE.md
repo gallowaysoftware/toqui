@@ -356,7 +356,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | Hook | Transport | Purpose |
 |------|-----------|---------|
 | `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService |
-| `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches |
+| `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches. Sends the device's IANA time zone with each message (`deviceTimeZone`), which the server uses only to tell the assistant the traveler's date. Refreshes the trip, its plan and the trip list when the chat changes the trip (`update_trip`, `tripUpdated`) |
 | `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text (also refreshes the plan), delete |
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |

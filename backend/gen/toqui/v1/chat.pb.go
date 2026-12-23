@@ -88,7 +88,11 @@ type SendMessageRequest struct {
 	// Optional: override the active persona for this message
 	PersonaId string `protobuf:"bytes,6,opt,name=persona_id,json=personaId,proto3" json:"persona_id,omitempty"`
 	// Optional: file attachments (images, PDFs, text files)
-	Attachments   []*Attachment `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	Attachments []*Attachment `protobuf:"bytes,7,rep,name=attachments,proto3" json:"attachments,omitempty"`
+	// Optional: the IANA time zone of the device (e.g. "America/Halifax"), so
+	// that "today" in the prompt is the traveler's date, not the server's.
+	// Used for this message only; never stored or logged.
+	TimeZone      string `protobuf:"bytes,8,opt,name=time_zone,json=timeZone,proto3" json:"time_zone,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -170,6 +174,13 @@ func (x *SendMessageRequest) GetAttachments() []*Attachment {
 		return x.Attachments
 	}
 	return nil
+}
+
+func (x *SendMessageRequest) GetTimeZone() string {
+	if x != nil {
+		return x.TimeZone
+	}
+	return ""
 }
 
 type Attachment struct {
@@ -1416,7 +1427,7 @@ var File_toqui_v1_chat_proto protoreflect.FileDescriptor
 
 const file_toqui_v1_chat_proto_rawDesc = "" +
 	"\n" +
-	"\x13toqui/v1/chat.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\x1a\x16toqui/v1/persona.proto\x1a\x13toqui/v1/trip.proto\"\xc2\x02\n" +
+	"\x13toqui/v1/chat.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\x1a\x16toqui/v1/persona.proto\x1a\x13toqui/v1/trip.proto\"\xe8\x02\n" +
 	"\x12SendMessageRequest\x12*\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tB\v\xbaH\b\xd8\x01\x01r\x03\xb0\x01\x01R\tsessionId\x12$\n" +
@@ -1427,7 +1438,8 @@ const file_toqui_v1_chat_proto_rawDesc = "" +
 	"\ruser_location\x18\x05 \x01(\v2\x10.toqui.v1.LatLngR\fuserLocation\x12\x1d\n" +
 	"\n" +
 	"persona_id\x18\x06 \x01(\tR\tpersonaId\x126\n" +
-	"\vattachments\x18\a \x03(\v2\x14.toqui.v1.AttachmentR\vattachments\"z\n" +
+	"\vattachments\x18\a \x03(\v2\x14.toqui.v1.AttachmentR\vattachments\x12$\n" +
+	"\ttime_zone\x18\b \x01(\tB\a\xbaH\x04r\x02\x18@R\btimeZone\"z\n" +
 	"\n" +
 	"Attachment\x12\x1a\n" +
 	"\bfilename\x18\x01 \x01(\tR\bfilename\x12\x1d\n" +

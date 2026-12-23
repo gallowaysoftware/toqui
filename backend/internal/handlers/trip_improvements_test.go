@@ -165,7 +165,7 @@ func TestItineraryItemToProto_AllFields(t *testing.T) {
 		},
 	}
 
-	itin := itineraryToProto("test-trip", items, nil)
+	itin := itineraryToProto(&dbgen.Trip{}, items, nil)
 	if len(itin.Days) != 1 {
 		t.Fatalf("expected 1 day, got %d", len(itin.Days))
 	}
@@ -190,7 +190,7 @@ func TestItineraryToProto_Timezone(t *testing.T) {
 		{ID: uuid.New(), DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Timezone: pgtype.Text{String: "America/Cancun", Valid: true}},
 		{ID: uuid.New(), DayNumber: pgtype.Int4{Int32: 1, Valid: true}},
 	}
-	got := itineraryToProto("trip", items, nil).Days[0].Items
+	got := itineraryToProto(&dbgen.Trip{}, items, nil).Days[0].Items
 	if got[0].Timezone != "America/Cancun" || got[1].Timezone != "" {
 		t.Errorf("timezones = %q and %q, want America/Cancun and empty", got[0].Timezone, got[1].Timezone)
 	}

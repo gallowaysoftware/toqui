@@ -370,6 +370,65 @@ describe("useChat", () => {
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trip", "trip-1"] });
     });
 
+    it("refreshes the trip, its plan and the trip list when update_trip has run", async () => {
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("toolCall", { toolName: "update_trip", inputJson: "{}" }),
+          evt("toolResult", {
+            toolName: "update_trip",
+            resultJson: JSON.stringify({ start_date: "2026-12-23", end_date: "2026-12-25" }),
+          }),
+          evt("messageComplete", { fullContent: "Dates saved.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+
+      const { result } = renderHook(() => useChat("trip-1", "companion"));
+
+      await act(async () => {
+        await result.current.sendMessage("I'm here till the 25th");
+      });
+
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trip", "trip-1"] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["itinerary", "trip-1"] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trips"] });
+    });
+
+    it("refreshes the trip a tripUpdated event names", async () => {
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("tripUpdated", { trip: { id: "trip-9", title: "Lisbon", description: "" } }),
+          evt("messageComplete", { fullContent: "Done.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+
+      await act(async () => {
+        await result.current.sendMessage("call it Lisbon");
+      });
+
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trip", "trip-9"] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["itinerary", "trip-9"] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trips"] });
+    });
+
+    it("leaves the trip alone when a tool that cannot change it has run", async () => {
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("toolResult", { toolName: "get_weather", resultJson: "{}" }),
+          evt("messageComplete", { fullContent: "Sunny.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+
+      await act(async () => {
+        await result.current.sendMessage("weather?");
+      });
+
+      expect(mockInvalidateQueries).not.toHaveBeenCalled();
+    });
+
     it("does not invalidate cache for non-itinerary tool results", async () => {
       mockSendMessage.mockReturnValue(
         streamEvents([
@@ -1100,6 +1159,44 @@ describe("useChat", () => {
         await second;
       });
       expect(result.current.isStreaming).toBe(false);
+    });
+  });
+
+  describe("the device's time zone", () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    async function zoneSent(): Promise<unknown> {
+      mockSendMessage.mockReturnValue(streamEvents([]));
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+      await act(async () => {
+        await result.current.sendMessage("I land tonight");
+      });
+      return mockSendMessage.mock.calls[0][0].timeZone;
+    }
+
+    function zoneReportedAs(timeZone: string | undefined) {
+      vi.spyOn(Intl, "DateTimeFormat").mockReturnValue({
+        resolvedOptions: () => ({ timeZone }),
+      } as unknown as Intl.DateTimeFormat);
+    }
+
+    it("goes with every message, so the assistant's today is the traveler's", async () => {
+      zoneReportedAs("America/Halifax");
+      expect(await zoneSent()).toBe("America/Halifax");
+    });
+
+    it("is sent empty where the runtime reports none", async () => {
+      zoneReportedAs(undefined);
+      expect(await zoneSent()).toBe("");
+    });
+
+    it("is sent empty where asking for it throws", async () => {
+      vi.spyOn(Intl, "DateTimeFormat").mockImplementation(() => {
+        throw new RangeError("no Intl data");
+      });
+      expect(await zoneSent()).toBe("");
     });
   });
 

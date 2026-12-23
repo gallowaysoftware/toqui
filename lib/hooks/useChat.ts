@@ -8,6 +8,19 @@ import { ChatService, ChatMode } from "@gen/toqui/v1/chat_pb";
 import type { ChatMessage as ProtoChatMessage } from "@gen/toqui/v1/chat_pb";
 import type { Persona } from "@gen/toqui/v1/persona_pb";
 
+/**
+ * The device's IANA zone, which is what makes the assistant's "today" the
+ * traveler's date. Empty where the runtime gives none: the server then says
+ * its date may be a day off.
+ */
+export function deviceTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone ?? "";
+  } catch {
+    return "";
+  }
+}
+
 export interface PersonaIntroData {
   name: string;
   specialties: string[];
@@ -370,6 +383,14 @@ export function useChat(
       setSelectedTrip(null);
       streamingMessageIdRef.current = null;
 
+      // The chat can rename a trip and move its dates, and each day's date follows the start date.
+      const refreshTrip = (id: string | undefined) => {
+        if (!id) return;
+        void queryClient.invalidateQueries({ queryKey: ["trip", id] });
+        void queryClient.invalidateQueries({ queryKey: ["itinerary", id] });
+        void queryClient.invalidateQueries({ queryKey: ["trips"] });
+      };
+
       try {
         const client = createClient(ChatService, transport);
         let fullText = "";
@@ -387,6 +408,7 @@ export function useChat(
           content,
           mode: modeToProto[mode] ?? ChatMode.SELECTION,
           attachments: protoAttachments,
+          timeZone: deviceTimeZone(),
         }, { signal: controller.signal })) {
           // What still arrives after a reset belongs to the conversation before it.
           if (conversationRef.current !== conversation) return;
@@ -454,8 +476,12 @@ export function useChat(
                 }
                 geocodeTimersRef.current = timers;
               }
+              if (toolResult.toolName === "update_trip") refreshTrip(tripId);
               break;
             }
+            case "tripUpdated":
+              refreshTrip(resp.event.value.trip?.id || tripId);
+              break;
             case "tripCreated": {
               const trip = resp.event.value.trip;
               if (trip) {

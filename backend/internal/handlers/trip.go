@@ -334,7 +334,8 @@ func (h *TripHandler) GetItinerary(ctx context.Context, req *connect.Request[toq
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer); err != nil {
+	t, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer)
+	if err != nil {
 		return nil, mapTripErr(ctx, "authorize itinerary read", err)
 	}
 
@@ -359,7 +360,7 @@ func (h *TripHandler) GetItinerary(ctx context.Context, req *connect.Request[toq
 	}
 
 	return connect.NewResponse(&toquiv1.GetItineraryResponse{
-		Itinerary: itineraryToProto(req.Msg.TripId, items, coordsMap),
+		Itinerary: itineraryToProto(t, items, coordsMap),
 	}), nil
 }
 
@@ -376,7 +377,8 @@ func (h *TripHandler) UpdateItinerary(ctx context.Context, req *connect.Request[
 
 	// Access check — trip owners and editor-role collaborators can rewrite
 	// itineraries. Viewers and non-collaborators are rejected (#263).
-	if _, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID); err != nil {
+	t, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trip not found"))
 		}
@@ -432,7 +434,7 @@ func (h *TripHandler) UpdateItinerary(ctx context.Context, req *connect.Request[
 		return nil, internalError(ctx, "reload itinerary", err)
 	}
 	return connect.NewResponse(&toquiv1.UpdateItineraryResponse{
-		Itinerary: itineraryToProto(req.Msg.TripId, items, nil),
+		Itinerary: itineraryToProto(t, items, nil),
 	}), nil
 }
 
@@ -603,7 +605,11 @@ func stringToTripStatus(s string) toquiv1.TripStatus {
 
 // itineraryToProto converts DB itinerary items to the proto representation.
 // coordsMap maps item IDs to their geocoded coordinates (may be nil or empty).
-func itineraryToProto(tripID string, items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]trip.ItineraryItemCoords) *toquiv1.Itinerary {
+// A day's date is the trip's start date plus its day number minus one, the
+// rule the web client applies (lib/tripDays.ts); only a trip without a start
+// date falls back to the date UpdateItinerary stored with the day's items.
+func itineraryToProto(t *dbgen.Trip, items []dbgen.ItineraryItem, coordsMap map[uuid.UUID]trip.ItineraryItemCoords) *toquiv1.Itinerary {
+	start := t.StartDate
 	dayMap := make(map[int32]*toquiv1.ItineraryDay)
 
 	for _, item := range items {
@@ -630,7 +636,7 @@ func itineraryToProto(tripID string, items []dbgen.ItineraryItem, coordsMap map[
 			if dayNum == 0 {
 				summary = "Unscheduled"
 			}
-			date := ""
+			date := tripDayDate(start, dayNum)
 			if len(item.Metadata) > 0 {
 				var md map[string]json.RawMessage
 				if err := json.Unmarshal(item.Metadata, &md); err == nil {
@@ -642,14 +648,14 @@ func itineraryToProto(tripID string, items []dbgen.ItineraryItem, coordsMap map[
 					}
 					if raw, ok := md["day_date"]; ok {
 						var v string
-						if json.Unmarshal(raw, &v) == nil && v != "" {
+						if json.Unmarshal(raw, &v) == nil && v != "" && !start.Valid {
 							date = v
 						}
 					}
 				}
 			}
 			day = &toquiv1.ItineraryDay{
-				Id:        uuid.New().String(),
+				Id:        itineraryDayID(t.ID, dayNum),
 				DayNumber: dayNum,
 				Summary:   summary,
 				Date:      date,
@@ -704,7 +710,7 @@ func itineraryToProto(tripID string, items []dbgen.ItineraryItem, coordsMap map[
 	})
 
 	return &toquiv1.Itinerary{
-		TripId: tripID,
+		TripId: t.ID.String(),
 		Days:   days,
 	}
 }

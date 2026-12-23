@@ -8,13 +8,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
+
+type tripGetter interface {
+	GetByID(ctx context.Context, userID, tripID uuid.UUID) (*dbgen.Trip, error)
+}
 
 // SelectTripTool lets the AI select an existing trip when the user describes one vaguely.
 // The trip list is in the system prompt — the AI matches intent to a trip_id and calls this tool.
 type SelectTripTool struct {
-	tripSvc    *trip.Service
+	tripSvc    tripGetter
 	userID     uuid.UUID
 	onSelected func(tripID, title, description string)
 }
@@ -74,5 +79,12 @@ func (t *SelectTripTool) Execute(ctx context.Context, args json.RawMessage) (jso
 		"status":  tr.Status,
 		"message": "Trip selected. The user will be taken to this trip's planning chat.",
 	}
+	if tr.StartDate.Valid {
+		result["start_date"] = tr.StartDate.Time.Format(dateFormatISO)
+	}
+	if tr.EndDate.Valid {
+		result["end_date"] = tr.EndDate.Time.Format(dateFormatISO)
+	}
+	result["trip_days"] = tripCalendar(dateOrNil(tr.StartDate), dateOrNil(tr.EndDate))
 	return json.Marshal(result)
 }

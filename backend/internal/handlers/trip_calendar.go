@@ -1,0 +1,168 @@
+package handlers
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
+)
+
+const (
+	dateFormatISO = "2006-01-02"
+	// dateFormatToday carries the weekday so that "next Friday" can be read
+	// against it.
+	dateFormatToday = "Monday, " + dateFormatLong
+	// dateFormatDay is the layout bookingWhen gives a booking's date, so a
+	// booking can be matched to its row of the day table as text.
+	dateFormatDay = "Mon Jan 2 2006"
+
+	// maxListedTripDays bounds the day table: a month covers nearly every
+	// trip, and a year-long one must not cost a line of prompt per day.
+	maxListedTripDays = 31
+	// openEndedTripDays is how many days are listed when the trip has no end
+	// date to stop at: one of each weekday.
+	openEndedTripDays = 7
+
+	// maxTripYears is the longest trip a chat tool will save. Nothing else in
+	// the codebase bounds a trip's length; this keeps a mistyped year out.
+	maxTripYears = 10
+)
+
+// localDateUnknown follows today's date whenever it is not known to be the
+// traveler's own.
+const localDateUnknown = "the traveler's local date may differ by a day"
+
+// todayLine states today's date for the prompt. deviceZone is what the
+// traveler's device reported and tripZone what the trip row holds; neither is
+// trusted to be a zone, and only a name that loaded is ever written out.
+func todayLine(now time.Time, deviceZone, tripZone string) string {
+	if loc, ok := booking.LoadZone(deviceZone); ok {
+		return fmt.Sprintf("Today's date is %s.", now.In(loc).Format(dateFormatToday))
+	}
+	if loc, ok := booking.LoadZone(tripZone); ok {
+		return fmt.Sprintf("Today's date in the trip's time zone (%s) is %s; %s.", loc, now.In(loc).Format(dateFormatToday), localDateUnknown)
+	}
+	return fmt.Sprintf("Today's date in UTC is %s; %s.", now.UTC().Format(dateFormatToday), localDateUnknown)
+}
+
+// itineraryDayNamespace is fixed for good: day ids are derived from it, and
+// changing it changes every id a client has seen.
+var itineraryDayNamespace = uuid.MustParse("6f0c1a52-8f1e-4d0b-9a57-3f6f2f1f4c9e")
+
+// itineraryDayID is the same for the same trip day on every read. Days are
+// not rows, so there is no stored id to return.
+func itineraryDayID(tripID uuid.UUID, dayNumber int32) string {
+	return uuid.NewSHA1(itineraryDayNamespace, fmt.Appendf(nil, "%s/%d", tripID, dayNumber)).String()
+}
+
+// tripDayDate is the ISO date of a trip day, or "" when the trip has no start
+// date, the day is not a numbered one, or the date cannot be written as ISO.
+func tripDayDate(start pgtype.Date, dayNumber int32) string {
+	if !start.Valid || dayNumber < 1 {
+		return ""
+	}
+	day := start.Time.AddDate(0, 0, int(dayNumber)-1)
+	if day.Year() > 9999 {
+		return ""
+	}
+	return day.Format(dateFormatISO)
+}
+
+func dateOrNil(d pgtype.Date) *time.Time {
+	if !d.Valid {
+		return nil
+	}
+	return &d.Time
+}
+
+// A non-nil problem is the tool result to return in place of doing the work.
+func parseTripDateArgs(startDate, endDate string) (start, end *time.Time, problem map[string]string) {
+	if startDate != "" {
+		parsed, err := time.Parse(dateFormatISO, startDate)
+		if err != nil {
+			return nil, nil, map[string]string{
+				"error":   "invalid_start_date",
+				"message": fmt.Sprintf("start_date must be in YYYY-MM-DD format, got: %s", startDate),
+			}
+		}
+		start = &parsed
+	}
+	if endDate != "" {
+		parsed, err := time.Parse(dateFormatISO, endDate)
+		if err != nil {
+			return nil, nil, map[string]string{
+				"error":   "invalid_end_date",
+				"message": fmt.Sprintf("end_date must be in YYYY-MM-DD format, got: %s", endDate),
+			}
+		}
+		end = &parsed
+	}
+	if start != nil && end != nil && end.Before(*start) {
+		return nil, nil, map[string]string{
+			"error":   "end_before_start",
+			"message": fmt.Sprintf("end_date (%s) cannot be before start_date (%s). Nothing was saved.", endDate, startDate),
+		}
+	}
+	if start != nil && end != nil && end.After(start.AddDate(maxTripYears, 0, 0)) {
+		return nil, nil, map[string]string{
+			"error":   "trip_too_long",
+			"message": fmt.Sprintf("A trip cannot run longer than %d years: check the year of start_date (%s) and end_date (%s). Nothing was saved.", maxTripYears, startDate, endDate),
+		}
+	}
+	return start, end, nil
+}
+
+// tripDays counts the days of a trip, both ends included. Zero when either
+// date is missing or the end is before the start.
+func tripDays(start, end *time.Time) int {
+	if start == nil || end == nil || end.Before(*start) {
+		return 0
+	}
+	// Not end.Sub: a time.Duration overflows past about 292 years, and a trip
+	// saved through the API can span more.
+	return int((end.Unix()-start.Unix())/86400) + 1
+}
+
+func tripDayLabel(start time.Time, dayNumber int) string {
+	return start.AddDate(0, 0, dayNumber-1).Format(dateFormatDay)
+}
+
+// tripCalendar says which calendar date each day number is, as a table the
+// model can read a date or a weekday off instead of counting. It is built from
+// the trip's own dates alone: the server's clock and zone say nothing about
+// where the traveler is.
+func tripCalendar(start, end *time.Time) string {
+	if start == nil {
+		if end == nil {
+			return "Travel dates: none yet. Day numbers are provisional: Day 1 is the first day of the trip, whenever that turns out to be."
+		}
+		return "The trip has an end date but no start date, so day numbers are provisional: Day 1 is the first day of the trip, whenever that turns out to be."
+	}
+
+	total := tripDays(start, end)
+	listed := min(total, maxListedTripDays)
+	if total == 0 {
+		listed = openEndedTripDays
+	}
+
+	var sb strings.Builder
+	sb.WriteString("Trip days (to turn a date or a weekday into a day_number, read it off this list; do not count it out yourself):\n")
+	for day := 1; day <= listed; day++ {
+		fmt.Fprintf(&sb, "  Day %d: %s\n", day, tripDayLabel(*start, day))
+	}
+	switch {
+	case total == listed+1:
+		fmt.Fprintf(&sb, "  Day %d, the last day, is not listed: it is %s.", total, tripDayLabel(*start, total))
+	case total > listed:
+		fmt.Fprintf(&sb, "  Days %d to %d are not listed: each is one day after the day before it, and the last, Day %d, is %s.", listed+1, total, total, tripDayLabel(*start, total))
+	case total == 0 && end != nil:
+		fmt.Fprintf(&sb, "  The end date on record (%s) is before the start date, so only the first week is listed: each later day is one day after the day before it.", end.Format(dateFormatDay))
+	case total == 0:
+		sb.WriteString("  The trip has no end date yet, so only the first week is listed: each later day is one day after the day before it.")
+	}
+	return strings.TrimRight(sb.String(), "\n")
+}

@@ -3,14 +3,18 @@ package handlers
 import (
 	"strings"
 	"testing"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/trip"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // A viewer is given no write tools, so their prompt must not tell the model
 // to use them, in planning or on an active trip.
 func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 	for _, status := range []string{"planning", "active"} {
-		viewer := buildTripContext("Rome", "", "IT", nil, "", "", status, nil, nil, nil, 1, nil, "", true)
-		editor := buildTripContext("Rome", "", "IT", nil, "", "", status, nil, nil, nil, 1, nil, "", false)
+		viewer := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", trip.RoleViewer)
+		editor := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", trip.RoleEditor)
 
 		for _, want := range []string{"VIEW-ONLY ACCESS", "can read the plan but cannot change it", "owner or an editor"} {
 			if !strings.Contains(viewer, want) {
