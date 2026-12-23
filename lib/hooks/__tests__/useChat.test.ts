@@ -370,6 +370,67 @@ describe("useChat", () => {
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trip", "trip-1"] });
     });
 
+    it.each(["delete_itinerary_items", "move_itinerary_items", "moveItineraryItems", "delete-itinerary-items"])(
+      "invalidates the itinerary cache on a %s toolResult",
+      async (toolName) => {
+        mockSendMessage.mockReturnValue(
+          streamEvents([
+            evt("toolCall", { toolName, inputJson: "{}" }),
+            evt("toolResult", { toolName, resultJson: JSON.stringify({ moved_count: 1 }) }),
+            evt("messageComplete", { fullContent: "Done.", messageId: "m1", sessionId: "s1" }),
+          ]),
+        );
+
+        const { result } = renderHook(() => useChat("trip-1", "planning"));
+
+        await act(async () => {
+          await result.current.sendMessage("move the hike to day 7");
+        });
+
+        expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["itinerary", "trip-1"] });
+        expect(mockInvalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["trip", "trip-1"] });
+      },
+    );
+
+    it.each([
+      ["createItineraryItems", ["trip", "trip-1"]],
+      ["updateTrip", ["trips"]],
+    ])("takes the model's own spelling of a tool name: %s", async (toolName, queryKey) => {
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("toolResult", { toolName, resultJson: "{}" }),
+          evt("messageComplete", { fullContent: "Done.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+
+      await act(async () => {
+        await result.current.sendMessage("add a hike");
+      });
+
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["itinerary", "trip-1"] });
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey });
+    });
+
+    it("leaves the itinerary cache alone on a toolResult that does not change the plan", async () => {
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("toolCall", { toolName: "get_weather", inputJson: "{}" }),
+          evt("toolResult", { toolName: "get_weather", resultJson: "{}" }),
+          evt("messageComplete", { fullContent: "Sunny.", messageId: "m1", sessionId: "s1" }),
+        ]),
+      );
+
+      const { result } = renderHook(() => useChat("trip-1", "planning"));
+
+      await act(async () => {
+        await result.current.sendMessage("weather?");
+      });
+
+      expect(mockInvalidateQueries).not.toHaveBeenCalledWith({ queryKey: ["itinerary", "trip-1"] });
+    });
+
     it("refreshes the trip, its plan and the trip list when update_trip has run", async () => {
       mockSendMessage.mockReturnValue(
         streamEvents([

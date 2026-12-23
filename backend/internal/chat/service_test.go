@@ -30,6 +30,7 @@ func TestImpliesItineraryCreation(t *testing.T) {
 		"Your itinerary now includes the Pompeii day trip.",
 		"I've built out your itinerary for you.",
 		"I've updated your itinerary with the wine tasting.",
+		"I’ve added the wine tasting.",
 	}
 	negative := []string{
 		"Here are some items you could add to your itinerary.",
@@ -546,6 +547,7 @@ func TestItinerarySettled(t *testing.T) {
 			false,
 		},
 		{"no calls", nil, nil, false},
+		{"a move that went through", call("move_itinerary_items"), result(`{"moved_count":3,"persisted":true}`), false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -553,5 +555,76 @@ func TestItinerarySettled(t *testing.T) {
 				t.Errorf("got %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestPlanEdited(t *testing.T) {
+	call := func(name string) []ai.ToolCall { return []ai.ToolCall{{ID: "c1", Name: name}} }
+	result := func(content string) []ai.ToolResult { return []ai.ToolResult{{ToolCallID: "c1", Content: content}} }
+	tests := []struct {
+		name    string
+		calls   []ai.ToolCall
+		results []ai.ToolResult
+		want    bool
+	}{
+		{"a move that went through", call("move_itinerary_items"), result(`{"moved_count":3,"plan_now":[]}`), true},
+		{"a move that found everything in place", call("move_itinerary_items"), result(`{"moved_count":0,"unchanged":[{"ref":"04fa2fc7"}]}`), true},
+		{"a move that only removed", call("move_itinerary_items"), result(`{"moved_count":0,"removed_count":2}`), true},
+		{"a move of an empty day", call("move_itinerary_items"), result(`{"moved_count":0,"plan_now":[{"day":4,"items":[]}]}`), false},
+		{"a move that left only a booked item", call("move_itinerary_items"), result(`{"moved_count":0,"left_in_place":[{"ref":"1992b136"}]}`), false},
+		{"a delete that went through", call("delete_itinerary_items"), result(`{"removed_count":1}`), true},
+		{"a delete on an empty day", call("delete_itinerary_items"), result(`{"removed_count":0,"plan_now":[]}`), false},
+		{"a mangled move", call("moveItineraryItems"), result(`{"moved_count":1}`), true},
+		{"a refused move", call("move_itinerary_items"), result(`{"error":"day_outside_trip","moved_count":0}`), false},
+		{"a refused delete", call("delete_itinerary_items"), result(`{"error":"no_such_item","removed_count":0}`), false},
+		{"a move whose result is not JSON", call("move_itinerary_items"), result(`moved`), false},
+		{"a move whose result never arrived", call("move_itinerary_items"), nil, false},
+		{"a create", call("create_itinerary_items"), result(`{"moved_count":1,"persisted":true}`), false},
+		{
+			"an empty day and then a full one",
+			[]ai.ToolCall{{Name: "delete_itinerary_items"}, {Name: "move_itinerary_items"}},
+			[]ai.ToolResult{{Content: `{"removed_count":0}`}, {Content: `{"moved_count":2}`}},
+			true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := planEdited(tt.calls, tt.results); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestImpliesItemsAdded(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Done! I've added these to your itinerary for Day 7.":       true,
+		"I've saved packing and souvenirs for the last day.":        true,
+		"All three have been added to your itinerary.":              true,
+		"I've updated your itinerary: day 5 has the garden now.":    false,
+		"Your itinerary now has a free Day 7.":                      false,
+		"Your trip plan now includes Kyoto first, and then Tokyo.":  false,
+		"Done. Days 2 and 7 have swapped, and nothing was removed.": false,
+
+		"I’ve added packing for the last day.":                          true,
+		"These are officially added to your trip.":                      true,
+		"Nothing was added to day 6, and I've added packing to day 7.":  true,
+		"The hike is now on your itinerary for Day 7.":                  false,
+		"The hike is now in your itinerary for Day 7.":                  false,
+		"The hike is officially on your itinerary for Day 7.":           false,
+		"The hike is officially in your itinerary for Day 7.":           false,
+		"The hike is officially part of your last day.":                 false,
+		"The hike is properly in your itinerary.":                       false,
+		"The new order is locked in for your trip.":                     false,
+		"The new order is locked into your itinerary.":                  false,
+		"The new order is locked into your trip.":                       false,
+		"I've added nothing, only moved the hike.":                      false,
+		"I’ve saved nothing new.":                                       false,
+		"Nothing was added to your itinerary.":                          false,
+		"Nothing new has been added to your itinerary; the hike moved.": false,
+	} {
+		if got := impliesItemsAdded(text); got != want {
+			t.Errorf("impliesItemsAdded(%q) = %v, want %v", text, got, want)
+		}
 	}
 }

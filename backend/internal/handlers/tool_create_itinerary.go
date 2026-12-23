@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
@@ -77,6 +79,25 @@ type createItineraryItemArg struct {
 	CostCurrency       string `json:"cost_currency,omitempty"`
 
 	dayChosen bool
+}
+
+// A day and a position are read the way the other plan tools read them.
+func (a *createItineraryItemArg) UnmarshalJSON(raw []byte) error {
+	type plain createItineraryItemArg
+	lenient := struct {
+		*plain
+		DayNumber  json.RawMessage `json:"day_number"`
+		OrderInDay json.RawMessage `json:"order_in_day"`
+	}{plain: (*plain)(a)}
+	if err := json.Unmarshal(raw, &lenient); err != nil {
+		return err
+	}
+	var err error
+	if a.DayNumber, err = wholeArg("day_number", nullAsAbsent(lenient.DayNumber)); err != nil {
+		return err
+	}
+	a.OrderInDay, err = wholeArg("order_in_day", nullAsAbsent(lenient.OrderInDay))
+	return err
 }
 
 // NewCreateItineraryTool constructs the chat tool. callerID MUST be the
@@ -164,7 +185,12 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
 	var params createItineraryArgs
 	if err := json.Unmarshal(args, &params); err != nil {
-		return nil, fmt.Errorf("parse args: %w", err)
+		return planResultJSON(map[string]any{
+			"error":               "invalid_arguments",
+			"newly_created_count": 0,
+			"persisted":           false,
+			"message":             "NOTHING WAS ADDED. " + argsProblem(err) + ". Do NOT tell the user you added anything.",
+		})
 	}
 
 	if len(params.Items) == 0 {
@@ -219,19 +245,38 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		existing = nil
 	}
 
+	// Zero for a trip with no known length, and for one that cannot be read:
+	// the day check is then left to nothing, as the insert's own gate still
+	// refuses a trip the caller cannot edit.
+	lastDay := 0
+	var start pgtype.Date
+	tr, trErr := t.tripSvc.GetByIDOrCollaborator(ctx, t.callerID, tripID)
+	if trErr == nil {
+		lastDay, start = trip.LastDay(*tr), tr.StartDate
+	}
+
 	if dayless > 0 {
-		assignMissingDays(params.Items, existing, t.savedOn(tripID), func() int { return t.defaultDay(ctx, tripID, existing) })
+		assignMissingDays(params.Items, existing, t.savedOn(tripID), func() int {
+			if trErr != nil {
+				return openDay(existing, 0)
+			}
+			return defaultDayFor(*tr, existing, time.Now())
+		})
 	}
 
 	fillMissingOrder(params.Items, existing)
 
 	var created []itineraryItemWithLocation
-	var failed []string
+	var failed, outside []string
 	var skipped int
 	chosenAdded, chosenPresent := make(map[int]bool), make(map[int]bool)
 	chosenSkipped := 0
 	for _, item := range params.Items {
 		if item.Title == "" {
+			continue
+		}
+		if lastDay > 0 && item.DayNumber > lastDay {
+			outside = append(outside, fmt.Sprintf("%s (sent for Day %d)", item.Title, item.DayNumber))
 			continue
 		}
 		if isDuplicateItem(existing, item.DayNumber, item.Title) {
@@ -298,6 +343,14 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		// `already_present_count` — and the status + message are worded
 		// to disallow any "added" narration.
 		switch {
+		case len(outside) > 0 && len(failed) == 0:
+			return planResultJSON(map[string]any{
+				"error":               "day_outside_trip",
+				"newly_created_count": 0,
+				"persisted":           false,
+				"outside_trip_items":  outside,
+				"message":             fmt.Sprintf("NOTHING WAS ADDED. %s. Call this tool again with those items on a day in that range, or tell the traveler the trip has no such day. Do NOT tell the user you added anything.", outsideTrip(len(outside), lastDay)),
+			})
 		case skipped > 0 && len(failed) == 0:
 			where := "on the specified days"
 			switch {
@@ -347,12 +400,20 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	// The items are saved; a client that hangs up now must not lose their places.
 	t.locator.NameItems(context.WithoutCancel(ctx), tripID, placeNames)
 
-	// Build summary for the AI
+	// Read back, not put together from what was sent: the model is told what
+	// the days hold now, which includes what was there before.
+	planNow, planErr := t.tripSvc.GetItinerary(ctx, tripID)
+	if planErr != nil {
+		slog.Warn("create_itinerary_items: could not read the plan back", "trip_id", tripID, "error", planErr)
+		planNow = dbItems
+	}
+	refs := planRefs(planNow)
+
 	summary := make([]map[string]any, len(created))
 	chosenCreated := 0
 	for i, c := range created {
 		entry := map[string]any{
-			"id":    c.item.ID.String(),
+			"ref":   refs[c.item.ID],
 			"title": c.item.Title.String,
 		}
 		if c.item.DayNumber.Valid {
@@ -403,9 +464,30 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	if chosenCreated > 0 {
 		result["day_chosen_by_tool_count"] = chosenCreated
-		result["message"] = msg + fmt.Sprintf(" %d of the added items came with no day_number, so the tool put them on %s. Tell the user which day they are on, and that they can ask to move them.", chosenCreated, describeDays(chosenAdded))
+		msg += fmt.Sprintf(" %d of the added items came with no day_number, so the tool put them on %s. Tell the user which day they are on, and that they can ask to move them.", chosenCreated, describeDays(chosenAdded))
 	}
-	return json.Marshal(result)
+	if len(outside) > 0 {
+		result["outside_trip_count"] = len(outside)
+		result["outside_trip_items"] = outside
+		msg += fmt.Sprintf(" NOT ADDED: %s. Add those on a day in that range, or tell the traveler the trip has no such day.", outsideTrip(len(outside), lastDay))
+	}
+	if planErr == nil {
+		var days []int
+		for _, c := range created {
+			if day := planItemDay(c.item); !slices.Contains(days, day) {
+				days = append(days, day)
+			}
+		}
+		slices.Sort(days)
+		result["plan_now"] = planDaysNow(planNow, start, days)
+		msg += " " + planNowTouched
+	}
+	result["message"] = msg
+	return planResultJSON(result)
+}
+
+func outsideTrip(n, lastDay int) string {
+	return fmt.Sprintf("%s for a day after the trip ends: the trip has days 1 to %d", plural(n, "item was sent", "items were sent"), lastDay)
 }
 
 func (t *CreateItineraryTool) savedOn(tripID uuid.UUID) []dbgen.ItineraryItem {
@@ -421,23 +503,11 @@ func (t *CreateItineraryTool) savedOn(tripID uuid.UUID) []dbgen.ItineraryItem {
 	return saved
 }
 
-// defaultDay is the day for a call whose items name none.
-func (t *CreateItineraryTool) defaultDay(ctx context.Context, tripID uuid.UUID, existing []dbgen.ItineraryItem) int {
-	tr, err := t.tripSvc.GetByIDOrCollaborator(ctx, t.callerID, tripID)
-	if err != nil {
-		return openDay(existing, 0)
-	}
-	return defaultDayFor(*tr, existing, time.Now())
-}
-
 // defaultDayFor returns today's day of a dated trip that is under way, read
 // on the trip's own clock and held within the trip. Otherwise the first day
 // with nothing planned, or, on a dated trip with none, the emptiest.
 func defaultDayFor(tr dbgen.Trip, existing []dbgen.ItineraryItem, now time.Time) int {
-	last := 0
-	if tr.StartDate.Valid && tr.EndDate.Valid && !tr.EndDate.Time.Before(tr.StartDate.Time) {
-		last = int(dayNumberForDate(tr, tr.EndDate.Time))
-	}
+	last := trip.LastDay(tr)
 	if tr.StartDate.Valid && strings.EqualFold(tr.Status, "active") {
 		loc := time.UTC
 		if l, ok := booking.LoadZone(tr.Timezone.String); ok {

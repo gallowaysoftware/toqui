@@ -44,11 +44,6 @@ WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $11)
 RETURNING *;
 
--- name: DeleteItineraryItem :execrows
-DELETE FROM itinerary_items
-WHERE itinerary_items.id = $1
-  AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $2);
-
 -- name: DeleteItineraryItemsByTrip :execrows
 DELETE FROM itinerary_items
 WHERE trip_id = $1
@@ -91,44 +86,10 @@ SELECT * FROM itinerary_items
 WHERE booking_id = $1 AND trip_id = $2
 LIMIT 1;
 
--- name: MoveItineraryItemForOwnerOrEditor :one
--- The one move query, for the ReorderItineraryItem RPC and the chat tool
--- alike: an owner-only variant made an editor's move match zero rows.
--- Same owner-or-accepted-editor pattern as DeleteItineraryItemByOwnerOrEditor (#263).
-UPDATE itinerary_items ii
-SET day_number = sqlc.arg(day_number), order_in_day = sqlc.arg(order_in_day)
-WHERE ii.id = sqlc.arg(id)
-  AND ii.trip_id IN (
-    SELECT t.id FROM trips t WHERE t.id = ii.trip_id AND (
-      t.user_id = sqlc.arg(user_id)
-      OR EXISTS (
-        SELECT 1 FROM trip_collaborators tc
-        WHERE tc.trip_id = t.id
-          AND tc.user_id = sqlc.arg(user_id)
-          AND tc.accepted_at IS NOT NULL
-          AND tc.role = 'editor'
-      )
-    )
-  )
-RETURNING ii.*;
-
 -- name: GetItineraryItemByID :one
 SELECT * FROM itinerary_items
 WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $2);
-
--- name: DeleteItineraryItemByOwnerOrEditor :execrows
-DELETE FROM itinerary_items ii
-WHERE ii.id = $1
-  AND ii.trip_id IN (
-    SELECT t.id FROM trips t WHERE t.id = ii.trip_id AND (
-      t.user_id = $2
-      OR EXISTS (
-        SELECT 1 FROM trip_collaborators tc
-        WHERE tc.trip_id = t.id AND tc.user_id = $2 AND tc.accepted_at IS NOT NULL AND tc.role = 'editor'
-      )
-    )
-  );
 
 -- name: DeleteItineraryItemsByTripForOwnerOrEditor :execrows
 DELETE FROM itinerary_items ii

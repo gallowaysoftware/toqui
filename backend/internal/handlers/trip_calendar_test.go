@@ -164,8 +164,8 @@ func TestTripCalendar_WithoutAStartSaysDayNumbersAreProvisional(t *testing.T) {
 
 func TestBuildTripContext_DatedTripCarriesTheDayTable(t *testing.T) {
 	items := []dbgen.ItineraryItem{
-		{DayNumber: pgtype.Int4{Int32: 4, Valid: true}, Title: pgtype.Text{String: "Snorkelling", Valid: true}},
-		{Title: pgtype.Text{String: "Buy sunscreen", Valid: true}},
+		{ID: uuid.MustParse("3a20af00-7498-4b0c-b2a0-e19904454bcc"), DayNumber: pgtype.Int4{Int32: 4, Valid: true}, Title: pgtype.Text{String: "Snorkelling", Valid: true}},
+		{ID: uuid.MustParse("88c9dee7-37e1-40d3-9e65-32972f9123b8"), Title: pgtype.Text{String: "Buy sunscreen", Valid: true}},
 	}
 	for _, status := range []string{"planning", "active"} {
 		t.Run(status, func(t *testing.T) {
@@ -177,8 +177,8 @@ func TestBuildTripContext_DatedTripCarriesTheDayTable(t *testing.T) {
 				"  Day 4: Tue Mar 16 2027\n",
 				"  Day 6: Thu Mar 18 2027\n",
 				"  Day 9: Sun Mar 21 2027\n",
-				"  Day 4 (Tue Mar 16 2027): Snorkelling\n",
-				"  Unscheduled: Buy sunscreen\n",
+				"  Day 4 (Tue Mar 16 2027):\n    1. [3a20af00] Snorkelling\n",
+				"  Unscheduled:\n    1. [88c9dee7] Buy sunscreen\n",
 				"You already know the trip destination, dates, existing itinerary",
 				"This is a longer trip (9 days).",
 			} {
@@ -208,7 +208,7 @@ func TestBuildTripContext_DayTableIgnoresTheServersZone(t *testing.T) {
 }
 
 func TestBuildTripContext_UndatedTripSaysSoAndAsksForDates(t *testing.T) {
-	items := []dbgen.ItineraryItem{{DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Title: pgtype.Text{String: "Dinner", Valid: true}}}
+	items := []dbgen.ItineraryItem{{ID: uuid.MustParse("3a20af00-7498-4b0c-b2a0-e19904454bcc"), DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Title: pgtype.Text{String: "Dinner", Valid: true}}}
 	for _, status := range []string{"planning", "active"} {
 		t.Run(status, func(t *testing.T) {
 			got := buildTripContext(testToday, "Lisbon in 2 Days", "", "PT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, items, nil, 0, nil, "", trip.RoleOwner)
@@ -219,7 +219,7 @@ func TestBuildTripContext_UndatedTripSaysSoAndAsksForDates(t *testing.T) {
 				"do NOT invent them",
 				"When the plan depends on the dates and they have not given them, ask once, briefly.",
 				"You already know the trip destination, existing itinerary, bookings, and group size.",
-				"  Day 1: Dinner\n",
+				"  Day 1:\n    1. [3a20af00] Dinner\n",
 			} {
 				if !strings.Contains(got, want) {
 					t.Errorf("trip context is missing %q:\n%s", want, got)
@@ -280,7 +280,7 @@ func TestBuildTripContext_OnlyAnOwnerOfATripWithoutDatesIsToldToSaveThem(t *test
 	}
 	notOffered := map[trip.Role][]string{
 		trip.RoleEditor: {"update_trip"},
-		trip.RoleViewer: {"update_trip", "create_itinerary_items", "delete_itinerary_items", "reorder_itinerary"},
+		trip.RoleViewer: {"update_trip", "create_itinerary_items", "delete_itinerary_items", "move_itinerary_items"},
 	}
 	for _, tt := range tests {
 		for _, status := range []string{"planning", "active"} {

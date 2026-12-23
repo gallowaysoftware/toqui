@@ -19,12 +19,12 @@ import (
 // TestAuthzExecRowsOwnerPaths pins the non-collaborator authz behaviour
 // that #345 locked down. Before #345 the underlying SQL queries were
 // annotated :exec (returns only error), so pgx's silent-zero-rows path
-// made callers like DeleteItineraryItems, ReplaceItinerary, and booking.Delete
-// cheerfully report success for rows that Postgres refused to touch (items or
-// bookings owned by someone else). After #345 they are :execrows and the
-// service layer surfaces the truth — the delete helpers skip non-owned IDs,
-// ReplaceItinerary pre-checks ownership and rejects with
+// made callers like ReplaceItinerary and booking.Delete cheerfully report
+// success for rows that Postgres refused to touch (items or bookings owned by
+// someone else). After #345 they are :execrows and the service layer surfaces
+// the truth — ReplaceItinerary pre-checks ownership and rejects with
 // trip.ErrNotOwnerOrEditor, and booking.Delete returns (deleted=false, nil).
+// Removing itinerary items is the plan edit's: see plan_edit_test.go.
 func TestAuthzExecRowsOwnerPaths(t *testing.T) {
 	env := NewTestEnv(t)
 	env.CleanDB(t)
@@ -58,102 +58,6 @@ func TestAuthzExecRowsOwnerPaths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create alice trip: %v", err)
 	}
-
-	t.Run("DeleteItineraryItemsSkipsForeignItems", func(t *testing.T) {
-		// Alice creates an item on her trip; Mallory tries to delete
-		// it. Before #345 the :exec query returned nil on 0 rows, and
-		// DeleteItineraryItems appended the ID to the "deleted" slice
-		// regardless — a silent authz bypass from the caller's
-		// perspective (the AI tool told the user the item was gone
-		// while it was still in the DB). Now the rows > 0 guard
-		// keeps foreign IDs out of the returned slice.
-		item, err := tripSvc.CreateItineraryItem(ctx, aliceTrip.ID, 1, 1, "activity", "Alice's Item", "")
-		if err != nil {
-			t.Fatalf("create alice item: %v", err)
-		}
-
-		deleted, err := tripSvc.DeleteItineraryItems(ctx, mallory.ID, []uuid.UUID{item.ID})
-		if err != nil {
-			t.Fatalf("mallory delete (zero rows should not be an error): %v", err)
-		}
-		if len(deleted) != 0 {
-			t.Errorf("expected 0 deleted for foreign item, got %d: %v", len(deleted), deleted)
-		}
-
-		// Sanity: the item must still exist on Alice's trip.
-		itinerary, err := tripSvc.GetItinerary(ctx, aliceTrip.ID)
-		if err != nil {
-			t.Fatalf("get itinerary: %v", err)
-		}
-		stillPresent := false
-		for _, it := range itinerary {
-			if it.ID == item.ID {
-				stillPresent = true
-				break
-			}
-		}
-		if !stillPresent {
-			t.Error("Alice's item was deleted by Mallory — authz bypass")
-		}
-
-		// Cleanup.
-		_, _ = tripSvc.DeleteItineraryItems(ctx, alice.ID, []uuid.UUID{item.ID})
-	})
-
-	t.Run("DeleteItineraryItemsMixedOwnership", func(t *testing.T) {
-		// A batch of two items where only one belongs to the caller.
-		// The return slice must contain exactly the one Alice owns
-		// (not Mallory's, even though no pgx error is surfaced for
-		// the foreign ID). Pins the per-ID rows > 0 filter so a
-		// future refactor can't drift back to "any nil counts as
-		// success".
-		aliceItem, err := tripSvc.CreateItineraryItem(ctx, aliceTrip.ID, 2, 1, "activity", "Alice Batch", "")
-		if err != nil {
-			t.Fatalf("create alice item: %v", err)
-		}
-
-		malloryTrip, err := tripSvc.Create(ctx, mallory.ID, "Mallory's Trip", "", nil, nil)
-		if err != nil {
-			t.Fatalf("create mallory trip: %v", err)
-		}
-		malloryItem, err := tripSvc.CreateItineraryItem(ctx, malloryTrip.ID, 1, 1, "activity", "Mallory Batch", "")
-		if err != nil {
-			t.Fatalf("create mallory item: %v", err)
-		}
-
-		// Alice asks to delete both (maybe via a malicious client that
-		// supplied Mallory's UUID). She should only see her own item
-		// in the result.
-		deleted, err := tripSvc.DeleteItineraryItems(ctx, alice.ID, []uuid.UUID{aliceItem.ID, malloryItem.ID})
-		if err != nil {
-			t.Fatalf("mixed-ownership delete: %v", err)
-		}
-		if len(deleted) != 1 {
-			t.Fatalf("expected 1 deleted, got %d: %v", len(deleted), deleted)
-		}
-		if deleted[0] != aliceItem.ID {
-			t.Errorf("expected %s (Alice's) in deleted, got %s", aliceItem.ID, deleted[0])
-		}
-
-		// Mallory's item must still exist.
-		malloryItin, err := tripSvc.GetItinerary(ctx, malloryTrip.ID)
-		if err != nil {
-			t.Fatalf("get mallory itinerary: %v", err)
-		}
-		stillPresent := false
-		for _, it := range malloryItin {
-			if it.ID == malloryItem.ID {
-				stillPresent = true
-				break
-			}
-		}
-		if !stillPresent {
-			t.Error("Mallory's item was deleted by Alice — cross-user authz bypass")
-		}
-
-		// Cleanup.
-		_, _ = tripSvc.DeleteItineraryItems(ctx, mallory.ID, []uuid.UUID{malloryItem.ID})
-	})
 
 	// ReplaceItineraryRejectsNonOwner and ReplaceItineraryRejectsGhostTrip
 	// were removed in #353 when the owner-only Service.ReplaceItinerary

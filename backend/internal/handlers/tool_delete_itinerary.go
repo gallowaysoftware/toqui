@@ -8,70 +8,59 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
-	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
-	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
-// DeleteItineraryTool lets the AI remove specific itinerary items from the
-// current trip. This enables conversations like "cut Venice from my itinerary"
-// or "remove the day 3 items". The AI identifies the items to delete by
-// matching against the itinerary injected in the system prompt, then passes
-// their IDs (or titles for fuzzy matching) to this tool.
-//
-// Run 7 N-09 showed that without a delete tool, items persist after the user
-// explicitly asks to remove them — the AI can only add, never subtract.
+// DeleteItineraryTool removes items from the chat's own trip: the ones named
+// by ref, and everything on the days named. It never matches by title: a
+// title names every item that shares it, on every day.
 type DeleteItineraryTool struct {
-	tripSvc               *trip.Service
-	tripID                uuid.UUID
-	userID                uuid.UUID
-	onDeleted             func(deletedIDs []string)
-	allowCollaboratorEdit bool // when true, uses the owner-or-editor deletion query (#263)
+	tripSvc planEditor
+	tripID  uuid.UUID
+	userID  uuid.UUID
+	turn    *planTurn
 }
 
 type deleteItineraryArgs struct {
-	// ItemIDs is the preferred way to identify items — stable UUIDs from the
-	// itinerary context injected in the system prompt.
-	ItemIDs []string `json:"item_ids"`
-	// Titles is a fallback when the AI doesn't have IDs. The tool fuzzy-matches
-	// against existing items on the trip.
-	Titles []string `json:"titles"`
+	Items []string
+	Days  []int
 }
 
-func NewDeleteItineraryTool(tripSvc *trip.Service, tripID, userID uuid.UUID, onDeleted func(deletedIDs []string)) *DeleteItineraryTool {
-	return &DeleteItineraryTool{
-		tripSvc:   tripSvc,
-		tripID:    tripID,
-		userID:    userID,
-		onDeleted: onDeleted,
+func readDeleteArgs(args json.RawMessage) (deleteItineraryArgs, error) {
+	var params deleteItineraryArgs
+	fields, err := readPlanArgs(args)
+	if err != nil {
+		return params, err
 	}
+	if params.Items, err = refListArg("items", fields["items"]); err != nil {
+		return params, err
+	}
+	params.Days, err = wholeListArg("days", fields["days"])
+	return params, err
 }
 
-// WithCollaboratorEdit returns a copy of the tool that uses the owner-or-editor
-// deletion query, allowing accepted editor-role collaborators to delete items (#263).
-func (t *DeleteItineraryTool) WithCollaboratorEdit() *DeleteItineraryTool {
-	cp := *t
-	cp.allowCollaboratorEdit = true
-	return &cp
+func NewDeleteItineraryTool(tripSvc planEditor, tripID, userID uuid.UUID) *DeleteItineraryTool {
+	return &DeleteItineraryTool{tripSvc: tripSvc, tripID: tripID, userID: userID}
 }
 
 func (t *DeleteItineraryTool) Definition() ai.ToolDefinition {
 	return ai.ToolDefinition{
 		Name:        "delete_itinerary_items",
-		Description: "Remove specific items from the current trip's itinerary. Use this when the user asks to cut, remove, or drop activities, days, or destinations from their plan. You can identify items by their IDs (from the itinerary in your context) or by title for fuzzy matching.",
+		Description: "Remove items from the current trip's plan. Name each item by its ref, the code in square brackets in front of it in the itinerary (a ref removes exactly that one item), or give days to clear whole days in one call. Clearing a day removes everything on it except booked items, which stay unless you name them by ref. To replace what is on a day, clear the day first and add the new items afterwards. Never use this to move an item: moving is move_itinerary_items.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"item_ids": {
+				"items": {
 					"type": "array",
-					"description": "UUIDs of itinerary items to delete. Preferred — use the IDs from the CURRENT TRIP CONTEXT itinerary.",
+					"description": "Refs of the items to remove, e.g. [\"3a20af00\", \"88c9dee7\"]. Titles are not accepted.",
 					"items": {"type": "string"}
 				},
-				"titles": {
+				"days": {
 					"type": "array",
-					"description": "Titles of items to delete (fuzzy matched). Use when IDs are not available.",
-					"items": {"type": "string"}
+					"description": "Day numbers to clear, e.g. [7] removes everything on Day 7.",
+					"items": {"type": "integer"}
 				}
 			}
 		}`),
@@ -79,121 +68,62 @@ func (t *DeleteItineraryTool) Definition() ai.ToolDefinition {
 }
 
 func (t *DeleteItineraryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	var params deleteItineraryArgs
-	if err := json.Unmarshal(args, &params); err != nil {
-		return nil, fmt.Errorf("parse args: %w", err)
-	}
-
-	if len(params.ItemIDs) == 0 && len(params.Titles) == 0 {
-		return json.Marshal(map[string]any{
-			"error":   "no_items_specified",
-			"message": "Provide either item_ids or titles to identify the items to delete.",
-		})
-	}
-
-	// Collect UUIDs to delete — from explicit IDs and from title matching.
-	toDelete := make([]uuid.UUID, 0, len(params.ItemIDs)+len(params.Titles))
-	var notFound []string
-
-	// Parse explicit IDs.
-	for _, idStr := range params.ItemIDs {
-		id, err := uuid.Parse(idStr)
-		if err != nil {
-			slog.Warn("delete_itinerary_items: invalid UUID", "id", idStr)
-			notFound = append(notFound, idStr)
-			continue
-		}
-		toDelete = append(toDelete, id)
-	}
-
-	// Fuzzy-match titles against existing items. The tripID is set at
-	// construction time from the authenticated user's request, so this
-	// query is scoped to a trip the user owns. The actual deletion query
-	// (DeleteItineraryItem) additionally joins on trips.user_id.
-	if len(params.Titles) > 0 {
-		existing, err := t.tripSvc.GetItinerary(ctx, t.tripID)
-		if err != nil {
-			slog.Error("delete_itinerary_items: failed to load itinerary", "error", err)
-			return json.Marshal(map[string]any{
-				"error":   "load_failed",
-				"message": "Could not load the current itinerary to match titles.",
-			})
-		}
-		for _, title := range params.Titles {
-			matched := matchItemsByTitle(existing, title)
-			if len(matched) == 0 {
-				notFound = append(notFound, title)
-			}
-			toDelete = append(toDelete, matched...)
-		}
-	}
-
-	if len(toDelete) == 0 {
-		return json.Marshal(map[string]any{
-			"status":    "not_found",
-			"message":   fmt.Sprintf("No matching items found for: %s. Check the item IDs or titles and try again.", strings.Join(notFound, ", ")),
-			"not_found": notFound,
-		})
-	}
-
-	// Deduplicate.
-	seen := make(map[uuid.UUID]bool, len(toDelete))
-	unique := make([]uuid.UUID, 0, len(toDelete))
-	for _, id := range toDelete {
-		if !seen[id] {
-			seen[id] = true
-			unique = append(unique, id)
-		}
-	}
-
-	var deletedUUIDs []uuid.UUID
-	var err error
-	if t.allowCollaboratorEdit {
-		deletedUUIDs, err = t.tripSvc.DeleteItineraryItemsForOwnerOrEditor(ctx, t.userID, unique)
-	} else {
-		deletedUUIDs, err = t.tripSvc.DeleteItineraryItems(ctx, t.userID, unique)
-	}
+	params, err := readDeleteArgs(args)
 	if err != nil {
-		return json.Marshal(map[string]any{
-			"error":   "delete_failed",
-			"message": fmt.Sprintf("Failed to delete items: %v", err),
+		return planResultJSON(map[string]any{
+			"error":         "invalid_arguments",
+			"removed_count": 0,
+			"message":       "NOTHING WAS REMOVED. " + argsProblem(err) + ".",
 		})
 	}
 
-	deletedIDs := make([]string, len(deletedUUIDs))
-	for i, id := range deletedUUIDs {
-		deletedIDs[i] = id.String()
+	items, err := t.tripSvc.GetItineraryForOwnerOrEditor(ctx, t.userID, t.tripID)
+	if err != nil {
+		slog.Warn("delete_itinerary_items: failed to load itinerary", "error", err, "trip_id", t.tripID)
+		return planResultJSON(planEditProblem(err, "REMOVED"))
 	}
-	if t.onDeleted != nil {
-		t.onDeleted(deletedIDs)
+	ids, problems := resolvePlanRefs(items, params.Items)
+
+	if len(ids) == 0 && len(params.Days) == 0 {
+		code, message := "no_items_specified", "NOTHING WAS REMOVED. Give items (the refs of the items to remove) or days (the day numbers to clear). Titles are not accepted."
+		if len(problems) > 0 {
+			code, message = "no_such_item", "NOTHING WAS REMOVED. "+strings.Join(problems, ". ")+"."
+		}
+		return planResultJSON(map[string]any{
+			"error":         code,
+			"removed_count": 0,
+			"plan_now":      planWholeNow(items, pgtype.Date{}),
+			"message":       message + " " + planNowWhole,
+		})
 	}
 
-	result := map[string]any{
-		"deleted_count": len(deletedUUIDs),
-		"message":       fmt.Sprintf("Removed %d item(s) from the itinerary.", len(deletedUUIDs)),
+	edit, err := t.tripSvc.RemoveItineraryItems(ctx, t.userID, t.tripID, ids, params.Days, t.turn.placedSoFar())
+	if err != nil {
+		slog.Warn("delete_itinerary_items: remove failed", "error", err, "trip_id", t.tripID)
+		return planResultJSON(planEditProblem(err, "REMOVED"))
 	}
-	if len(notFound) > 0 {
-		result["not_found"] = notFound
-	}
-	return json.Marshal(result)
-}
+	slog.Info("itinerary items deleted via chat", "count", len(edit.Removed), "trip_id", t.tripID)
 
-// matchItemsByTitle returns the IDs of items whose titles fuzzy-match the query.
-// Matching uses case-insensitive containment — same approach as isDuplicateItem.
-func matchItemsByTitle(items []dbgen.ItineraryItem, query string) []uuid.UUID {
-	norm := strings.ToLower(strings.Join(strings.Fields(query), " "))
-	if norm == "" {
-		return nil
+	result := planEditResult(edit, len(problems) > 0)
+	result["removed_count"] = len(edit.Removed)
+
+	var message []string
+	if len(edit.Removed) == 0 {
+		message = append(message, "NOTHING WAS REMOVED: there was nothing to remove there.")
+	} else {
+		message = append(message, fmt.Sprintf("Removed %s; removed lists each one.", plural(len(edit.Removed), "item", "items")))
 	}
-	var matched []uuid.UUID
-	for _, item := range items {
-		if !item.Title.Valid {
-			continue
-		}
-		itemNorm := strings.ToLower(strings.Join(strings.Fields(item.Title.String), " "))
-		if itemNorm == norm || strings.Contains(itemNorm, norm) || strings.Contains(norm, itemNorm) {
-			matched = append(matched, item.ID)
-		}
+	if len(edit.Booked) > 0 {
+		message = append(message, fmt.Sprintf("%s stayed (left_in_place). %s", plural(len(edit.Booked), "booked item", "booked items"), bookedStay))
 	}
-	return matched
+	if len(edit.Kept) > 0 {
+		message = append(message, fmt.Sprintf("%s stayed (left_in_place). %s", plural(len(edit.Kept), "item", "items"), placedStay))
+	}
+	if len(problems) > 0 {
+		result["not_found"] = problems
+		message = append(message, "NOT DONE: "+strings.Join(problems, ". ")+".")
+	}
+	message = append(message, planNowNote(len(problems) > 0))
+	result["message"] = strings.Join(message, " ")
+	return planResultJSON(result)
 }

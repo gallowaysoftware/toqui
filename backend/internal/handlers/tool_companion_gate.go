@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
 
@@ -132,6 +133,50 @@ var modifyActionWords = []string{
 	"add", "put", "save", "schedule", "remove", "delete", "drop", "take off", "book",
 }
 
+// rearrangeRequests match a request to move things about on the plan that
+// never says "plan": "swap day 2 and day 7", "move the hike to day 7",
+// "reorder day 3". A bare "move" is not enough: "the best way to move around
+// on day 2" asks for nothing to be changed.
+var rearrangeRequests = []*regexp.Regexp{
+	regexp.MustCompile(`\b(swap|switch|flip|trade)\s+(the\s+)?days?\s*\d`),
+	regexp.MustCompile(`\b(move|reschedule|push|shift)\b.*\b(to|onto)\s+day\s*\d`),
+	regexp.MustCompile(`\b(reorder|rearrange)\b.*\b(itinerary|plan|schedule|day)\b`),
+}
+
+// questionOpening matches words that open a question, after the small words
+// people start with. "Can you swap" is a request in the form of one, and does
+// not match.
+var questionOpening = regexp.MustCompile(`^(?:(?:hey|hi|hello|ok|okay|so|hmm+|um+|well|and|but|also|wait|actually|sorry|please)\b\W*)*` +
+	`(?:(?:should|shall|would|what|whats|how|why|when|where|which|who|if|is|are|am|was|were|does|did|has|have|had|may|might|wondering|i\s+wonder|i'm\s+wondering|do\s+(?:i|we|you|they))\b|` +
+	`(?:can|could|will)\s+(?:[^y\s]|y[^o\s]))`)
+
+var negation = regexp.MustCompile(`\b(?:\w+n't|dont|not|never|no|without|cancel|undo|stop|forget|nevermind)\b`)
+
+// asksToRearrange reports whether lower plainly asks for things to be moved
+// about. A sentence or clause that opens as a question asks about the move, and
+// a message with a negation in it may be refusing one: both are left to the
+// classifier.
+func asksToRearrange(lower string) bool {
+	lower = strings.ReplaceAll(lower, "’", "'")
+	if negation.MatchString(lower) {
+		return false
+	}
+	for _, request := range rearrangeRequests {
+		at := request.FindStringIndex(lower)
+		if at == nil {
+			continue
+		}
+		opensAsQuestion := func(marks string) bool {
+			start := strings.LastIndexAny(lower[:at[0]], marks) + 1
+			return questionOpening.MatchString(strings.TrimLeft(lower[start:], " \t\"'*-"))
+		}
+		if !opensAsQuestion(".!?\n") && !opensAsQuestion(".!?\n,;:") {
+			return true
+		}
+	}
+	return false
+}
+
 // hasExplicitModifyIntent checks if the user message contains an
 // unambiguous request to modify the itinerary. Uses two strategies:
 // 1. Exact phrase matching for common patterns
@@ -168,7 +213,7 @@ func hasExplicitModifyIntent(msg string) bool {
 		}
 	}
 
-	return false
+	return asksToRearrange(lower)
 }
 
 // classifyItineraryIntent uses a fast-tier LLM call to determine whether
@@ -188,11 +233,11 @@ func (g *CompanionGate) classifyItineraryIntent(ctx context.Context, userMsg str
 	defer cancel()
 
 	req := &ai.ChatRequest{
-		SystemPrompt: `You are a strict binary classifier. Determine if the user EXPLICITLY asks to MODIFY their travel itinerary (add, remove, save, schedule, or delete specific items) or if they want INFORMATION (recommendations, suggestions, questions, opinions, directions, tips, etiquette).
+		SystemPrompt: `You are a strict binary classifier. Determine if the user EXPLICITLY asks to MODIFY their travel itinerary (add, remove, save, schedule, delete, move, swap or reorder specific items or days) or if they want INFORMATION (recommendations, suggestions, questions, opinions, directions, tips, etiquette).
 
 Answer with exactly one word: MODIFY or INFO.
 
-CRITICAL: The user must use EXPLICIT words like "add to my plan/itinerary", "save this", "put this on my schedule", "remove from my itinerary", "book this". If the user asks "what should I do", "recommend something", "what's good around here", or "suggest something" — that is ALWAYS INFO, even if they sound enthusiastic. Asking for a recommendation is NOT the same as asking to modify the itinerary.
+CRITICAL: The user must use EXPLICIT words like "add to my plan/itinerary", "save this", "put this on my schedule", "remove from my itinerary", "move it to Friday", "swap those two days", "book this". If the user asks "what should I do", "recommend something", "what's good around here", or "suggest something" — that is ALWAYS INFO, even if they sound enthusiastic. Asking for a recommendation is NOT the same as asking to modify the itinerary.
 
 When in doubt, answer INFO. It is much worse to modify someone's itinerary without permission than to miss a modification request.
 
@@ -201,6 +246,9 @@ MODIFY examples (user explicitly asks to change their plan):
 - "save this for tomorrow" → MODIFY
 - "put the temple visit on day 2" → MODIFY
 - "remove the museum from my itinerary" → MODIFY
+- "move the hike to the last day" → MODIFY
+- "swap Tuesday and Thursday" → MODIFY
+- "can you move the hike to the last day" → MODIFY
 - "schedule this restaurant for dinner" → MODIFY
 - "ajoute ça à mon planning" → MODIFY
 - "これを旅程に追加して" → MODIFY
@@ -210,6 +258,9 @@ INFO examples (user asks for information, opinions, or recommendations):
 - "what's a good lunch spot around here?" → INFO
 - "what should I do tonight?" → INFO
 - "is the tram worth riding?" → INFO
+- "should we swap Tuesday and Thursday?" → INFO
+- "what if we moved the hike to Friday?" → INFO
+- "don't move the hike" → INFO
 - "how do I get to the museum?" → INFO
 - "recommend something fun" → INFO
 - "what's the tipping etiquette?" → INFO

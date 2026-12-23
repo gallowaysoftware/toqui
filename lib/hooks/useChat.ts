@@ -7,6 +7,7 @@ import { getPersistedSessionId, persistSessionId } from "@/lib/chatSession";
 import { ChatService, ChatMode } from "@gen/toqui/v1/chat_pb";
 import type { ChatMessage as ProtoChatMessage } from "@gen/toqui/v1/chat_pb";
 import type { Persona } from "@gen/toqui/v1/persona_pb";
+import { toolLetters } from "@/lib/toolNames";
 
 /**
  * The device's IANA zone, which is what makes the assistant's "today" the
@@ -98,6 +99,14 @@ function personaToActive(p: Persona): ActivePersona {
     specialties: p.specialties,
   };
 }
+
+const CREATE_ITEMS = toolLetters("create_itinerary_items");
+const UPDATE_TRIP = toolLetters("update_trip");
+const PLAN_TOOLS = new Set([
+  CREATE_ITEMS,
+  toolLetters("delete_itinerary_items"),
+  toolLetters("move_itinerary_items"),
+]);
 
 const modeToProto: Record<string, ChatMode> = {
   planning: ChatMode.PLANNING,
@@ -465,9 +474,11 @@ export function useChat(
               setToolActivity({ toolName: toolResult.toolName, status: "done" });
               if (toolActivityTimerRef.current) clearTimeout(toolActivityTimerRef.current);
               toolActivityTimerRef.current = setTimeout(() => setToolActivity(null), 300);
-              // Invalidate itinerary and trip caches so navigating back shows fresh data.
-              if (toolResult.toolName === "create_itinerary_items" && tripId) {
+              const tool = toolLetters(toolResult.toolName);
+              if (PLAN_TOOLS.has(tool) && tripId) {
                 void queryClient.invalidateQueries({ queryKey: ["itinerary", tripId] });
+              }
+              if (tool === CREATE_ITEMS && tripId) {
                 void queryClient.invalidateQueries({ queryKey: ["trip", tripId] });
                 // Geocoding runs as a fire-and-forget goroutine on the backend.
                 // The initial fetch above will have items but likely no coordinates
@@ -485,7 +496,7 @@ export function useChat(
                 }
                 geocodeTimersRef.current = timers;
               }
-              if (toolResult.toolName === "update_trip") refreshTrip(tripId);
+              if (tool === UPDATE_TRIP) refreshTrip(tripId);
               break;
             }
             case "tripUpdated":

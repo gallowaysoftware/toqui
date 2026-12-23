@@ -57,12 +57,40 @@ func TestCreateItineraryTool_Execute_EmptyItems(t *testing.T) {
 	}
 }
 
-func TestCreateItineraryTool_Execute_InvalidJSON(t *testing.T) {
+func TestCreateItineraryTool_RefusesArgumentsItCannotReadInPlainWords(t *testing.T) {
 	tool := NewCreateItineraryTool(nil, [16]byte{}, [16]byte{}, nil)
+	for args, names := range map[string]string{
+		`not json`: "one JSON object",
+		`{"items":[{"day_number":"tomorrow","title":"Hike"}]}`:            "day_number has to be a whole number",
+		`{"items":[{"day_number":2.5,"title":"Hike"}]}`:                   "day_number has to be a whole number",
+		`{"items":[{"day_number":2,"order_in_day":"first","title":"x"}]}`: "order_in_day has to be a whole number",
+		`{"items":[{"day_number":2,"title":["Hike"]}]}`:                   "title holds the wrong kind of value",
+		`{"items":"Hike on day 2"}`:                                       "items holds the wrong kind of value",
+	} {
+		out, raw := runPlanTool(t, tool, args)
+		if out.Error != "invalid_arguments" || !strings.HasPrefix(out.Message, "NOTHING WAS ADDED. ") || !strings.Contains(out.Message, names) {
+			t.Errorf("%s: result = %s, want invalid_arguments naming %q", args, raw, names)
+		}
+		noGoText(t, args, raw)
+	}
+}
 
-	_, err := tool.Execute(context.Background(), json.RawMessage(`not json`))
-	if err == nil {
-		t.Error("expected error for invalid JSON")
+func TestCreateItineraryItemArg_ReadsADayTheWayModelsWriteOne(t *testing.T) {
+	var params createItineraryArgs
+	args := `{"items":[
+		{"day_number":"3","order_in_day":2.0,"type":"meal","title":"Lunch","estimated_cost_cents":1500},
+		{"day_number":4,"order_in_day":null,"title":"Hike","location_name":"Kurama"},
+		{"title":"Onsen","day_number":null}
+	]}`
+	if err := json.Unmarshal([]byte(args), &params); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	got := fmt.Sprintf("%d/%d/%s/%s/%d %d/%d/%s/%s %d/%d/%s",
+		params.Items[0].DayNumber, params.Items[0].OrderInDay, params.Items[0].Type, params.Items[0].Title, *params.Items[0].EstimatedCostCents,
+		params.Items[1].DayNumber, params.Items[1].OrderInDay, params.Items[1].Title, params.Items[1].LocationName,
+		params.Items[2].DayNumber, params.Items[2].OrderInDay, params.Items[2].Title)
+	if want := "3/2/meal/Lunch/1500 4/0/Hike/Kurama 0/0/Onsen"; got != want {
+		t.Errorf("items = %s, want %s", got, want)
 	}
 }
 
@@ -509,6 +537,8 @@ func TestDefaultDayFor(t *testing.T) {
 		{"planning, two-day trip fully planned: stays inside it", trip("planning", "", july2, date(2027, 7, 3)),
 			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(1, "b"), plannedItem(2, "c")}, time.Time{}, 2},
 		{"planning, end before start: length unknown", trip("planning", "", july11, july2),
+			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b")}, time.Time{}, 3},
+		{"planning with an end date alone: length unknown", trip("planning", "", pgtype.Date{}, july11),
 			[]dbgen.ItineraryItem{plannedItem(1, "a"), plannedItem(2, "b")}, time.Time{}, 3},
 		{"active: today, even with items on it", trip("active", "", july2, july11),
 			[]dbgen.ItineraryItem{plannedItem(4, "Whale watching")}, time.Date(2027, 7, 5, 12, 0, 0, 0, time.UTC), 4},

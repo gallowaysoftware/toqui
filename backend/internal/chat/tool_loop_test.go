@@ -587,7 +587,7 @@ func TestTurn_AbandonedAfterToolsRanStillGetsAReply(t *testing.T) {
 
 func TestTurn_ProviderErrorAfterToolsRanStillGetsAReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tool := &fakeTool{name: "delete_itinerary_items", result: `{"deleted_count":3}`}
+		tool := &fakeTool{name: "delete_itinerary_items", result: `{"removed_count":3}`}
 		run := runLoop(t, t.Context(), "planning", []scriptedStream{
 			toolStream(tool.name),
 			stream(step{event: ai.Event{Type: ai.EventError, Error: errors.New("upstream closed")}}),
@@ -742,7 +742,7 @@ func TestTurn_EmptyModelTurnAfterToolsRanStillGetsAReply(t *testing.T) {
 
 func TestTurn_EndingOnAToolCallWithNothingSaidStillGetsAReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		tool := &fakeTool{name: "reorder_itinerary_items", result: `{"moved_count":2,"total":2}`}
+		tool := &fakeTool{name: "move_itinerary_items", result: `{"moved_count":2}`}
 		run := runLoop(t, t.Context(), "companion", []scriptedStream{
 			stream(toolCall(tool.name), done("end_turn")),
 		}, tool)
@@ -758,7 +758,7 @@ func TestTurn_EndingOnAToolCallWithNothingSaidStillGetsAReply(t *testing.T) {
 // capStreams is a turn that uses every iteration on tool calls: a plan deleted
 // and recreated, over and over, until the cap.
 func capStreams(firstText string) (streams []scriptedStream, del, create *fakeTool) {
-	del = &fakeTool{name: "delete_itinerary_items", result: `{"deleted_count":24,"message":"Removed 24 item(s) from the itinerary."}`}
+	del = &fakeTool{name: "delete_itinerary_items", result: `{"removed_count":24,"message":"Removed 24 items; removed lists each one."}`}
 	create = &fakeTool{name: "create_itinerary_items", result: `{"created_count":24,"newly_created_count":24,"persisted":true}`}
 	for i := range maxToolLoopIterations {
 		name := del.name
@@ -910,7 +910,7 @@ func TestReply_TextBeforeAndAfterAToolIsOneMessage(t *testing.T) {
 // answers again. Only the second answer is the reply.
 func TestReply_RejectedDraftIsNotPartOfTheReply(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		reorder := &fakeTool{name: "reorder_itinerary_items", result: `{"moved_count":3,"total":3}`}
+		reorder := &fakeTool{name: "get_weather", result: `{"forecast":"sunny"}`}
 		create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":0,"persisted":false,"status":"nothing_added_already_present"}`}
 		const draft = "All fixed. I've added them to your itinerary on the right days."
 		const final = "All fixed! Xcaret is on Tuesday and the turtles on Thursday."
@@ -925,6 +925,113 @@ func TestReply_RejectedDraftIsNotPartOfTheReply(t *testing.T) {
 		if strings.Contains(run.returned, "I've added them") {
 			t.Errorf("reply still holds the rejected draft: %q", run.returned)
 		}
+	})
+}
+
+// A reply after a move or a delete describes the plan it changed. Asking for
+// create_itinerary_items then had the model save a copy of every item it had
+// just moved.
+func TestReply_AfterAMoveOrADeleteTheModelIsNotAskedToCreateWhatItDescribed(t *testing.T) {
+	for _, tool := range []*fakeTool{
+		{name: "move_itinerary_items", result: `{"moved_count":3,"plan_now":[]}`},
+		{name: "delete_itinerary_items", result: `{"removed_count":1,"plan_now":[]}`},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":3,"persisted":true}`}
+			const reply = "Done! I've updated your itinerary: day 5 now has the garden and the museum, and the hike is now on your itinerary for day 7."
+			run := runLoop(t, t.Context(), "planning", []scriptedStream{
+				toolStream(tool.name),
+				stream(text(reply), done("end_turn")),
+			}, tool, create)
+
+			run.wantReply(reply)
+			if create.calls != 0 || tool.calls != 1 {
+				t.Errorf("%s: create ran %d times and the tool %d, want 0 and 1", tool.name, create.calls, tool.calls)
+			}
+			// A third would be the classifier, asked about a change already made.
+			if n := run.provider.calls(); n != 2 {
+				t.Errorf("%s: the model was called %d times, want 2", tool.name, n)
+			}
+		})
+	}
+}
+
+// A provider can end the turn in the same stream that called the tool.
+func TestReply_AMoveInTheStreamThatEndsTheTurnCountsAsAPlanChange(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		move := &fakeTool{name: "move_itinerary_items", result: `{"moved_count":1,"plan_now":[]}`}
+		create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":1,"persisted":true}`}
+		const reply = "Your itinerary now has the hike on day 7."
+		run := runLoop(t, t.Context(), "planning", []scriptedStream{
+			stream(text(reply), toolCall(move.name), done("end_turn")),
+		}, move, create)
+
+		run.wantReply(reply)
+		if n := run.provider.calls(); n != 1 || move.calls != 1 || create.calls != 0 {
+			t.Errorf("the model was called %d times, the move %d and create %d, want 1, 1 and 0", n, move.calls, create.calls)
+		}
+	})
+}
+
+// "Clear day 7 and add packing": the clear went through, and nothing was
+// created. The change that was made does not vouch for the one that was not.
+func TestReply_AfterADeleteAClaimToHaveAddedItemsIsStillRejected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		remove := &fakeTool{name: "delete_itinerary_items", result: `{"removed_count":2,"plan_now":[{"day":7,"items":[]}]}`}
+		create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":1,"persisted":true}`}
+		const final = "Day 7 is packing, and nothing else."
+		run := runLoop(t, t.Context(), "planning", []scriptedStream{
+			toolStream(remove.name),
+			stream(text("Done! I've added these to your itinerary for Day 7: packing."), done("end_turn")),
+			toolStream(create.name),
+			stream(text(final), done("end_turn")),
+		}, remove, create)
+
+		run.wantReply(final)
+		if create.calls != 1 {
+			t.Fatalf("create ran %d times, want 1", create.calls)
+		}
+		asked := run.provider.requests[2].Messages
+		nudge := asked[len(asked)-1].Content
+		for _, want := range []string{"create_itinerary_items", "What you moved is already on the plan"} {
+			if !strings.Contains(nudge, want) {
+				t.Errorf("the re-prompt is %q, want it to say %q", nudge, want)
+			}
+		}
+	})
+}
+
+// Clearing a day that was already empty changes nothing.
+func TestReply_AfterADeleteThatFoundNothingAClaimIsStillRejected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		remove := &fakeTool{name: "delete_itinerary_items", result: `{"removed_count":0,"plan_now":[{"day":3,"items":[]}]}`}
+		create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":1,"persisted":true}`}
+		const final = "Day 3 was already empty, so nothing changed."
+		run := runLoop(t, t.Context(), "planning", []scriptedStream{
+			toolStream(remove.name),
+			stream(text("Done! Your itinerary now has a picnic on day 3."), done("end_turn")),
+			stream(text(final), done("end_turn")),
+		}, remove, create)
+
+		run.wantReply(final)
+	})
+}
+
+// A move the tool refused changed nothing, so a reply that says the plan was
+// updated is still a claim with nothing behind it.
+func TestReply_AfterARefusedMoveAClaimIsStillRejected(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		move := &fakeTool{name: "move_itinerary_items", result: `{"error":"day_outside_trip","moved_count":0}`}
+		create := &fakeTool{name: "create_itinerary_items", result: `{"newly_created_count":3,"persisted":true}`}
+		const draft = "Done! I've updated your itinerary: day 9 now has the garden."
+		const final = "The trip has no day 9, so nothing moved."
+		run := runLoop(t, t.Context(), "planning", []scriptedStream{
+			toolStream(move.name),
+			stream(text(draft), done("end_turn")),
+			stream(text(final), done("end_turn")),
+		}, move, create)
+
+		run.wantReply(final)
 	})
 }
 
@@ -992,20 +1099,45 @@ func TestClosingNote(t *testing.T) {
 		{
 			name: "counts come from the results and add up per tool",
 			work: []toolRun{
-				{"delete_itinerary_items", `{"deleted_count":22,"not_found":["x"]}`},
+				{"delete_itinerary_items", `{"removed_count":22,"not_found":["x"]}`},
 				{"create_itinerary_items", `{"created_count":24,"newly_created_count":24,"persisted":true}`},
-				{"delete_itinerary_items", `{"deleted_count":0}`},
-				{"reorder_itinerary_items", `{"moved_count":2,"total":3}`},
+				{"delete_itinerary_items", `{"removed_count":0}`},
+				{"move_itinerary_items", `{"moved_count":2}`},
 			},
 			want: "- Removing plan items: 22 removed, in 2 calls\n- Adding plan items: 24 added\n- Moving plan items: 2 moved",
+		},
+		{
+			name: "a move that replaced what the day held says what it moved and what it removed",
+			work: []toolRun{
+				{"move_itinerary_items", `{"moved_count":3,"removed_count":2}`},
+				{"moveItineraryItems", `{"moved_count":1,"removed_count":0}`},
+				{"delete_itinerary_items", `{"removed_count":4}`},
+			},
+			want: "- Moving plan items: 4 moved, 2 removed, in 2 calls\n- Removing plan items: 4 removed",
+		},
+		{
+			name: "a move that only removed, and one that was refused",
+			work: []toolRun{
+				{"move_itinerary_items", `{"moved_count":0,"removed_count":2}`},
+				{"move_itinerary_items", `{"error":"day_outside_trip","moved_count":0}`},
+			},
+			want: "- Moving plan items: 2 removed, in 2 calls (1 failed)",
+		},
+		{
+			name: "the counts of the tools this replaced are not read",
+			work: []toolRun{
+				{"delete_itinerary_items", `{"deleted_count":9}`},
+				{"reorder_itinerary_items", `{"moved_count":9}`},
+			},
+			want: "- Removing plan items: none removed\n- reorder itinerary items: done",
 		},
 		{
 			name: "a call that changed nothing says so",
 			work: []toolRun{
 				{"create_itinerary_items", `{"newly_created_count":0,"persisted":false,"status":"nothing_added_already_present"}`},
-				{"delete_itinerary_items", `{"status":"not_found","not_found":["Final evening"]}`},
+				{"delete_itinerary_items", `{"error":"no_such_item","removed_count":0}`},
 			},
-			want: "- Adding plan items: none added\n- Removing plan items: none removed",
+			want: "- Adding plan items: none added\n- Removing plan items: none removed (1 failed)",
 		},
 		{
 			name: "failures are counted",

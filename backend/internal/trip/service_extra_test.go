@@ -68,9 +68,6 @@ type stubQueries struct {
 	listItineraryItemsByTripFn            func(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
 	createItineraryItemFn                 func(ctx context.Context, arg dbgen.CreateItineraryItemParams) (dbgen.ItineraryItem, error)
 	createItineraryItemForOwnerOrEditorFn func(ctx context.Context, arg dbgen.CreateItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error)
-	deleteItineraryItemFn                 func(ctx context.Context, arg dbgen.DeleteItineraryItemParams) (int64, error)
-	deleteItineraryItemByOwnerOrEditorFn  func(ctx context.Context, arg dbgen.DeleteItineraryItemByOwnerOrEditorParams) (int64, error)
-	moveItineraryItemForOwnerOrEditorFn   func(ctx context.Context, arg dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error)
 
 	// Captured calls.
 	createTripCalls         []dbgen.CreateTripParams
@@ -82,9 +79,6 @@ type stubQueries struct {
 	updateDestinationsCalls []dbgen.UpdateTripDestinationsParams
 	createItemCalls         []dbgen.CreateItineraryItemParams
 	createItemAuthzCalls    []dbgen.CreateItineraryItemForOwnerOrEditorParams
-	deleteItemCalls         []dbgen.DeleteItineraryItemParams
-	deleteItemAuthzCalls    []dbgen.DeleteItineraryItemByOwnerOrEditorParams
-	moveItemAuthzCalls      []dbgen.MoveItineraryItemForOwnerOrEditorParams
 }
 
 func (s *stubQueries) CreateTrip(ctx context.Context, arg dbgen.CreateTripParams) (dbgen.Trip, error) {
@@ -277,33 +271,6 @@ func (s *stubQueries) CreateItineraryItemForOwnerOrEditor(ctx context.Context, a
 		return s.createItineraryItemForOwnerOrEditorFn(ctx, arg)
 	}
 	s.tb.Fatalf("unexpected stubQueries.CreateItineraryItemForOwnerOrEditor — set createItineraryItemForOwnerOrEditorFn")
-	return dbgen.ItineraryItem{}, nil
-}
-
-func (s *stubQueries) DeleteItineraryItem(ctx context.Context, arg dbgen.DeleteItineraryItemParams) (int64, error) {
-	s.deleteItemCalls = append(s.deleteItemCalls, arg)
-	if s.deleteItineraryItemFn != nil {
-		return s.deleteItineraryItemFn(ctx, arg)
-	}
-	s.tb.Fatalf("unexpected stubQueries.DeleteItineraryItem — set deleteItineraryItemFn")
-	return 0, nil
-}
-
-func (s *stubQueries) DeleteItineraryItemByOwnerOrEditor(ctx context.Context, arg dbgen.DeleteItineraryItemByOwnerOrEditorParams) (int64, error) {
-	s.deleteItemAuthzCalls = append(s.deleteItemAuthzCalls, arg)
-	if s.deleteItineraryItemByOwnerOrEditorFn != nil {
-		return s.deleteItineraryItemByOwnerOrEditorFn(ctx, arg)
-	}
-	s.tb.Fatalf("unexpected stubQueries.DeleteItineraryItemByOwnerOrEditor — set deleteItineraryItemByOwnerOrEditorFn")
-	return 0, nil
-}
-
-func (s *stubQueries) MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error) {
-	s.moveItemAuthzCalls = append(s.moveItemAuthzCalls, arg)
-	if s.moveItineraryItemForOwnerOrEditorFn != nil {
-		return s.moveItineraryItemForOwnerOrEditorFn(ctx, arg)
-	}
-	s.tb.Fatalf("unexpected stubQueries.MoveItineraryItemForOwnerOrEditor — set moveItineraryItemForOwnerOrEditorFn")
 	return dbgen.ItineraryItem{}, nil
 }
 
@@ -1366,209 +1333,6 @@ func TestCreateItineraryItemForOwnerOrEditor_OtherErrorWrapped(t *testing.T) {
 		t.Errorf("transient DB error must NOT be reported as ErrNotOwnerOrEditor: %v", err)
 	}
 	if err == nil || !strings.Contains(err.Error(), "create itinerary item") {
-		t.Errorf("expected wrapped error, got %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Itinerary item delete — DB-truth via RowsAffected (#345/#343)
-// ---------------------------------------------------------------------------
-
-// TestDeleteItineraryItems_OnlyAffectedReturned pins #345: the service
-// inspects RowsAffected and only appends to the "deleted" slice when a row
-// was actually removed. Trusting "no pgx error" → "deleted" was the bug
-// that #345 fixed for the owner-only path; before the fix, items belonging
-// to a different user silently appeared in the response as "deleted".
-func TestDeleteItineraryItems_OnlyAffectedReturned(t *testing.T) {
-	userID := uuid.New()
-	id1, id2, id3 := uuid.New(), uuid.New(), uuid.New()
-
-	rowsByID := map[uuid.UUID]int64{
-		id1: 1, // owned by user → deleted
-		id2: 0, // foreign or missing → silent no-op at SQL layer
-		id3: 1,
-	}
-
-	q := &stubQueries{tb: t,
-		deleteItineraryItemFn: func(_ context.Context, arg dbgen.DeleteItineraryItemParams) (int64, error) {
-			if arg.UserID != userID {
-				t.Errorf("UserID: got %s, want %s", arg.UserID, userID)
-			}
-			return rowsByID[arg.ID], nil
-		},
-	}
-	svc := newTestService(t, q)
-	deleted, err := svc.DeleteItineraryItems(context.Background(), userID, []uuid.UUID{id1, id2, id3})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(deleted) != 2 {
-		t.Errorf("expected 2 IDs deleted (1 was foreign), got %d: %v", len(deleted), deleted)
-	}
-	for _, got := range deleted {
-		if got == id2 {
-			t.Errorf("foreign ID %s must not appear as deleted", id2)
-		}
-	}
-}
-
-func TestDeleteItineraryItems_AllZeroRowsReturnsNilDeleted(t *testing.T) {
-	// Zero rows for every input is not an error — just an empty result.
-	// (Caller renders this as "nothing to delete", not a 5xx.)
-	q := &stubQueries{tb: t,
-		deleteItineraryItemFn: func(_ context.Context, _ dbgen.DeleteItineraryItemParams) (int64, error) {
-			return 0, nil
-		},
-	}
-	svc := newTestService(t, q)
-	deleted, err := svc.DeleteItineraryItems(context.Background(), uuid.New(), []uuid.UUID{uuid.New(), uuid.New()})
-	if err != nil {
-		t.Errorf("expected nil err for all-foreign deletes, got %v", err)
-	}
-	if len(deleted) != 0 {
-		t.Errorf("expected zero deleted, got %v", deleted)
-	}
-}
-
-func TestDeleteItineraryItems_PartialErrorReturnsSuccessIDs(t *testing.T) {
-	// Partial-failure semantics: errors on some IDs and successes on
-	// others → return the successful IDs with nil error.
-	id1, id2 := uuid.New(), uuid.New()
-	q := &stubQueries{tb: t,
-		deleteItineraryItemFn: func(_ context.Context, arg dbgen.DeleteItineraryItemParams) (int64, error) {
-			if arg.ID == id1 {
-				return 0, errors.New("transient")
-			}
-			return 1, nil
-		},
-	}
-	svc := newTestService(t, q)
-	deleted, err := svc.DeleteItineraryItems(context.Background(), uuid.New(), []uuid.UUID{id1, id2})
-	if err != nil {
-		t.Errorf("expected nil err for partial success, got %v", err)
-	}
-	if len(deleted) != 1 || deleted[0] != id2 {
-		t.Errorf("expected deleted=[%s], got %v", id2, deleted)
-	}
-}
-
-func TestDeleteItineraryItems_AllErrorsReturnsAggregateError(t *testing.T) {
-	// All deletions fail → return aggregate error so the handler can
-	// surface a 5xx instead of pretending success.
-	q := &stubQueries{tb: t,
-		deleteItineraryItemFn: func(_ context.Context, _ dbgen.DeleteItineraryItemParams) (int64, error) {
-			return 0, errors.New("db down")
-		},
-	}
-	svc := newTestService(t, q)
-	_, err := svc.DeleteItineraryItems(context.Background(), uuid.New(), []uuid.UUID{uuid.New(), uuid.New()})
-	if err == nil || !strings.Contains(err.Error(), "deletions failed") {
-		t.Errorf("expected aggregate error, got %v", err)
-	}
-}
-
-// TestDeleteItineraryItemsForOwnerOrEditor_OnlyAffectedReturned pins #343:
-// the authz-gated delete path also reports DB truth via RowsAffected
-// rather than swallowing zero-row no-ops as success. The original
-// owner-or-editor query was annotated `:exec` (no RowsAffected) and
-// callers saw a bogus success for every ID regardless of authz.
-func TestDeleteItineraryItemsForOwnerOrEditor_OnlyAffectedReturned(t *testing.T) {
-	userID := uuid.New()
-	id1, id2, id3 := uuid.New(), uuid.New(), uuid.New()
-	rowsByID := map[uuid.UUID]int64{
-		id1: 1, // owner/editor → deleted
-		id2: 0, // viewer or non-collaborator → no-op
-		id3: 1,
-	}
-	q := &stubQueries{tb: t,
-		deleteItineraryItemByOwnerOrEditorFn: func(_ context.Context, arg dbgen.DeleteItineraryItemByOwnerOrEditorParams) (int64, error) {
-			return rowsByID[arg.ID], nil
-		},
-	}
-	svc := newTestService(t, q)
-	deleted, err := svc.DeleteItineraryItemsForOwnerOrEditor(context.Background(), userID, []uuid.UUID{id1, id2, id3})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(deleted) != 2 {
-		t.Errorf("expected 2 IDs deleted, got %d: %v", len(deleted), deleted)
-	}
-	for _, got := range deleted {
-		if got == id2 {
-			t.Errorf("non-collaborator ID %s must not appear as deleted", id2)
-		}
-	}
-}
-
-func TestDeleteItineraryItemsForOwnerOrEditor_AllErrorsReturnsAggregate(t *testing.T) {
-	q := &stubQueries{tb: t,
-		deleteItineraryItemByOwnerOrEditorFn: func(_ context.Context, _ dbgen.DeleteItineraryItemByOwnerOrEditorParams) (int64, error) {
-			return 0, errors.New("db down")
-		},
-	}
-	svc := newTestService(t, q)
-	_, err := svc.DeleteItineraryItemsForOwnerOrEditor(context.Background(), uuid.New(), []uuid.UUID{uuid.New()})
-	if err == nil || !strings.Contains(err.Error(), "deletions failed") {
-		t.Errorf("expected aggregate error, got %v", err)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// MoveItineraryItem — owner-or-editor authz (#361 P2)
-// ---------------------------------------------------------------------------
-
-// TestMoveItineraryItem_HappyPath pins the #361 fix: the service calls
-// MoveItineraryItemForOwnerOrEditor (not the legacy owner-only query) so
-// editor-role collaborators don't hit pgx.ErrNoRows on a legitimate move.
-func TestMoveItineraryItem_HappyPath(t *testing.T) {
-	q := &stubQueries{tb: t,
-		moveItineraryItemForOwnerOrEditorFn: func(_ context.Context, arg dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error) {
-			if !arg.DayNumber.Valid || arg.DayNumber.Int32 != 3 {
-				t.Errorf("DayNumber: got %+v, want 3", arg.DayNumber)
-			}
-			if !arg.OrderInDay.Valid || arg.OrderInDay.Int32 != 2 {
-				t.Errorf("OrderInDay: got %+v, want 2", arg.OrderInDay)
-			}
-			return dbgen.ItineraryItem{ID: uuid.New()}, nil
-		},
-	}
-	svc := newTestService(t, q)
-	if _, err := svc.MoveItineraryItem(context.Background(), uuid.New(), uuid.New(), uuid.New(), 3, 2); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-// TestMoveItineraryItem_TargetPosClampedToOne pins the
-// "targetPos <= 0 → 1" sanitization so a poorly-supplied client value
-// can't write order_in_day=0 (which our 1-indexed schema treats as NULL
-// per int4FromInt's contract).
-func TestMoveItineraryItem_TargetPosClampedToOne(t *testing.T) {
-	q := &stubQueries{tb: t,
-		moveItineraryItemForOwnerOrEditorFn: func(_ context.Context, arg dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error) {
-			if !arg.OrderInDay.Valid || arg.OrderInDay.Int32 != 1 {
-				t.Errorf("OrderInDay must be clamped to 1, got %+v", arg.OrderInDay)
-			}
-			return dbgen.ItineraryItem{}, nil
-		},
-	}
-	svc := newTestService(t, q)
-	if _, err := svc.MoveItineraryItem(context.Background(), uuid.New(), uuid.New(), uuid.New(), 1, 0); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if _, err := svc.MoveItineraryItem(context.Background(), uuid.New(), uuid.New(), uuid.New(), 1, -5); err != nil {
-		t.Fatalf("unexpected error (negative): %v", err)
-	}
-}
-
-func TestMoveItineraryItem_QueryErrorWrapped(t *testing.T) {
-	q := &stubQueries{tb: t,
-		moveItineraryItemForOwnerOrEditorFn: func(_ context.Context, _ dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error) {
-			return dbgen.ItineraryItem{}, errors.New("db down")
-		},
-	}
-	svc := newTestService(t, q)
-	_, err := svc.MoveItineraryItem(context.Background(), uuid.New(), uuid.New(), uuid.New(), 1, 1)
-	if err == nil || !strings.Contains(err.Error(), "move itinerary item") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
