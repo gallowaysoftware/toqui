@@ -617,3 +617,62 @@ func TestOpenAIBuildRequest_ExtraBodyNeverReplacesReservedKeys(t *testing.T) {
 		t.Errorf("reserved keys replaced: stream=%v model=%v", body["stream"], body["model"])
 	}
 }
+
+// A tool call's arguments are held back until the call is complete, so the
+// stream would look dead while a long call is written. Each fragment must
+// show up as activity, and the events that carry content must not change.
+func TestOpenAIProcessStream_ToolCallFragmentsSignalActivity(t *testing.T) {
+	feed := newLineFeed(t, (&OpenAIProvider{}).processStream)
+
+	for _, fragment := range []string{
+		`{"choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"create_itinerary_items","arguments":""}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"items\":["}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"title\":\"Tram 28\"}"}}]}}]}`,
+		`{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"]}"}}]}}]}`,
+	} {
+		feed.send(fragment)
+		if ev := feed.next(); ev.Type != EventActivity {
+			t.Fatalf("a tool-call fragment produced %+v, want activity", ev)
+		}
+	}
+
+	feed.send(`{"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`)
+	if ev := feed.next(); ev.Type != EventActivity {
+		t.Fatalf("the finishing chunk first produced %+v, want activity", ev)
+	}
+	call := feed.next()
+	if call.Type != EventToolCall || call.Tool.Arguments != `{"items":[{"title":"Tram 28"}]}` {
+		t.Fatalf("got %+v, want the stitched tool call", call)
+	}
+
+	feed.send(`[DONE]`)
+	if ev := feed.next(); ev.Type != EventActivity {
+		t.Fatalf("the done line first produced %+v, want activity", ev)
+	}
+	if ev := feed.next(); ev.Type != EventDone || ev.StopReason != "tool_use" {
+		t.Fatalf("got %+v, want done with tool_use", ev)
+	}
+}
+
+// What else a server sends while the model has nothing for the traveler yet:
+// keep-alive comments, reasoning the adapter does not pass on, empty deltas.
+func TestOpenAIProcessStream_LinesWithNoContentSignalActivity(t *testing.T) {
+	feed := newLineFeed(t, (&OpenAIProvider{}).processStream)
+
+	feed.sendLine(`: keep-alive`)
+	feed.wantOnlyActivity("a comment line")
+	for _, silent := range []string{
+		`{"choices":[{"index":0,"delta":{"role":"assistant","content":""}}]}`,
+		`{"choices":[{"index":0,"delta":{"reasoning_content":"The traveler wants"}}]}`,
+		`{"choices":[]}`,
+	} {
+		feed.send(silent)
+		feed.wantOnlyActivity(silent)
+	}
+
+	feed.send(`{"choices":[{"index":0,"delta":{"content":"Lisbon"}}]}`)
+	feed.wantOnlyActivity("the text chunk, first,")
+	if ev := feed.next(); ev.Type != EventTextDelta || ev.Text != "Lisbon" {
+		t.Fatalf("got %+v, want the text", ev)
+	}
+}

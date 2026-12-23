@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -197,6 +198,161 @@ func TestChatToolLoop_RejectedCallStillGuarded(t *testing.T) {
 	}
 	if len(items) != 1 || items[0].DayNumber.Int32 != 1 {
 		t.Fatalf("saved %d items, want the one re-prompted item on day 1", len(items))
+	}
+}
+
+// planningRun is one planning message sent on a fresh trip and session: what
+// the client received, and what the conversation's history then holds.
+type planningRun struct {
+	events     []chat.StreamEvent
+	history    []*chatstore.ChatMessage
+	historyErr error
+	modelCalls int
+	items      []dbgen.ItineraryItem
+}
+
+// planningTurn plays turns through the chat service with the real
+// create_itinerary_items tool.
+func planningTurn(t *testing.T, googleID string, turns [][]ai.Event) planningRun {
+	t.Helper()
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	queries := dbgen.New(env.Pool)
+	tripSvc := trip.NewService(env.Pool)
+
+	user, err := queries.UpsertUserByGoogleID(ctx, dbgen.UpsertUserByGoogleIDParams{
+		GoogleID: pgtype.Text{String: googleID, Valid: true},
+		Email:    googleID + "@example.com",
+		Name:     pgtype.Text{String: "Planner", Valid: true},
+	})
+	if err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	tr, err := tripSvc.Create(ctx, user.ID, "Lisbon", "", nil, nil)
+	if err != nil {
+		t.Fatalf("create trip: %v", err)
+	}
+
+	provider := &scriptedAIProvider{turns: turns}
+	svc := chat.NewService(provider, chatstore.New(env.Pool), tools.NewRegistry(), persona.NewRegistry(persona.NewComposer(nil)))
+	stream, sessionID, err := svc.SendMessage(ctx, chat.SendMessageParams{
+		UserID:     user.ID,
+		TripID:     tr.ID.String(),
+		Content:    "Build my day 1 itinerary",
+		Mode:       "planning",
+		ExtraTools: []tools.Tool{handlers.NewCreateItineraryTool(tripSvc, tr.ID, user.ID, nil)},
+	})
+	if err != nil {
+		t.Fatalf("send message: %v", err)
+	}
+	var run planningRun
+	for e := range stream {
+		run.events = append(run.events, e)
+	}
+	run.modelCalls = provider.calls
+
+	run.history, run.historyErr = svc.GetHistory(ctx, user.ID, tr.ID.String(), sessionID, 50)
+	run.items, err = queries.ListItineraryItemsByTrip(ctx, tr.ID)
+	if err != nil {
+		t.Fatalf("list items: %v", err)
+	}
+	return run
+}
+
+// reply returns the turn's reply as the client was sent it and as history
+// shows it, failing unless they are one message with the same text.
+func (r planningRun) reply(t *testing.T) string {
+	t.Helper()
+	if r.historyErr != nil {
+		t.Fatalf("get history: %v (the session must outlive the turn)", r.historyErr)
+	}
+	var complete []chat.StreamEvent
+	for _, e := range r.events {
+		switch e.Type {
+		case "error":
+			t.Fatalf("stream error: %s", e.Error)
+		case "message_complete":
+			complete = append(complete, e)
+		}
+	}
+	if len(complete) != 1 {
+		t.Fatalf("got %d message_complete events, want 1", len(complete))
+	}
+	var shown []*chatstore.ChatMessage
+	for _, m := range r.history {
+		if m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
+			shown = append(shown, m)
+		}
+	}
+	if len(shown) != 1 {
+		t.Fatalf("history shows %d assistant messages, want 1", len(shown))
+	}
+	if shown[0].Content != complete[0].Text || shown[0].ID != complete[0].MessageID {
+		t.Fatalf("history holds message %s:\n%q\nmessage_complete named %s:\n%q", shown[0].ID, shown[0].Content, complete[0].MessageID, complete[0].Text)
+	}
+	return complete[0].Text
+}
+
+// TestChatToolLoop_TextAroundAToolIsOneStoredReply: what the model says before
+// and after a tool call is one reply. A reloaded conversation must show the
+// same single message the live one ended with, each passage once.
+func TestChatToolLoop_TextAroundAToolIsOneStoredReply(t *testing.T) {
+	const before, after = "Here's what I'm thinking for day 1.", "All set — Tram 28 is on day 1."
+	run := planningTurn(t, "g_tool_loop_reply", [][]ai.Event{
+		{
+			{Type: ai.EventTextDelta, Text: before},
+			{Type: ai.EventToolCall, Tool: &ai.ToolCall{ID: "call_1", Name: "create_itinerary_items", Arguments: `{"items":[{"day_number":1,"title":"Ride Tram 28","type":"activity"}]}`}},
+			{Type: ai.EventDone, StopReason: "tool_use"},
+		},
+		{{Type: ai.EventTextDelta, Text: after}, {Type: ai.EventDone, StopReason: "end_turn"}},
+	})
+
+	if got, want := run.reply(t), before+"\n\n"+after; got != want {
+		t.Errorf("reply = %q, want %q", got, want)
+	}
+	if len(run.items) != 1 {
+		t.Errorf("saved %d items, want 1", len(run.items))
+	}
+}
+
+// TestChatToolLoop_IterationCapEndsWithAReply: a turn that spends every
+// iteration on tool calls still tells the traveler what was done. The model
+// here answers the closing request with yet another tool call, which must not
+// run, so the reply is built from the tool results.
+func TestChatToolLoop_IterationCapEndsWithAReply(t *testing.T) {
+	run := planningTurn(t, "g_tool_loop_cap", [][]ai.Event{
+		toolTurn("call_n", `{"items":[{"day_number":1,"title":"Ride Tram 28","type":"activity"}]}`),
+	})
+
+	reply := run.reply(t)
+	if !strings.Contains(reply, "- Adding plan items: 1 added, in 7 calls") {
+		t.Errorf("reply = %q, want it to say one item was added over 7 calls", reply)
+	}
+	if run.modelCalls != 8 {
+		t.Errorf("model was called %d times, want 7 iterations and one closing request", run.modelCalls)
+	}
+	if len(run.items) != 1 {
+		t.Errorf("saved %d items, want 1", len(run.items))
+	}
+}
+
+// TestChatToolLoop_FailureAfterAToolKeepsTheConversation: when the model fails
+// after a tool has changed the plan, the traveler gets a reply and the new
+// session survives. It used to be deleted, leaving saved items and no trace.
+func TestChatToolLoop_FailureAfterAToolKeepsTheConversation(t *testing.T) {
+	run := planningTurn(t, "g_tool_loop_failure", [][]ai.Event{
+		toolTurn("call_1", `{"items":[{"day_number":1,"title":"Ride Tram 28","type":"activity"}]}`),
+		{{Type: ai.EventError, Error: errors.New("upstream closed")}},
+	})
+
+	reply := run.reply(t)
+	if !strings.Contains(reply, "- Adding plan items: 1 added") {
+		t.Errorf("reply = %q, want it to say one item was added", reply)
+	}
+	if len(run.items) != 1 {
+		t.Errorf("saved %d items, want 1", len(run.items))
 	}
 }
 

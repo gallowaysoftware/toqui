@@ -1795,6 +1795,152 @@ describe("useChat", () => {
   // lastFailedMessage retry tracking
   // =========================================================================
 
+  // =========================================================================
+  // Heartbeats and the silence limit
+  // =========================================================================
+
+  describe("a long reply", () => {
+    /**
+     * A stream that sends each event after its wait and then ends, or with
+     * `hangs` stays open and silent until the client aborts it, as a dead
+     * connection would.
+     */
+    function timedStream(steps: Array<[waitMs: number, event: Partial<SendMessageResponse>]>, hangs = false) {
+      return (_req: unknown, opts: { signal: AbortSignal }) =>
+        (async function* () {
+          const aborted = new Promise<never>((_, reject) => {
+            opts.signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+          });
+          for (const [waitMs, event] of steps) {
+            await Promise.race([new Promise((resolve) => setTimeout(resolve, waitMs)), aborted]);
+            yield event;
+          }
+          if (hangs) await aborted;
+        })();
+    }
+
+    async function pass(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows nothing for a heartbeat and does not render for it", async () => {
+      const heartbeat = evt("heartbeat", {});
+      mockSendMessage.mockImplementation(
+        timedStream([
+          [0, evt("textDelta", { text: "On it." })],
+          [15_000, heartbeat],
+          [15_000, heartbeat],
+          [15_000, heartbeat],
+          [1_000, evt("messageComplete", { fullContent: "On it.", messageId: "m1", sessionId: "s1" })],
+        ]),
+      );
+      let renders = 0;
+      const { result, unmount } = renderHook(() => {
+        renders += 1;
+        return useChat(undefined, "selection");
+      });
+
+      act(() => {
+        void result.current.sendMessage("Plan my week");
+      });
+      await pass(500);
+      const shownBefore = result.current.messages;
+      const rendersBefore = renders;
+      expect(shownBefore.map((m) => m.content)).toEqual(["Plan my week", "On it."]);
+
+      await pass(45_000);
+      expect(renders).toBe(rendersBefore);
+      expect(result.current.messages).toBe(shownBefore);
+
+      await pass(1_000);
+      expect(result.current.isStreaming).toBe(false);
+      expect(result.current.messages.map((m) => [m.role, m.content, m.isError ?? false])).toEqual([
+        ["user", "Plan my week", false],
+        ["assistant", "On it.", false],
+      ]);
+      unmount();
+    });
+
+    it("is not given up on while the server keeps sending, however long it takes", async () => {
+      const heartbeats = Array.from({ length: 20 }, (): [number, Partial<SendMessageResponse>] => [
+        15_000,
+        evt("heartbeat", {}),
+      ]);
+      mockSendMessage.mockImplementation(
+        timedStream([
+          ...heartbeats,
+          [1_000, evt("messageComplete", { fullContent: "Your week is planned.", messageId: "m1", sessionId: "s1" })],
+        ]),
+      );
+      const { result, unmount } = renderHook(() => useChat(undefined, "selection"));
+
+      act(() => {
+        void result.current.sendMessage("Plan my week");
+      });
+      await pass(5 * 60_000);
+      expect(result.current.isStreaming).toBe(true);
+      await pass(1_000);
+
+      expect(result.current.isStreaming).toBe(false);
+      expect(result.current.messages.map((m) => m.content)).toEqual(["Plan my week", "Your week is planned."]);
+      expect(result.current.lastFailedMessage).toBeNull();
+      unmount();
+    });
+
+    it("is given up on after 90s of nothing, and the message is kept for a retry", async () => {
+      mockSendMessage.mockImplementation(
+        timedStream(
+          [
+            [60_000, evt("heartbeat", {})],
+            [60_000, evt("textDelta", { text: "Let me" })],
+          ],
+          true,
+        ),
+      );
+      const { result, unmount } = renderHook(() => useChat(undefined, "selection"));
+
+      act(() => {
+        void result.current.sendMessage("Plan my week");
+      });
+      await pass(120_000 + 89_000);
+      expect(result.current.isStreaming).toBe(true);
+      await pass(1_000);
+
+      expect(result.current.isStreaming).toBe(false);
+      expect(result.current.messages.map((m) => m.content)).toEqual([
+        "Plan my week",
+        "Stream timed out. Please try again.",
+      ]);
+      expect(result.current.lastFailedMessage?.content).toBe("Plan my week");
+      unmount();
+    });
+
+    it("leaves no timer running once the reply has ended", async () => {
+      mockSendMessage.mockImplementation(
+        timedStream([[0, evt("messageComplete", { fullContent: "Done.", messageId: "m1", sessionId: "s1" })]]),
+      );
+      const { result, unmount } = renderHook(() => useChat(undefined, "selection"));
+
+      act(() => {
+        void result.current.sendMessage("Plan my week");
+      });
+      await pass(500);
+
+      expect(result.current.isStreaming).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+      unmount();
+    });
+  });
+
   describe("lastFailedMessage", () => {
     it("starts as null", () => {
       const { result } = renderHook(() => useChat("trip-1", "planning"));
@@ -1844,16 +1990,6 @@ describe("useChat", () => {
 
       expect(result.current.lastFailedMessage).toBeNull();
     });
-
-    // LB-7 timeout-abort behavior is verified end-to-end against the
-    // 90s timeout in the implementation. A vitest-fake-timers test of
-    // this codepath leaked timer state and cascaded into 3 downstream
-    // test failures, so the fix is covered by the existing "intentional
-    // stop" test (which still passes — proving the user-stop branch is
-    // preserved) plus the manual "I typed a long message and it timed
-    // out, my text is in the input now" QA path. If the LB-7 contract
-    // ever regresses, the obvious symptom is loss-of-typed-content on
-    // a slow stream and will surface immediately under PH load.
 
     it("clears lastFailedMessage at the start of the next sendMessage", async () => {
       mockSendMessage

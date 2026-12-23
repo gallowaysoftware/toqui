@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/ledongthuc/pdf"
@@ -25,13 +29,35 @@ import (
 
 type Service struct {
 	provider      ai.Provider
-	chatStore     *chatstore.Store
+	chatStore     messageStore
+	limits        timeLimits
 	tools         *tools.Registry
 	personas      *persona.Registry
 	cache         *ai.ResponseCache // nil when caching is disabled
 	budget        *ai.TokenBudget   // nil when budget is unlimited (legacy in-memory)
 	budgetChecker costBudgetChecker // nil when cost-based budget is disabled
 	aiTokenMetric aiTokenCounter    // nil when metrics are disabled
+}
+
+type messageStore interface {
+	CreateSession(ctx context.Context, userID, tripID, mode string) (*chatstore.ChatSession, error)
+	GetSession(ctx context.Context, userID, tripID, sessionID string) (*chatstore.ChatSession, error)
+	DeleteSession(ctx context.Context, userID, tripID, sessionID string) error
+	ListSessions(ctx context.Context, userID, tripID string, limit int) ([]*chatstore.ChatSession, error)
+	MoveSessionToTrip(ctx context.Context, userID, fromTripID, toTripID, sessionID string) error
+	AddMessages(ctx context.Context, userID, tripID, sessionID string, msgs ...*chatstore.ChatMessage) error
+	AddMessageWithMode(ctx context.Context, userID, tripID, sessionID string, msg *chatstore.ChatMessage, mode string) error
+	GetMessages(ctx context.Context, userID, tripID, sessionID string, limit int) ([]*chatstore.ChatMessage, error)
+	GetOldestMessages(ctx context.Context, userID, tripID, sessionID string, limit int) ([]*chatstore.ChatMessage, error)
+	UpdateSummary(ctx context.Context, userID, tripID, sessionID, summary string, messageCount int) error
+}
+
+// timeLimits bound a turn and each of its model streams; see streamQuietLimit,
+// streamCeiling and TurnCeiling.
+type timeLimits struct {
+	quiet   time.Duration
+	ceiling time.Duration
+	turn    time.Duration
 }
 
 // costBudgetChecker checks the DB-backed daily cost budget before AI calls.
@@ -49,6 +75,7 @@ func NewService(provider ai.Provider, chatStore *chatstore.Store, toolRegistry *
 	return &Service{
 		provider:  provider,
 		chatStore: chatStore,
+		limits:    timeLimits{quiet: streamQuietLimit, ceiling: streamCeiling, turn: TurnCeiling},
 		tools:     toolRegistry,
 		personas:  personas,
 	}
@@ -132,7 +159,17 @@ type Attachment struct {
 	Data      []byte
 }
 
+// SendMessage runs one turn. ctx ends when the client goes. What the turn does
+// from here on is also bound by the turn's own deadline, except writing down
+// what it produced (storeForTurn), which neither ends.
 func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-chan StreamEvent, string, error) {
+	turnCtx, endTurn := turnContext(ctx, time.Now().Add(s.limits.turn))
+	turnRuns := false
+	defer func() {
+		if !turnRuns {
+			endTurn()
+		}
+	}()
 	sessionID := params.SessionID
 
 	// Use "_lobby" as the chat-store trip scope for selection mode (no trip)
@@ -155,7 +192,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	// enforcer — it reads actual spend from the ai_usage table. The legacy
 	// in-memory token budget above is a fast pre-check; this is the hard limit.
 	if s.budgetChecker != nil {
-		if err := s.budgetChecker.Check(ctx); err != nil {
+		if err := s.budgetChecker.Check(turnCtx); err != nil {
 			return nil, "", ai.ErrBudgetExhausted
 		}
 	}
@@ -163,12 +200,23 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	// Create session if needed
 	isNewSession := false
 	if sessionID == "" {
-		session, err := s.chatStore.CreateSession(ctx, params.UserID.String(), storeTripID, params.Mode)
+		session, err := s.chatStore.CreateSession(turnCtx, params.UserID.String(), storeTripID, params.Mode)
 		if err != nil {
 			return nil, "", fmt.Errorf("create session: %w", err)
 		}
 		sessionID = session.ID
 		isNewSession = true
+	}
+
+	// Stored before the first model call of the turn (a new persona, a
+	// conversation summary), so that a turn those calls use up still has the
+	// question in history to answer.
+	userMsg := &chatstore.ChatMessage{
+		Role:    "user",
+		Content: params.Content,
+	}
+	if err := s.chatStore.AddMessageWithMode(turnCtx, params.UserID.String(), storeTripID, sessionID, userMsg, params.Mode); err != nil {
+		return nil, "", fmt.Errorf("store user message: %w", err)
 	}
 
 	// Resolve persona: explicit ID > trip context resolution > default (Toqui)
@@ -180,7 +228,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 		}
 	}
 	if activePersona == nil && params.DestinationCountry != "" && len(params.TripThemes) > 0 {
-		p, err := s.personas.Resolve(ctx, params.DestinationCountry, params.TripThemes)
+		p, err := s.personas.Resolve(turnCtx, params.DestinationCountry, params.TripThemes)
 		if err == nil {
 			activePersona = p
 		}
@@ -189,21 +237,10 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 		activePersona = s.personas.Default()
 	}
 
-	// Store user message. We save the ID so it can be rolled back if the AI
-	// response fails (preventing orphaned messages in chat history).
-	userMsg := &chatstore.ChatMessage{
-		Role:    "user",
-		Content: params.Content,
-	}
-	if err := s.chatStore.AddMessageWithMode(ctx, params.UserID.String(), storeTripID, sessionID, userMsg, params.Mode); err != nil {
-		return nil, "", fmt.Errorf("store user message: %w", err)
-	}
-	_ = userMsg.ID // populated by AddMessage (no longer used for cleanup)
-
 	// Load the session to check message count for summarization.
 	// Best-effort: if the session can't be loaded, we skip summarization
 	// and proceed with the standard 50-message window.
-	session, sessionErr := s.chatStore.GetSession(ctx, params.UserID.String(), storeTripID, sessionID)
+	session, sessionErr := s.chatStore.GetSession(turnCtx, params.UserID.String(), storeTripID, sessionID)
 	if sessionErr != nil {
 		slog.Warn("failed to load session for summarization check, proceeding without summary",
 			"session_id", sessionID,
@@ -215,12 +252,16 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	// accumulated enough messages. This is a best-effort background
 	// operation — failures are logged but do not block the chat flow.
 	if session != nil {
-		s.MaybeRefreshSummary(ctx, params.UserID.String(), storeTripID, sessionID, session)
+		s.MaybeRefreshSummary(turnCtx, params.UserID.String(), storeTripID, sessionID, session)
 	}
 
 	// Load history
-	history, err := s.chatStore.GetMessages(ctx, params.UserID.String(), storeTripID, sessionID, recentMessageWindow)
+	history, err := s.chatStore.GetMessages(turnCtx, params.UserID.String(), storeTripID, sessionID, recentMessageWindow)
 	if err != nil {
+		if errors.Is(context.Cause(turnCtx), errTurnCeiling) {
+			slog.Warn("turn ceiling reached before the reply began", "session_id", sessionID)
+			return s.replyWith(ctx, closingNote(turnLimitLead, nil), params.UserID, storeTripID, sessionID), sessionID, nil
+		}
 		return nil, "", fmt.Errorf("load history: %w", err)
 	}
 
@@ -248,6 +289,10 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 		}
 		messages = append(messages, m)
 	}
+	// Rows from before a call and its results were stored together, and a
+	// pair the window above cut in two: a strict provider refuses them, on
+	// every turn until they leave the window.
+	messages = ai.PairedToolMessages(messages)
 
 	// If the current message has attachments, enrich the last user message
 	// with multimodal content blocks so the AI provider receives them.
@@ -320,7 +365,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 				"mode", params.Mode,
 				"msg_len", len(params.Content),
 			)
-			return s.syntheticCacheResponse(ctx, cached, params.UserID, storeTripID, sessionID), sessionID, nil
+			return s.replyWith(ctx, cached, params.UserID, storeTripID, sessionID), sessionID, nil
 		}
 	}
 
@@ -331,7 +376,9 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	}
 
 	outCh := make(chan StreamEvent, 64)
+	turnRuns = true
 	go func() {
+		defer endTurn()
 		defer close(outCh)
 		// Panic recovery: any panic in the AI provider, tool execution, or
 		// downstream persistence must NOT crash the server goroutine silently.
@@ -355,7 +402,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 				}
 			}
 		}()
-		responseText := s.processEventsWithToolLoop(ctx, aiReq, outCh, extraToolsMap, params.UserID, storeTripID, sessionID, params.PersonaSwitchCh, buildPrompt)
+		responseText, whole := s.processEventsWithToolLoop(ctx, turnCtx, aiReq, outCh, extraToolsMap, params.UserID, storeTripID, sessionID, params.PersonaSwitchCh, buildPrompt)
 
 		// Clean up on AI failure: only delete the session if it was freshly
 		// created and the AI produced zero response text. We no longer delete
@@ -378,7 +425,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 		}
 
 		// Cache the response after streaming completes (only for eligible requests).
-		if s.cache != nil && s.cache.Eligible(userIDStr, aiReq) && responseText != "" {
+		if s.cache != nil && s.cache.Eligible(userIDStr, aiReq) && whole && responseText != "" {
 			s.cache.Put(userIDStr, aiReq, responseText)
 			slog.Debug("llm response cached",
 				"mode", params.Mode,
@@ -397,10 +444,23 @@ const (
 	// web_search (Run 16 R-02 P2: exhausted at 5).
 	maxToolLoopIterations = 7
 
-	// turnTimeout is the per-turn deadline for the AI provider channel. If the
-	// provider goroutine stalls or panics without closing the channel,
-	// processOneTurn returns an error after this duration rather than hanging.
-	turnTimeout = 90 * time.Second
+	// streamQuietLimit is how long one model stream may deliver nothing before
+	// it is abandoned. Some OpenAI-compatible servers send a tool call as a
+	// single chunk and nothing while the model writes it: 22 plan items took
+	// about 80 s on a busy local model at ~20 tokens/s, and this allows a call
+	// twice that size.
+	streamQuietLimit = 3 * time.Minute
+
+	// streamCeiling stops a stream that keeps sending but never finishes. The
+	// providers' HTTP clients allow a whole request the same five minutes, so
+	// a longer ceiling would not be honoured.
+	streamCeiling = 5 * time.Minute
+
+	// TurnCeiling ends a whole turn: every stream, tool and retry of one
+	// reply. Seven streams at their own ceiling would hold a connection for
+	// over half an hour; this allows three, or seven of two minutes each. The
+	// server's write deadline for the chat stream is set from it.
+	TurnCeiling = 15 * time.Minute
 )
 
 // calledTool reports whether any call's canonical name (tools.CanonicalToolName,
@@ -443,9 +503,23 @@ func itinerarySettled(calls []ai.ToolCall, results []ai.ToolResult) bool {
 // continuation loop. When the AI stops for tool use, tool results are sent back
 // and the AI continues generating. This loops until the AI produces a final
 // response (stop_reason=end_turn) or the iteration limit is reached.
-func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatRequest, outCh chan<- StreamEvent, extraTools map[string]tools.Tool, userID uuid.UUID, tripID, sessionID string, personaSwitchCh <-chan *persona.Persona, buildPrompt func(*persona.Persona) string) string {
-	var fullResponse strings.Builder     // reset each iteration (for AI context)
-	var completeResponse strings.Builder // never reset (for messageComplete fullContent)
+//
+// The reply is the text of every stream the loop accepted, in order, plus a
+// closing note when the loop had to write one. A draft the loop rejected and
+// re-prompted is not part of it. The same text is stored as the turn's one
+// assistant message, sent in message_complete and returned. whole is false
+// when the loop, not the model, had to end the reply.
+//
+// ctx ends when the client goes; turnCtx, from turnContext, also ends at the
+// turn's deadline.
+func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq *ai.ChatRequest, outCh chan<- StreamEvent, extraTools map[string]tools.Tool, userID uuid.UUID, tripID, sessionID string, personaSwitchCh <-chan *persona.Persona, buildPrompt func(*persona.Persona) string) (reply string, whole bool) {
+	// Sends go by the client's context: the turn's own deadline must not drop
+	// the events that close it.
+	emit := func(event StreamEvent) { sendOrDrop(outCh, ctx, event) }
+
+	var said []string // the text of each stream accepted so far
+	var streamed bool // some text has reached the client, accepted or not
+	var work []toolRun
 	var totalInputTokens, totalOutputTokens int
 	// Retry guards. fabricationRetries allows up to 2 retries per request
 	// because Gemini sometimes ignores the first nudge (Run 7 R-05 — both
@@ -457,19 +531,50 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 	var emptyStreamRetried bool // provider returned no events
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 
+	complete := func(passages []string, modelCalls int) string {
+		text := replyText(passages)
+		s.completeTurn(ctx, emit, userID, tripID, sessionID, text)
+		s.logUsage(ctx, userID, aiReq.ModelTier, modelCalls, totalInputTokens, totalOutputTokens)
+		return text
+	}
+	nothingToKeep := func() bool {
+		return len(work) == 0 && strings.TrimSpace(replyText(said)) == ""
+	}
+	// interrupted ends a turn whose client has gone. Nothing can be sent, but
+	// what was said and done is stored for the traveler to find.
+	interrupted := func() (string, bool) {
+		if nothingToKeep() {
+			return "", false
+		}
+		text := replyText(append(said, closingNote(interruptedLead, work)))
+		s.storeReply(ctx, userID, tripID, sessionID, text)
+		return text, false
+	}
+	// fail ends a turn the model did not finish. With nothing said and
+	// nothing changed, an error and a retry lose nothing. Otherwise the reply
+	// so far is kept and closed with a note, so that history holds what the
+	// traveler saw and they are told what the tools did. A turn that used all
+	// its time is always answered: the traveler has waited that long, and the
+	// reply is what tells them so when they come back.
+	fail := func(err error, lead string, modelCalls int) (string, bool) {
+		if nothingToKeep() && !errors.Is(err, errTurnCeiling) {
+			emit(StreamEvent{Type: "error", Error: err.Error()})
+			return "", false
+		}
+		return complete(s.appendClosingNote(emit, said, streamed, lead, work), modelCalls), false
+	}
+
 	for iteration := 0; iteration < maxToolLoopIterations; iteration++ {
-		// Stop if the client disconnected.
 		if ctx.Err() != nil {
 			slog.Info("tool loop: client disconnected, stopping", "iteration", iteration)
-			return fullResponse.String()
+			return interrupted()
+		}
+		if turnCtx.Err() != nil {
+			slog.Warn("tool loop: turn ceiling reached", "session_id", sessionID, "iteration", iteration, "tools_run", len(work))
+			return fail(context.Cause(turnCtx), turnLimitLead, iteration)
 		}
 
-		// Reset the text accumulator at the start of each iteration so that
-		// only the final turn's text is stored in the assistant message.
-		// Some providers (Gemini) re-send earlier text in continuation turns,
-		// which would otherwise cause duplicated content in chat history.
-		// Real-time text_delta events sent to outCh are unaffected.
-		fullResponse.Reset()
+		saidBefore := len(said)
 
 		// Start (or continue) streaming.
 		// Log session_id on every iteration so cross-user contamination can be
@@ -480,58 +585,41 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 			"iteration", iteration,
 			"messages", len(aiReq.Messages),
 		)
-		eventCh, err := s.provider.ChatStream(ctx, aiReq)
-		if err != nil {
-			sendOrDrop(outCh, ctx, StreamEvent{Type: "error", Error: fmt.Sprintf("start chat stream: %v", err)})
-			return ""
-		}
-
-		// Process this turn's events
-		turnText, toolCalls, toolResults, stopReason, turnUsage, streamErr := s.processOneTurn(ctx, eventCh, outCh, extraTools)
-		// Add separator between tool loop turns to avoid run-on text
-		// (e.g., "...some text!More text" → "...some text! More text")
-		if fullResponse.Len() > 0 && len(turnText) > 0 {
-			last := fullResponse.String()[fullResponse.Len()-1]
-			first := turnText[0]
-			if last != ' ' && last != '\n' && first != ' ' && first != '\n' {
-				fullResponse.WriteByte(' ')
-			}
-		}
-		fullResponse.WriteString(turnText)
-
-		// Accumulate into completeResponse (never reset) so
-		// messageComplete.fullContent has ALL text across iterations,
-		// not just the final iteration's (Run 11 R-03 P2).
-		//
-		// Gemini sometimes re-emits pre-tool text in continuation turns.
-		// Strip the overlapping prefix to avoid duplicated paragraphs in
-		// the frontend's fullContent (Run 19 N-01/N-02 stutter).
-		if len(turnText) > 0 {
-			existing := completeResponse.String()
-			if len(existing) > 0 {
-				turnText = stripOverlappingPrefix(existing, turnText)
-			}
-			if len(turnText) > 0 {
-				if completeResponse.Len() > 0 {
-					completeResponse.WriteByte(' ')
-				}
-				completeResponse.WriteString(turnText)
-			}
-		}
+		turn, streamErr := s.runStream(turnCtx, aiReq, emit, streamOpts{extraTools: extraTools, paragraphBreak: streamed})
+		turnText, toolCalls, toolResults := turn.text, turn.toolCalls, turn.toolResults
+		streamed = streamed || turnText != ""
+		said = addPassage(said, turnText)
+		work = append(work, turn.work()...)
 
 		// Accumulate token usage across tool loop iterations.
-		if turnUsage != nil {
-			totalInputTokens += turnUsage.InputTokens
-			totalOutputTokens += turnUsage.OutputTokens
+		if turn.usage != nil {
+			totalInputTokens += turn.usage.InputTokens
+			totalOutputTokens += turn.usage.OutputTokens
 		}
 
 		if streamErr != nil {
-			sendOrDrop(outCh, ctx, StreamEvent{Type: "error", Error: streamErr.Error()})
-			return ""
+			if ctx.Err() != nil {
+				return interrupted()
+			}
+			lead := cutShortLead
+			if errors.Is(streamErr, errStreamCeiling) {
+				lead = turnLimitLead
+			}
+			// At the turn's deadline the provider's own error can win the race.
+			if turnCtx.Err() != nil {
+				streamErr, lead = context.Cause(turnCtx), turnLimitLead
+			}
+			slog.Warn("tool loop: model stream failed",
+				"session_id", sessionID,
+				"iteration", iteration,
+				"tools_run", len(work),
+				"cause", streamFailure(streamErr),
+			)
+			return fail(streamErr, lead, iteration+1)
 		}
 
 		// If the AI stopped for tool use and we have results, continue the loop
-		if stopReason == "tool_use" && len(toolCalls) > 0 {
+		if turn.stopReason == "tool_use" && len(toolCalls) > 0 {
 			slog.Info("tool loop: continuing after tool use",
 				"iteration", iteration+1,
 				"tools_called", len(toolCalls),
@@ -593,26 +681,12 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 			aiReq.Messages = append(aiReq.Messages, toolResultMsg)
 
 			// Persist intermediate messages so history reconstruction includes
-			// the tool_call/tool_result pairing on subsequent turns.
-			//
-			// Content handling is provider-specific:
-			//  - Gemini re-emits the pre-tool text in the continuation turn,
-			//    so storing turnText here creates a duplicate in
-			//    GetChatHistory (Run 5 N-01 P2). We store empty content and
-			//    rely on the final message (via fullResponse) to carry the
-			//    combined text. isToolLoopIntermediate() then filters this
-			//    empty-content intermediate out of the user-facing history.
-			//  - Claude does NOT re-emit. The Reset() at the top of each
-			//    iteration wipes fullResponse, so the pre-tool text only
-			//    survives if we store it here. In that case we keep turnText
-			//    and let it render as a separate assistant turn.
-			intermediateContent := ""
-			if s.provider.Name() != "gemini" {
-				intermediateContent = turnText
-			}
+			// the tool_call/tool_result pairing on subsequent turns. They are
+			// stored without the text spoken before the call: that text is
+			// part of the reply, and a second copy here would show in history
+			// as a separate message the live conversation never had.
 			storedAssistant := &chatstore.ChatMessage{
-				Role:    "assistant",
-				Content: intermediateContent,
+				Role: "assistant",
 			}
 			for _, tc := range toolCalls {
 				storedAssistant.ToolCalls = append(storedAssistant.ToolCalls, chatstore.StoredToolCall{
@@ -622,10 +696,6 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 					ThoughtSignature: tc.ThoughtSignature,
 				})
 			}
-			if err := s.chatStore.AddMessage(ctx, userID.String(), tripID, sessionID, storedAssistant); err != nil {
-				slog.Error("failed to store tool call message", "error", err)
-			}
-
 			storedToolResult := &chatstore.ChatMessage{
 				Role: "user",
 			}
@@ -636,15 +706,16 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 					Content:    tr.Content,
 				})
 			}
-			if err := s.chatStore.AddMessage(ctx, userID.String(), tripID, sessionID, storedToolResult); err != nil {
-				slog.Error("failed to store tool result message", "error", err)
+			// Together: a strict provider refuses a history that holds a
+			// call without its results.
+			if err := s.storeForTurn(ctx, userID, tripID, sessionID, storedAssistant, storedToolResult); err != nil {
+				slog.Error("failed to store tool call and result messages", "error", err)
 			}
 
 			continue // Next iteration of the tool loop
 		}
 
-		// AI finished (end_turn) — store and emit the final response.
-		responseText := fullResponse.String()
+		responseText := turnText
 
 		// Check which tools were actually called this turn so the recovery
 		// branches below can distinguish "the AI did the right thing" from
@@ -675,15 +746,14 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 				aiReq.Messages = append(aiReq.Messages,
 					ai.Message{Role: "user", Content: "(Automated follow-up: your last turn produced no output. Please answer my previous message — call any tools you need and reply with text.)"},
 				)
-				fullResponse.Reset()
 				continue
 			}
 			slog.Warn("suppressing empty assistant turn — no content and no tool calls",
 				"session_id", sessionID,
 				"iteration", iteration,
+				"tools_run", len(work),
 			)
-			sendOrDrop(outCh, ctx, StreamEvent{Type: "error", Error: "no response from AI — please try again"})
-			return ""
+			return fail(errors.New("no response from AI — please try again"), cutShortLead, iteration+1)
 		}
 
 		// Fabrication detection: planning mode, the AI sometimes claims it
@@ -711,7 +781,7 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 				triggered = "past_tense_claim"
 			case userRequestsItineraryCreation(latestUserMsg):
 				triggered = "user_intent"
-			case fabricationRetries == 0 && s.classifyItineraryIntent(ctx, latestUserMsg, responseText):
+			case fabricationRetries == 0 && s.classifyItineraryIntent(turnCtx, latestUserMsg, responseText):
 				triggered = "llm_classifier"
 			}
 			if triggered != "" {
@@ -743,7 +813,7 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 				aiReq.Messages = append(aiReq.Messages,
 					ai.Message{Role: "user", Content: nudge},
 				)
-				fullResponse.Reset()
+				said = said[:saidBefore]
 				continue
 			}
 		}
@@ -763,115 +833,237 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 			aiReq.Messages = append(aiReq.Messages,
 				ai.Message{Role: "user", Content: "(Automated follow-up: you said you would hand this off to a specialist but did not actually call suggest_expert. Call it now to make the handoff happen — do not reply with text.)"},
 			)
-			fullResponse.Reset()
+			said = said[:saidBefore]
 			continue
 		}
 
-		// Strip post-retry meta-narration: after a fabrication retry the AI
-		// sometimes includes self-referential artifacts like "I actually did
-		// call create_itinerary_items in my previous response" or "As I
-		// mentioned, the items have been saved". These confuse the user.
-		responseText = stripRetryArtifacts(responseText)
-		responseText = stripTemplatePlaceholders(responseText)
-
-		assistantMsg := &chatstore.ChatMessage{
-			Role:    "assistant",
-			Content: responseText,
+		// A turn can end on tool calls with nothing said at all.
+		if strings.TrimSpace(replyText(said)) == "" && len(work) > 0 {
+			return complete(s.appendClosingNote(emit, said, streamed, cutShortLead, work), iteration+1), false
 		}
-		if err := s.chatStore.AddMessage(ctx, userID.String(), tripID, sessionID, assistantMsg); err != nil {
-			slog.Error("failed to store assistant message", "error", err)
-		}
-
-		// Use completeResponse for the messageComplete event so the
-		// frontend gets ALL text across tool loop iterations, not just
-		// the final iteration. The stored message uses responseText
-		// (final iteration only) for Gemini history compatibility.
-		fullContent := completeResponse.String()
-		if fullContent == "" {
-			fullContent = responseText
-		}
-		// Remove trailing stutter from accumulated cross-iteration text
-		// (Run 17 N-01 P2: completeResponse can duplicate phrases when
-		// Gemini re-emits pre-tool text in continuation turns).
-		fullContent = stripTrailingStutter(fullContent)
-		fullContent = stripTemplatePlaceholders(fullContent)
-
-		sendOrDrop(outCh, ctx, StreamEvent{
-			Type:      "message_complete",
-			Text:      fullContent,
-			SessionID: sessionID,
-			MessageID: assistantMsg.ID,
-		})
-
-		// Log usage with environment label for cost tracking.
-		s.logUsage(ctx, userID, aiReq.ModelTier, iteration+1, totalInputTokens, totalOutputTokens)
-		return responseText
+		return complete(said, iteration+1), true
 	}
 
-	// Hit iteration limit — log, optionally append a brief note, then store what we have.
 	slog.Warn("tool loop: hit max iterations",
 		"session_id", sessionID,
 		"iterations", maxToolLoopIterations,
 	)
 
-	const iterLimitNote = "\n\n*(Some details may be incomplete due to tool execution constraints.)*"
-	responseText := fullResponse.String()
-	if responseText != "" {
-		// Emit a subtle note so the user knows the response may be partial.
-		select {
-		case outCh <- StreamEvent{Type: "text_delta", Text: iterLimitNote}:
-		case <-ctx.Done():
-		}
-		responseText += iterLimitNote
+	summary, usage, summaryErr := s.summariseWork(turnCtx, aiReq, emit, streamed)
+	said = addPassage(said, summary)
+	if usage != nil {
+		totalInputTokens += usage.InputTokens
+		totalOutputTokens += usage.OutputTokens
 	}
-
-	// Use completeResponse for storage when responseText is empty. This
-	// handles the case where the AI produced text in an earlier iteration
-	// but only called tools in the final iteration — fullResponse.Reset()
-	// cleared the text, making responseText empty. Without this fallback,
-	// the stored message has empty content and gets filtered as an
-	// "intermediate" by isToolLoopIntermediate (Run 21 N-02 P1).
-	storedContent := responseText
-	if strings.TrimSpace(storedContent) == "" && completeResponse.Len() > 0 {
-		storedContent = completeResponse.String()
-		slog.Debug("chat: using completeResponse for storage (responseText was empty)",
+	streamed = streamed || summary != ""
+	if summaryErr != nil || strings.TrimSpace(summary) == "" {
+		slog.Warn("tool loop: no closing summary from the model, describing the tool results instead",
 			"session_id", sessionID,
-			"complete_len", len(storedContent),
+			"cause", streamFailure(summaryErr),
 		)
+		return complete(s.appendClosingNote(emit, said, streamed, capLead, work), maxToolLoopIterations+1), false
 	}
-	storedContent = stripTemplatePlaceholders(storedContent)
-	storedContent = stripTrailingStutter(storedContent)
+	return complete(said, maxToolLoopIterations+1), true
+}
 
-	if strings.TrimSpace(storedContent) == "" {
-		slog.Warn("chat: assistant message has empty content after processing — will be filtered from history",
-			"session_id", sessionID,
-			"response_text_len", len(responseText),
-			"complete_response_len", completeResponse.Len(),
-			"response_text_empty", len(responseText) == 0,
-		)
-	}
+// completeTurn ends a turn: text is stored as its assistant message and sent,
+// unchanged, in message_complete.
+func (s *Service) completeTurn(ctx context.Context, emit func(StreamEvent), userID uuid.UUID, tripID, sessionID, text string) {
+	emit(StreamEvent{
+		Type:      "message_complete",
+		Text:      text,
+		SessionID: sessionID,
+		MessageID: s.storeReply(ctx, userID, tripID, sessionID, text),
+	})
+}
 
+// storeReply is the one place a turn's reply is written.
+func (s *Service) storeReply(ctx context.Context, userID uuid.UUID, tripID, sessionID, text string) (messageID string) {
 	assistantMsg := &chatstore.ChatMessage{
 		Role:    "assistant",
-		Content: storedContent,
+		Content: text,
 	}
-	if err := s.chatStore.AddMessage(ctx, userID.String(), tripID, sessionID, assistantMsg); err != nil {
+	if err := s.storeForTurn(ctx, userID, tripID, sessionID, assistantMsg); err != nil {
 		slog.Error("failed to store assistant message", "error", err)
 	}
+	return assistantMsg.ID
+}
 
-	iterFullContent := completeResponse.String()
-	if iterFullContent == "" {
-		iterFullContent = storedContent
+const turnStoreTimeout = 5 * time.Second
+
+// storeForTurn writes down what a turn produced: its reply, and each tool
+// call with its results. That is kept whether or not the client is still
+// there or the turn has time left, so the write is cut loose from ctx and
+// given a limit of its own. Messages given together are stored together or
+// not at all.
+func (s *Service) storeForTurn(ctx context.Context, userID uuid.UUID, tripID, sessionID string, msgs ...*chatstore.ChatMessage) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), turnStoreTimeout)
+	defer cancel()
+	return s.chatStore.AddMessages(ctx, userID.String(), tripID, sessionID, msgs...)
+}
+
+func cleanReply(text string) string {
+	// Strip post-retry meta-narration: after a fabrication retry the AI
+	// sometimes includes self-referential artifacts like "I actually did
+	// call create_itinerary_items in my previous response" or "As I
+	// mentioned, the items have been saved". These confuse the user.
+	text = stripRetryArtifacts(text)
+	text = stripTrailingStutter(text)
+	return stripTemplatePlaceholders(text)
+}
+
+// addPassage adds one stream's text to the reply's passages. Gemini sometimes
+// re-emits what it said before a tool call when it continues; a head of text
+// that repeats the end of an earlier passage is dropped, so the reply holds it
+// once (Run 19 N-01/N-02 stutter).
+func addPassage(passages []string, text string) []string {
+	for _, p := range passages {
+		text = stripOverlappingPrefix(strings.Trim(p, " \n"), strings.TrimLeft(text, " \n"))
 	}
-	sendOrDrop(outCh, ctx, StreamEvent{
-		Type:      "message_complete",
-		Text:      iterFullContent,
-		SessionID: sessionID,
-		MessageID: assistantMsg.ID,
-	})
+	if strings.TrimSpace(text) == "" {
+		return passages
+	}
+	return append(passages, text)
+}
 
-	s.logUsage(ctx, userID, aiReq.ModelTier, maxToolLoopIterations, totalInputTokens, totalOutputTokens)
-	return responseText
+// replyText is the reply a turn's passages make: each a paragraph of its own.
+// A lone passage is kept as it was streamed.
+func replyText(passages []string) string {
+	paragraphs := passages
+	if len(passages) != 1 {
+		paragraphs = nil
+		for _, p := range passages {
+			if p = strings.Trim(p, " \n"); p != "" {
+				paragraphs = append(paragraphs, p)
+			}
+		}
+	}
+	return cleanReply(strings.Join(paragraphs, "\n\n"))
+}
+
+const (
+	capLead         = "I reached the limit on steps for one reply before I could finish."
+	cutShortLead    = "The AI model stopped responding before I could finish."
+	turnLimitLead   = "This reply ran out of time before I could finish."
+	interruptedLead = "The connection closed before I could finish."
+
+	capSummaryNudge = "(Automated follow-up: this reply has used every tool call it is allowed, and no more can run. Do not call a tool. In two to four sentences, tell me what you changed in my trip during this reply and what is still left to do, going only by the tool results above. Do not repeat what you have already told me.)"
+)
+
+// summariseWork asks the model, with tools withheld, to close a turn that ran
+// out of iterations. Whatever it says is streamed as it arrives.
+func (s *Service) summariseWork(ctx context.Context, aiReq *ai.ChatRequest, emit func(StreamEvent), paragraphBreak bool) (string, *ai.Usage, error) {
+	req := *aiReq
+	req.Tools = nil
+	req.Messages = append(slices.Clone(aiReq.Messages), ai.Message{Role: "user", Content: capSummaryNudge})
+	turn, err := s.runStream(ctx, &req, emit, streamOpts{withholdTools: true, paragraphBreak: paragraphBreak})
+	return turn.text, turn.usage, err
+}
+
+// appendClosingNote ends the reply with a plain account of the tools that ran,
+// for when the model is not there to give one. The note is streamed.
+func (s *Service) appendClosingNote(emit func(StreamEvent), passages []string, streamed bool, lead string, work []toolRun) []string {
+	note := closingNote(lead, work)
+	delta := note
+	if streamed {
+		delta = "\n\n" + note
+	}
+	emit(StreamEvent{Type: "text_delta", Text: delta})
+	return append(passages, note)
+}
+
+type toolRun struct {
+	name   string
+	result string
+}
+
+// toolWorkKinds says how each tool's work reads in a closing note. fragment is
+// matched against tools.CanonicalToolName; countKey names the result field
+// that holds how many items a call changed.
+var toolWorkKinds = []struct {
+	fragment, label, countKey, verb string
+}{
+	{"createitinerary", "Adding plan items", "newly_created_count", "added"},
+	{"deleteitinerary", "Removing plan items", "deleted_count", "removed"},
+	{"reorderitinerary", "Moving plan items", "moved_count", "moved"},
+	{"createtrip", "Creating the trip", "", ""},
+	{"updatetrip", "Updating the trip details", "", ""},
+	{"selecttrip", "Opening the trip", "", ""},
+	{"expert", "Bringing in a specialist", "", ""},
+	{"websearch", "Searching the web", "", ""},
+	{"placelookup", "Looking up places", "", ""},
+	{"nearbyplaces", "Finding places nearby", "", ""},
+	{"weather", "Checking the weather", "", ""},
+	{"currency", "Converting currency", "", ""},
+}
+
+// closingNote lists, per tool in the order first used, how often it ran and
+// how many items its results say were added, removed or moved.
+func closingNote(lead string, work []toolRun) string {
+	type tally struct {
+		label, verb          string
+		calls, failed, items int
+	}
+	var order []string
+	tallies := make(map[string]*tally)
+	for _, run := range work {
+		label, countKey, verb := strings.ReplaceAll(run.name, "_", " "), "", ""
+		canon := tools.CanonicalToolName(run.name)
+		for _, kind := range toolWorkKinds {
+			if strings.Contains(canon, kind.fragment) {
+				label, countKey, verb = kind.label, kind.countKey, kind.verb
+				break
+			}
+		}
+		t, ok := tallies[label]
+		if !ok {
+			t = &tally{label: label, verb: verb}
+			tallies[label] = t
+			order = append(order, label)
+		}
+		t.calls++
+		var result map[string]json.RawMessage
+		if json.Unmarshal([]byte(run.result), &result) != nil {
+			continue
+		}
+		if e, ok := result["error"]; ok && string(e) != "null" {
+			t.failed++
+		}
+		var n int
+		if countKey != "" && json.Unmarshal(result[countKey], &n) == nil {
+			t.items += n
+		}
+	}
+
+	if len(order) == 0 {
+		return lead + " Nothing was changed, so please ask again."
+	}
+
+	var b strings.Builder
+	b.WriteString(lead)
+	b.WriteString(" Here is what was done:\n")
+	for _, label := range order {
+		t := tallies[label]
+		b.WriteString("\n- " + t.label + ": ")
+		switch {
+		case t.verb != "" && t.items > 0:
+			fmt.Fprintf(&b, "%d %s", t.items, t.verb)
+		case t.verb != "":
+			b.WriteString("none " + t.verb)
+		case t.failed == t.calls:
+			b.WriteString("did not go through")
+		default:
+			b.WriteString("done")
+		}
+		if t.calls > 1 {
+			fmt.Fprintf(&b, ", in %d calls", t.calls)
+		}
+		if t.failed > 0 && (t.verb != "" || t.failed < t.calls) {
+			fmt.Fprintf(&b, " (%d failed)", t.failed)
+		}
+	}
+	b.WriteString("\n\nPlease check your trip, and ask again for anything that is still missing.")
+	return b.String()
 }
 
 // sendOrDrop sends a stream event without ever blocking on a dead channel.
@@ -960,112 +1152,201 @@ func (s *Service) logUsage(ctx context.Context, userID uuid.UUID, tier ai.ModelT
 	}
 }
 
-// processOneTurn drains a single AI stream, executing any tool calls.
-// Returns the text produced, tool calls made, tool results, stop reason, usage, and any error.
-func (s *Service) processOneTurn(ctx context.Context, eventCh <-chan ai.Event, outCh chan<- StreamEvent, extraTools map[string]tools.Tool) (text string, toolCalls []ai.ToolCall, toolResults []ai.ToolResult, stopReason string, usage *ai.Usage, err error) {
-	var turnText strings.Builder
-	var turnUsage *ai.Usage
+var (
+	errStreamQuiet   = errors.New("no response from AI")
+	errStreamCeiling = errors.New("AI response did not finish")
+	errTurnCeiling   = errors.New("the reply did not finish in time")
+)
 
-	turnCtx, turnCancel := context.WithTimeout(ctx, turnTimeout)
-	defer turnCancel()
+// The limits are whole minutes, and these errors are shown to the traveler.
+func minutes(d time.Duration) string {
+	return fmt.Sprintf("%d minutes", d/time.Minute)
+}
+
+func (s *Service) quietError() error {
+	return fmt.Errorf("%w for %s — please try again", errStreamQuiet, minutes(s.limits.quiet))
+}
+
+// turnContext bounds everything one turn does: it ends when the client goes
+// or at ends, whichever comes first.
+func turnContext(client context.Context, ends time.Time) (context.Context, context.CancelFunc) {
+	return context.WithDeadlineCause(client, ends, errTurnCeiling)
+}
+
+// streamFailure names why a stream failed, for logs. A provider's own error
+// text can quote the request, so it is not logged from here.
+func streamFailure(err error) string {
+	switch {
+	case err == nil:
+		return "empty"
+	case errors.Is(err, errStreamQuiet):
+		return "quiet_limit"
+	case errors.Is(err, errStreamCeiling):
+		return "ceiling"
+	case errors.Is(err, errTurnCeiling):
+		return "turn_ceiling"
+	default:
+		return "provider_error"
+	}
+}
+
+type turnResult struct {
+	text        string
+	toolCalls   []ai.ToolCall
+	toolResults []ai.ToolResult
+	stopReason  string
+	usage       *ai.Usage
+}
+
+func (t turnResult) work() []toolRun {
+	// processOneTurn appends a call and its result together, so they pair by position.
+	runs := make([]toolRun, 0, len(t.toolResults))
+	for i, tr := range t.toolResults {
+		runs = append(runs, toolRun{name: t.toolCalls[i].Name, result: tr.Content})
+	}
+	return runs
+}
+
+type streamOpts struct {
+	extraTools map[string]tools.Tool
+	// withholdTools ignores any tool call the model makes.
+	withholdTools bool
+	// paragraphBreak starts this stream's text on a new paragraph, because
+	// earlier text of the same reply is already on the client's screen.
+	paragraphBreak bool
+}
+
+// Both stream limits run from here, where the request is sent: a provider that
+// never answers is as quiet as one that stops mid-stream, and however often
+// the adapter retries inside ChatStream, its attempts share the one allowance.
+func (s *Service) runStream(ctx context.Context, req *ai.ChatRequest, emit func(StreamEvent), opts streamOpts) (turnResult, error) {
+	sent := time.Now()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	unanswered := time.AfterFunc(s.limits.quiet, func() { cancel(s.quietError()) })
+	eventCh, err := s.provider.ChatStream(ctx, req)
+	unanswered.Stop()
+	if cause := context.Cause(ctx); errors.Is(cause, errStreamQuiet) {
+		return turnResult{}, cause
+	}
+	if err != nil {
+		return turnResult{}, fmt.Errorf("start chat stream: %w", err)
+	}
+	return s.processOneTurn(ctx, eventCh, emit, opts, sent)
+}
+
+// processOneTurn drains a single AI stream, executing any tool calls. It gives
+// up on a stream that sends nothing for s.limits.quiet or is still going
+// s.limits.ceiling after its request was sent, and returns what the stream
+// produced until then.
+func (s *Service) processOneTurn(ctx context.Context, eventCh <-chan ai.Event, emit func(StreamEvent), opts streamOpts, sent time.Time) (turn turnResult, err error) {
+	var turnText strings.Builder
+	defer func() { turn.text = turnText.String() }()
+
+	quiet := time.NewTimer(s.limits.quiet)
+	defer quiet.Stop()
+	ceilingAt := sent.Add(s.limits.ceiling)
+	ceiling := time.NewTimer(time.Until(ceilingAt))
+	defer ceiling.Stop()
 
 	for {
 		select {
-		case <-turnCtx.Done():
-			if ctx.Err() != nil {
-				// Parent context cancelled (client disconnected).
-				return turnText.String(), toolCalls, toolResults, "", turnUsage, ctx.Err()
-			}
-			// Per-turn timeout expired.
-			return turnText.String(), toolCalls, toolResults, "", turnUsage,
-				fmt.Errorf("turn timeout: AI provider did not respond within %s", turnTimeout)
+		case <-ctx.Done():
+			return turn, context.Cause(ctx)
+
+		case <-quiet.C:
+			return turn, s.quietError()
+
+		case <-ceiling.C:
+			return turn, fmt.Errorf("%w within %s — please try again", errStreamCeiling, minutes(s.limits.ceiling))
 
 		case event, ok := <-eventCh:
 			if !ok {
 				// Channel closed without an EventDone — log and return what we have.
-				if stopReason == "" {
-					slog.Warn("ai stream closed without EventDone",
-						"text_len", turnText.Len(),
-						"tool_calls", len(toolCalls),
-					)
-				}
-				return turnText.String(), toolCalls, toolResults, stopReason, turnUsage, nil
+				slog.Warn("ai stream closed without EventDone",
+					"text_len", turnText.Len(),
+					"tool_calls", len(turn.toolCalls),
+				)
+				return turn, nil
 			}
 
 			switch event.Type {
 			case ai.EventTextDelta:
-				turnText.WriteString(event.Text)
-				select {
-				case outCh <- StreamEvent{Type: "text_delta", Text: event.Text}:
-				case <-turnCtx.Done():
+				if opts.paragraphBreak && turnText.Len() == 0 {
+					emit(StreamEvent{Type: "text_delta", Text: "\n\n"})
 				}
+				turnText.WriteString(event.Text)
+				emit(StreamEvent{Type: "text_delta", Text: event.Text})
 
 			case ai.EventToolCall:
-				if event.Tool != nil {
-					select {
-					case outCh <- StreamEvent{
-						Type:      "tool_call",
-						ToolName:  event.Tool.Name,
-						ToolInput: event.Tool.Arguments,
-					}:
-					case <-turnCtx.Done():
-					}
-
-					// Track this tool call for the continuation message
-					toolCalls = append(toolCalls, *event.Tool)
-
-					// Execute tool — check extra tools first, then global registry.
-					// We tolerate provider name mangling (e.g. Gemini emitting
-					// "createItineraryItemsItems" for "create_itinerary_items") via
-					// the canonicalized fallback; see tools.canonicalizeToolName.
-					var result json.RawMessage
-					var execErr error
-					if extra, ok := lookupExtraTool(extraTools, event.Tool.Name); ok {
-						result, execErr = extra.Execute(ctx, json.RawMessage(event.Tool.Arguments))
-					} else {
-						result, execErr = s.tools.Execute(ctx, event.Tool.Name, []byte(event.Tool.Arguments))
-					}
-
-					var resultStr string
-					if execErr != nil {
-						slog.Error("tool execution failed",
-							"tool", event.Tool.Name,
-							"error", execErr.Error(),
-						)
-						resultStr = fmt.Sprintf(`{"error": %q}`, execErr.Error())
-					} else {
-						resultStr = string(result)
-					}
-
-					select {
-					case outCh <- StreamEvent{
-						Type:       "tool_result",
-						ToolName:   event.Tool.Name,
-						ToolResult: resultStr,
-					}:
-					case <-turnCtx.Done():
-					}
-
-					// Collect tool result for the continuation message
-					toolResults = append(toolResults, ai.ToolResult{
-						ToolCallID: event.Tool.ID,
-						Name:       event.Tool.Name,
-						Content:    resultStr,
-					})
+				if event.Tool == nil || opts.withholdTools {
+					break
 				}
+				emit(StreamEvent{
+					Type:      "tool_call",
+					ToolName:  event.Tool.Name,
+					ToolInput: event.Tool.Arguments,
+				})
+
+				// Track this tool call for the continuation message
+				turn.toolCalls = append(turn.toolCalls, *event.Tool)
+
+				// Execute tool — check extra tools first, then global registry.
+				// We tolerate provider name mangling (e.g. Gemini emitting
+				// "createItineraryItemsItems" for "create_itinerary_items") via
+				// the canonicalized fallback; see tools.canonicalizeToolName.
+				var result json.RawMessage
+				var execErr error
+				toolStarted := time.Now()
+				if extra, ok := lookupExtraTool(opts.extraTools, event.Tool.Name); ok {
+					result, execErr = extra.Execute(ctx, json.RawMessage(event.Tool.Arguments))
+				} else {
+					result, execErr = s.tools.Execute(ctx, event.Tool.Name, []byte(event.Tool.Arguments))
+				}
+				// The ceiling is on the provider; a tool's running time is ours.
+				ceilingAt = ceilingAt.Add(time.Since(toolStarted))
+				ceiling.Reset(time.Until(ceilingAt))
+
+				var resultStr string
+				if execErr != nil {
+					slog.Error("tool execution failed",
+						"tool", event.Tool.Name,
+						"error", execErr.Error(),
+					)
+					failure, _ := json.Marshal(map[string]string{"error": execErr.Error()})
+					resultStr = string(failure)
+				} else {
+					resultStr = string(result)
+				}
+
+				emit(StreamEvent{
+					Type:       "tool_result",
+					ToolName:   event.Tool.Name,
+					ToolResult: resultStr,
+				})
+
+				// Collect tool result for the continuation message
+				turn.toolResults = append(turn.toolResults, ai.ToolResult{
+					ToolCallID: event.Tool.ID,
+					Name:       event.Tool.Name,
+					Content:    resultStr,
+				})
 
 			case ai.EventDone:
-				stopReason = event.StopReason
-				turnUsage = event.Usage
-				return turnText.String(), toolCalls, toolResults, stopReason, turnUsage, nil
+				turn.stopReason = event.StopReason
+				turn.usage = event.Usage
+				return turn, nil
 
 			case ai.EventError:
-				select {
-				case outCh <- StreamEvent{Type: "error", Error: event.Error.Error()}:
-				case <-turnCtx.Done():
+				if event.Error == nil {
+					return turn, errors.New("AI provider error — please try again")
 				}
-				return turnText.String(), toolCalls, toolResults, "", turnUsage, event.Error
+				return turn, event.Error
 			}
+
+			// Restarted only now, so that time spent running a tool or
+			// writing to a slow client is not taken for the provider's silence.
+			quiet.Reset(s.limits.quiet)
 		}
 	}
 }
@@ -1417,39 +1698,25 @@ func lookupExtraTool(extras map[string]tools.Tool, name string) (tools.Tool, boo
 	return nil, false
 }
 
-// syntheticCacheResponse creates a channel that emits a cached response as if it
-// were streamed from the LLM. It also stores the assistant message in the chat store.
-func (s *Service) syntheticCacheResponse(ctx context.Context, cachedText string, userID uuid.UUID, tripID, sessionID string) <-chan StreamEvent {
+// replyWith answers a turn with text the model is not asked for (a cached
+// reply, a turn out of time before it began): sent, stored and completed as a
+// reply from the loop is.
+func (s *Service) replyWith(ctx context.Context, text string, userID uuid.UUID, tripID, sessionID string) <-chan StreamEvent {
 	outCh := make(chan StreamEvent, 4)
 	go func() {
 		defer close(outCh)
 		defer func() {
 			if r := recover(); r != nil {
-				slog.Error("cache response goroutine panic recovered",
+				slog.Error("fixed reply goroutine panic recovered",
 					"panic", fmt.Sprintf("%v", r),
 					"session_id", sessionID,
 				)
 			}
 		}()
 
-		// Emit the full text as a single delta (no need to chunk for cached responses).
-		sendOrDrop(outCh, ctx, StreamEvent{Type: "text_delta", Text: cachedText})
-
-		// Store the assistant message.
-		assistantMsg := &chatstore.ChatMessage{
-			Role:    "assistant",
-			Content: cachedText,
-		}
-		if err := s.chatStore.AddMessage(ctx, userID.String(), tripID, sessionID, assistantMsg); err != nil {
-			slog.Error("failed to store cached assistant message", "error", err)
-		}
-
-		sendOrDrop(outCh, ctx, StreamEvent{
-			Type:      "message_complete",
-			Text:      cachedText,
-			SessionID: sessionID,
-			MessageID: assistantMsg.ID,
-		})
+		emit := func(event StreamEvent) { sendOrDrop(outCh, ctx, event) }
+		emit(StreamEvent{Type: "text_delta", Text: text})
+		s.completeTurn(ctx, emit, userID, tripID, sessionID, text)
 	}()
 	return outCh
 }
@@ -1788,32 +2055,28 @@ Examples:
 	return isYes
 }
 
-// stripOverlappingPrefix detects when newText begins with content that already
-// appears at the end of existing (Gemini re-emitting pre-tool text in
-// continuation turns). Returns newText with the overlapping prefix removed.
-// Uses a minimum overlap threshold of 20 characters to avoid false positives
-// on short common phrases.
-func stripOverlappingPrefix(existing, newText string) string {
-	// Compare the tail of existing against the head of newText.
-	// We only need to check up to the shorter of the two strings.
-	maxOverlap := len(existing)
-	if len(newText) < maxOverlap {
-		maxOverlap = len(newText)
-	}
+// A shorter repeat is as likely the model's own words ("Done." twice).
+const minOverlap = 20
 
-	bestOverlap := 0
-	for i := 20; i <= maxOverlap; i++ {
-		tail := existing[len(existing)-i:]
-		head := newText[:i]
-		if tail == head {
-			bestOverlap = i
+// stripOverlappingPrefix returns newText without a head that repeats the end
+// of existing (Gemini re-emitting pre-tool text in continuation turns). The
+// repeat has to be followed by a space, a line break or nothing: a match that
+// newText carries straight on from ("Day 1" at the head of "Day 10", "for you
+// now" before ", and the weather") is the start of a different sentence, and
+// cutting it would leave half of one.
+func stripOverlappingPrefix(existing, newText string) string {
+	overlap := 0
+	for i := minOverlap; i <= min(len(existing), len(newText)); i++ {
+		if existing[len(existing)-i:] == newText[:i] && breaksAt(newText, i) {
+			overlap = i
 		}
 	}
+	return newText[overlap:]
+}
 
-	if bestOverlap > 0 {
-		return newText[bestOverlap:]
-	}
-	return newText
+func breaksAt(s string, at int) bool {
+	next, _ := utf8.DecodeRuneInString(s[at:])
+	return at == len(s) || unicode.IsSpace(next)
 }
 
 // stripTrailingStutter removes repeated trailing phrases that occur when the

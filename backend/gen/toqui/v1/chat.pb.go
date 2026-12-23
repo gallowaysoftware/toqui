@@ -266,6 +266,7 @@ type SendMessageResponse struct {
 	//	*SendMessageResponse_TripCreated
 	//	*SendMessageResponse_TripSelected
 	//	*SendMessageResponse_TripUpdated
+	//	*SendMessageResponse_Heartbeat
 	Event         isSendMessageResponse_Event `protobuf_oneof:"event"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -407,6 +408,15 @@ func (x *SendMessageResponse) GetTripUpdated() *TripUpdated {
 	return nil
 }
 
+func (x *SendMessageResponse) GetHeartbeat() *Heartbeat {
+	if x != nil {
+		if x, ok := x.Event.(*SendMessageResponse_Heartbeat); ok {
+			return x.Heartbeat
+		}
+	}
+	return nil
+}
+
 type isSendMessageResponse_Event interface {
 	isSendMessageResponse_Event()
 }
@@ -455,6 +465,10 @@ type SendMessageResponse_TripUpdated struct {
 	TripUpdated *TripUpdated `protobuf:"bytes,11,opt,name=trip_updated,json=tripUpdated,proto3,oneof"`
 }
 
+type SendMessageResponse_Heartbeat struct {
+	Heartbeat *Heartbeat `protobuf:"bytes,12,opt,name=heartbeat,proto3,oneof"`
+}
+
 func (*SendMessageResponse_TextDelta) isSendMessageResponse_Event() {}
 
 func (*SendMessageResponse_ToolCall) isSendMessageResponse_Event() {}
@@ -476,6 +490,8 @@ func (*SendMessageResponse_TripCreated) isSendMessageResponse_Event() {}
 func (*SendMessageResponse_TripSelected) isSendMessageResponse_Event() {}
 
 func (*SendMessageResponse_TripUpdated) isSendMessageResponse_Event() {}
+
+func (*SendMessageResponse_Heartbeat) isSendMessageResponse_Event() {}
 
 // Sent when the AI creates a trip during selection mode chat
 type TripCreated struct {
@@ -1030,6 +1046,45 @@ func (x *ErrorEvent) GetCode() string {
 	return ""
 }
 
+// Sent when nothing else has been for a while, so that no proxy between the
+// server and the client takes a long turn for an idle connection. It carries
+// nothing and says nothing about progress: clients ignore it.
+type Heartbeat struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Heartbeat) Reset() {
+	*x = Heartbeat{}
+	mi := &file_toqui_v1_chat_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Heartbeat) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Heartbeat) ProtoMessage() {}
+
+func (x *Heartbeat) ProtoReflect() protoreflect.Message {
+	mi := &file_toqui_v1_chat_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Heartbeat.ProtoReflect.Descriptor instead.
+func (*Heartbeat) Descriptor() ([]byte, []int) {
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{14}
+}
+
 type ChatSession struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -1045,7 +1100,7 @@ type ChatSession struct {
 
 func (x *ChatSession) Reset() {
 	*x = ChatSession{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[14]
+	mi := &file_toqui_v1_chat_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1057,7 +1112,7 @@ func (x *ChatSession) String() string {
 func (*ChatSession) ProtoMessage() {}
 
 func (x *ChatSession) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[14]
+	mi := &file_toqui_v1_chat_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1070,7 +1125,7 @@ func (x *ChatSession) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatSession.ProtoReflect.Descriptor instead.
 func (*ChatSession) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{14}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ChatSession) GetId() string {
@@ -1136,7 +1191,7 @@ type ChatMessage struct {
 
 func (x *ChatMessage) Reset() {
 	*x = ChatMessage{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[15]
+	mi := &file_toqui_v1_chat_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1148,7 +1203,7 @@ func (x *ChatMessage) String() string {
 func (*ChatMessage) ProtoMessage() {}
 
 func (x *ChatMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[15]
+	mi := &file_toqui_v1_chat_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1161,7 +1216,7 @@ func (x *ChatMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChatMessage.ProtoReflect.Descriptor instead.
 func (*ChatMessage) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{15}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ChatMessage) GetId() string {
@@ -1218,7 +1273,7 @@ type GetChatHistoryRequest struct {
 
 func (x *GetChatHistoryRequest) Reset() {
 	*x = GetChatHistoryRequest{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[16]
+	mi := &file_toqui_v1_chat_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1285,7 @@ func (x *GetChatHistoryRequest) String() string {
 func (*GetChatHistoryRequest) ProtoMessage() {}
 
 func (x *GetChatHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[16]
+	mi := &file_toqui_v1_chat_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1298,7 @@ func (x *GetChatHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChatHistoryRequest.ProtoReflect.Descriptor instead.
 func (*GetChatHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{16}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetChatHistoryRequest) GetSessionId() string {
@@ -1277,7 +1332,7 @@ type GetChatHistoryResponse struct {
 
 func (x *GetChatHistoryResponse) Reset() {
 	*x = GetChatHistoryResponse{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[17]
+	mi := &file_toqui_v1_chat_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1289,7 +1344,7 @@ func (x *GetChatHistoryResponse) String() string {
 func (*GetChatHistoryResponse) ProtoMessage() {}
 
 func (x *GetChatHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[17]
+	mi := &file_toqui_v1_chat_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1302,7 +1357,7 @@ func (x *GetChatHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetChatHistoryResponse.ProtoReflect.Descriptor instead.
 func (*GetChatHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{17}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetChatHistoryResponse) GetMessages() []*ChatMessage {
@@ -1329,7 +1384,7 @@ type ListChatSessionsRequest struct {
 
 func (x *ListChatSessionsRequest) Reset() {
 	*x = ListChatSessionsRequest{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[18]
+	mi := &file_toqui_v1_chat_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1341,7 +1396,7 @@ func (x *ListChatSessionsRequest) String() string {
 func (*ListChatSessionsRequest) ProtoMessage() {}
 
 func (x *ListChatSessionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[18]
+	mi := &file_toqui_v1_chat_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1354,7 +1409,7 @@ func (x *ListChatSessionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChatSessionsRequest.ProtoReflect.Descriptor instead.
 func (*ListChatSessionsRequest) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{18}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListChatSessionsRequest) GetTripId() string {
@@ -1381,7 +1436,7 @@ type ListChatSessionsResponse struct {
 
 func (x *ListChatSessionsResponse) Reset() {
 	*x = ListChatSessionsResponse{}
-	mi := &file_toqui_v1_chat_proto_msgTypes[19]
+	mi := &file_toqui_v1_chat_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1393,7 +1448,7 @@ func (x *ListChatSessionsResponse) String() string {
 func (*ListChatSessionsResponse) ProtoMessage() {}
 
 func (x *ListChatSessionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_toqui_v1_chat_proto_msgTypes[19]
+	mi := &file_toqui_v1_chat_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1406,7 +1461,7 @@ func (x *ListChatSessionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChatSessionsResponse.ProtoReflect.Descriptor instead.
 func (*ListChatSessionsResponse) Descriptor() ([]byte, []int) {
-	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{19}
+	return file_toqui_v1_chat_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ListChatSessionsResponse) GetSessions() []*ChatSession {
@@ -1447,7 +1502,7 @@ const file_toqui_v1_chat_proto_rawDesc = "" +
 	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x12\n" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\"\xbc\x05\n" +
+	"size_bytes\x18\x04 \x01(\x03R\tsizeBytes\"\xf1\x05\n" +
 	"\x13SendMessageResponse\x124\n" +
 	"\n" +
 	"text_delta\x18\x01 \x01(\v2\x13.toqui.v1.TextDeltaH\x00R\ttextDelta\x121\n" +
@@ -1462,7 +1517,8 @@ const file_toqui_v1_chat_proto_rawDesc = "" +
 	"\ftrip_created\x18\t \x01(\v2\x15.toqui.v1.TripCreatedH\x00R\vtripCreated\x12=\n" +
 	"\rtrip_selected\x18\n" +
 	" \x01(\v2\x16.toqui.v1.TripSelectedH\x00R\ftripSelected\x12:\n" +
-	"\ftrip_updated\x18\v \x01(\v2\x15.toqui.v1.TripUpdatedH\x00R\vtripUpdatedB\a\n" +
+	"\ftrip_updated\x18\v \x01(\v2\x15.toqui.v1.TripUpdatedH\x00R\vtripUpdated\x123\n" +
+	"\theartbeat\x18\f \x01(\v2\x13.toqui.v1.HeartbeatH\x00R\theartbeatB\a\n" +
 	"\x05event\"1\n" +
 	"\vTripCreated\x12\"\n" +
 	"\x04trip\x18\x01 \x01(\v2\x0e.toqui.v1.TripR\x04trip\"2\n" +
@@ -1501,7 +1557,8 @@ const file_toqui_v1_chat_proto_rawDesc = "" +
 	"\n" +
 	"ErrorEvent\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
-	"\x04code\x18\x02 \x01(\tR\x04code\"\xae\x02\n" +
+	"\x04code\x18\x02 \x01(\tR\x04code\"\v\n" +
+	"\tHeartbeat\"\xae\x02\n" +
 	"\vChatSession\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atrip_id\x18\x02 \x01(\tR\x06tripId\x12&\n" +
@@ -1568,7 +1625,7 @@ func file_toqui_v1_chat_proto_rawDescGZIP() []byte {
 }
 
 var file_toqui_v1_chat_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_toqui_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_toqui_v1_chat_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_toqui_v1_chat_proto_goTypes = []any{
 	(ChatMode)(0),                    // 0: toqui.v1.ChatMode
 	(*SendMessageRequest)(nil),       // 1: toqui.v1.SendMessageRequest
@@ -1585,24 +1642,25 @@ var file_toqui_v1_chat_proto_goTypes = []any{
 	(*MessageComplete)(nil),          // 12: toqui.v1.MessageComplete
 	(*SessionCreated)(nil),           // 13: toqui.v1.SessionCreated
 	(*ErrorEvent)(nil),               // 14: toqui.v1.ErrorEvent
-	(*ChatSession)(nil),              // 15: toqui.v1.ChatSession
-	(*ChatMessage)(nil),              // 16: toqui.v1.ChatMessage
-	(*GetChatHistoryRequest)(nil),    // 17: toqui.v1.GetChatHistoryRequest
-	(*GetChatHistoryResponse)(nil),   // 18: toqui.v1.GetChatHistoryResponse
-	(*ListChatSessionsRequest)(nil),  // 19: toqui.v1.ListChatSessionsRequest
-	(*ListChatSessionsResponse)(nil), // 20: toqui.v1.ListChatSessionsResponse
-	nil,                              // 21: toqui.v1.ChatMessage.MetadataEntry
-	(*LatLng)(nil),                   // 22: toqui.v1.LatLng
-	(*Trip)(nil),                     // 23: toqui.v1.Trip
-	(*Persona)(nil),                  // 24: toqui.v1.Persona
-	(*Itinerary)(nil),                // 25: toqui.v1.Itinerary
-	(*timestamppb.Timestamp)(nil),    // 26: google.protobuf.Timestamp
-	(*PaginationRequest)(nil),        // 27: toqui.v1.PaginationRequest
-	(*PaginationResponse)(nil),       // 28: toqui.v1.PaginationResponse
+	(*Heartbeat)(nil),                // 15: toqui.v1.Heartbeat
+	(*ChatSession)(nil),              // 16: toqui.v1.ChatSession
+	(*ChatMessage)(nil),              // 17: toqui.v1.ChatMessage
+	(*GetChatHistoryRequest)(nil),    // 18: toqui.v1.GetChatHistoryRequest
+	(*GetChatHistoryResponse)(nil),   // 19: toqui.v1.GetChatHistoryResponse
+	(*ListChatSessionsRequest)(nil),  // 20: toqui.v1.ListChatSessionsRequest
+	(*ListChatSessionsResponse)(nil), // 21: toqui.v1.ListChatSessionsResponse
+	nil,                              // 22: toqui.v1.ChatMessage.MetadataEntry
+	(*LatLng)(nil),                   // 23: toqui.v1.LatLng
+	(*Trip)(nil),                     // 24: toqui.v1.Trip
+	(*Persona)(nil),                  // 25: toqui.v1.Persona
+	(*Itinerary)(nil),                // 26: toqui.v1.Itinerary
+	(*timestamppb.Timestamp)(nil),    // 27: google.protobuf.Timestamp
+	(*PaginationRequest)(nil),        // 28: toqui.v1.PaginationRequest
+	(*PaginationResponse)(nil),       // 29: toqui.v1.PaginationResponse
 }
 var file_toqui_v1_chat_proto_depIdxs = []int32{
 	0,  // 0: toqui.v1.SendMessageRequest.mode:type_name -> toqui.v1.ChatMode
-	22, // 1: toqui.v1.SendMessageRequest.user_location:type_name -> toqui.v1.LatLng
+	23, // 1: toqui.v1.SendMessageRequest.user_location:type_name -> toqui.v1.LatLng
 	2,  // 2: toqui.v1.SendMessageRequest.attachments:type_name -> toqui.v1.Attachment
 	8,  // 3: toqui.v1.SendMessageResponse.text_delta:type_name -> toqui.v1.TextDelta
 	9,  // 4: toqui.v1.SendMessageResponse.tool_call:type_name -> toqui.v1.ToolCall
@@ -1615,34 +1673,35 @@ var file_toqui_v1_chat_proto_depIdxs = []int32{
 	4,  // 11: toqui.v1.SendMessageResponse.trip_created:type_name -> toqui.v1.TripCreated
 	5,  // 12: toqui.v1.SendMessageResponse.trip_selected:type_name -> toqui.v1.TripSelected
 	6,  // 13: toqui.v1.SendMessageResponse.trip_updated:type_name -> toqui.v1.TripUpdated
-	23, // 14: toqui.v1.TripCreated.trip:type_name -> toqui.v1.Trip
-	23, // 15: toqui.v1.TripSelected.trip:type_name -> toqui.v1.Trip
-	23, // 16: toqui.v1.TripUpdated.trip:type_name -> toqui.v1.Trip
-	24, // 17: toqui.v1.PersonaSwitch.previous_persona:type_name -> toqui.v1.Persona
-	24, // 18: toqui.v1.PersonaSwitch.new_persona:type_name -> toqui.v1.Persona
-	25, // 19: toqui.v1.ItineraryUpdate.itinerary:type_name -> toqui.v1.Itinerary
-	0,  // 20: toqui.v1.ChatSession.mode:type_name -> toqui.v1.ChatMode
-	26, // 21: toqui.v1.ChatSession.created_at:type_name -> google.protobuf.Timestamp
-	26, // 22: toqui.v1.ChatSession.last_message_at:type_name -> google.protobuf.Timestamp
-	21, // 23: toqui.v1.ChatMessage.metadata:type_name -> toqui.v1.ChatMessage.MetadataEntry
-	26, // 24: toqui.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
-	27, // 25: toqui.v1.GetChatHistoryRequest.pagination:type_name -> toqui.v1.PaginationRequest
-	16, // 26: toqui.v1.GetChatHistoryResponse.messages:type_name -> toqui.v1.ChatMessage
-	28, // 27: toqui.v1.GetChatHistoryResponse.pagination:type_name -> toqui.v1.PaginationResponse
-	27, // 28: toqui.v1.ListChatSessionsRequest.pagination:type_name -> toqui.v1.PaginationRequest
-	15, // 29: toqui.v1.ListChatSessionsResponse.sessions:type_name -> toqui.v1.ChatSession
-	28, // 30: toqui.v1.ListChatSessionsResponse.pagination:type_name -> toqui.v1.PaginationResponse
-	1,  // 31: toqui.v1.ChatService.SendMessage:input_type -> toqui.v1.SendMessageRequest
-	17, // 32: toqui.v1.ChatService.GetChatHistory:input_type -> toqui.v1.GetChatHistoryRequest
-	19, // 33: toqui.v1.ChatService.ListChatSessions:input_type -> toqui.v1.ListChatSessionsRequest
-	3,  // 34: toqui.v1.ChatService.SendMessage:output_type -> toqui.v1.SendMessageResponse
-	18, // 35: toqui.v1.ChatService.GetChatHistory:output_type -> toqui.v1.GetChatHistoryResponse
-	20, // 36: toqui.v1.ChatService.ListChatSessions:output_type -> toqui.v1.ListChatSessionsResponse
-	34, // [34:37] is the sub-list for method output_type
-	31, // [31:34] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	15, // 14: toqui.v1.SendMessageResponse.heartbeat:type_name -> toqui.v1.Heartbeat
+	24, // 15: toqui.v1.TripCreated.trip:type_name -> toqui.v1.Trip
+	24, // 16: toqui.v1.TripSelected.trip:type_name -> toqui.v1.Trip
+	24, // 17: toqui.v1.TripUpdated.trip:type_name -> toqui.v1.Trip
+	25, // 18: toqui.v1.PersonaSwitch.previous_persona:type_name -> toqui.v1.Persona
+	25, // 19: toqui.v1.PersonaSwitch.new_persona:type_name -> toqui.v1.Persona
+	26, // 20: toqui.v1.ItineraryUpdate.itinerary:type_name -> toqui.v1.Itinerary
+	0,  // 21: toqui.v1.ChatSession.mode:type_name -> toqui.v1.ChatMode
+	27, // 22: toqui.v1.ChatSession.created_at:type_name -> google.protobuf.Timestamp
+	27, // 23: toqui.v1.ChatSession.last_message_at:type_name -> google.protobuf.Timestamp
+	22, // 24: toqui.v1.ChatMessage.metadata:type_name -> toqui.v1.ChatMessage.MetadataEntry
+	27, // 25: toqui.v1.ChatMessage.created_at:type_name -> google.protobuf.Timestamp
+	28, // 26: toqui.v1.GetChatHistoryRequest.pagination:type_name -> toqui.v1.PaginationRequest
+	17, // 27: toqui.v1.GetChatHistoryResponse.messages:type_name -> toqui.v1.ChatMessage
+	29, // 28: toqui.v1.GetChatHistoryResponse.pagination:type_name -> toqui.v1.PaginationResponse
+	28, // 29: toqui.v1.ListChatSessionsRequest.pagination:type_name -> toqui.v1.PaginationRequest
+	16, // 30: toqui.v1.ListChatSessionsResponse.sessions:type_name -> toqui.v1.ChatSession
+	29, // 31: toqui.v1.ListChatSessionsResponse.pagination:type_name -> toqui.v1.PaginationResponse
+	1,  // 32: toqui.v1.ChatService.SendMessage:input_type -> toqui.v1.SendMessageRequest
+	18, // 33: toqui.v1.ChatService.GetChatHistory:input_type -> toqui.v1.GetChatHistoryRequest
+	20, // 34: toqui.v1.ChatService.ListChatSessions:input_type -> toqui.v1.ListChatSessionsRequest
+	3,  // 35: toqui.v1.ChatService.SendMessage:output_type -> toqui.v1.SendMessageResponse
+	19, // 36: toqui.v1.ChatService.GetChatHistory:output_type -> toqui.v1.GetChatHistoryResponse
+	21, // 37: toqui.v1.ChatService.ListChatSessions:output_type -> toqui.v1.ListChatSessionsResponse
+	35, // [35:38] is the sub-list for method output_type
+	32, // [32:35] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_toqui_v1_chat_proto_init() }
@@ -1665,6 +1724,7 @@ func file_toqui_v1_chat_proto_init() {
 		(*SendMessageResponse_TripCreated)(nil),
 		(*SendMessageResponse_TripSelected)(nil),
 		(*SendMessageResponse_TripUpdated)(nil),
+		(*SendMessageResponse_Heartbeat)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -1672,7 +1732,7 @@ func file_toqui_v1_chat_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_toqui_v1_chat_proto_rawDesc), len(file_toqui_v1_chat_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

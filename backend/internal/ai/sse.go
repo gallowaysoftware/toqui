@@ -13,6 +13,9 @@ import (
 // This shared implementation ensures consistent parsing and proper error checking.
 type SSEReader struct {
 	scanner *bufio.Scanner
+	// OnLine, when set, is called for every non-blank line read, including
+	// the comment and event lines Next does not return.
+	OnLine func()
 }
 
 // maxSSELineSize is the maximum size of a single SSE line (1 MB).
@@ -43,6 +46,9 @@ func (s *SSEReader) Next(ctx context.Context) (data string, done bool, err error
 		}
 
 		line := s.scanner.Text()
+		if line != "" && s.OnLine != nil {
+			s.OnLine()
+		}
 
 		// Skip blank lines and non-data lines (e.g., "event: ..." or "id: ...").
 		if !strings.HasPrefix(line, "data: ") {

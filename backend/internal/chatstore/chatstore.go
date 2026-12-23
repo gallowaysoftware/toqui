@@ -204,16 +204,18 @@ func (s *Store) AddMessage(ctx context.Context, userID, tripID, sessionID string
 // created in "selection" mode gets updated to "planning" or "companion"
 // when subsequent messages use a different mode (Run 8 R-05, N-12 P2).
 func (s *Store) AddMessageWithMode(ctx context.Context, userID, tripID, sessionID string, msg *ChatMessage, mode string) error {
+	return s.addMessages(ctx, userID, tripID, sessionID, mode, msg)
+}
+
+// AddMessages stores msgs, in order, in one transaction: all of them or none.
+// A tool call and its result go in this way: a strict provider refuses a
+// history that holds one without the other.
+func (s *Store) AddMessages(ctx context.Context, userID, tripID, sessionID string, msgs ...*ChatMessage) error {
+	return s.addMessages(ctx, userID, tripID, sessionID, "", msgs...)
+}
+
+func (s *Store) addMessages(ctx context.Context, userID, tripID, sessionID, mode string, msgs ...*ChatMessage) error {
 	uid, sid, err := parseIDs(userID, sessionID)
-	if err != nil {
-		return fmt.Errorf("add message: %w", err)
-	}
-
-	msg.ID = uuid.New().String()
-	msg.SessionID = sessionID
-	msg.CreatedAt = time.Now()
-
-	metadata, toolCalls, toolResults, err := marshalMessageJSON(msg)
 	if err != nil {
 		return fmt.Errorf("add message: %w", err)
 	}
@@ -225,6 +227,27 @@ func (s *Store) AddMessageWithMode(ctx context.Context, userID, tripID, sessionI
 	defer tx.Rollback(ctx) //nolint:errcheck // no-op after commit
 
 	q := s.queries.WithTx(tx)
+	for _, msg := range msgs {
+		if err := addMessage(ctx, q, uid, sid, tripID, sessionID, mode, msg); err != nil {
+			return err
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("add message: commit: %w", err)
+	}
+	return nil
+}
+
+func addMessage(ctx context.Context, q *dbgen.Queries, uid, sid uuid.UUID, tripID, sessionID, mode string, msg *ChatMessage) error {
+	msg.ID = uuid.New().String()
+	msg.SessionID = sessionID
+	msg.CreatedAt = time.Now()
+
+	metadata, toolCalls, toolResults, err := marshalMessageJSON(msg)
+	if err != nil {
+		return fmt.Errorf("add message: %w", err)
+	}
 
 	// Only count user/assistant messages with content — not tool-loop
 	// intermediates (empty assistant with tool_calls, user with tool_results).
@@ -260,10 +283,6 @@ func (s *Store) AddMessageWithMode(ctx context.Context, userID, tripID, sessionI
 		CreatedAt:   msg.CreatedAt,
 	}); err != nil {
 		return fmt.Errorf("add message: insert: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("add message: commit: %w", err)
 	}
 	return nil
 }
