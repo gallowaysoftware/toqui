@@ -104,7 +104,7 @@ Deleted in the SaaS-to-OSS transition (do not reference): `internal/payment`, `i
 
 - **AuthService** (9 RPCs) — `EmailRegister` / `EmailLogin` (always available), optional `GoogleLogin` (gated on `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`) and `OIDCLogin` (generic OIDC/SSO — Authelia/Authentik/Keycloak — gated on `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET`), `GetAuthProviders` discovery, `RefreshToken`, `GetCurrentUser`, `DeleteAccount`, `ExportData`. Facebook and Apple OAuth were removed.
 - **TripService** (10 RPCs) — Trip CRUD, `CloneTrip`, itinerary get/update, `ReorderItineraryItem`, `ListTripTemplates`
-- **ChatService** (3 RPCs) — `SendMessage` (server-streaming), `GetChatHistory`, `ListChatSessions`
+- **ChatService** (3 RPCs) — `SendMessage` (server-streaming), `GetChatHistory`, `ListChatSessions`. All three refuse a `trip_id` the caller cannot open (see Trip Access) before anything else happens: no model call, no session row. Chat is each person's own, so a session id that is another member's is `NotFound` "chat session not found"
 - **BookingService** (9 RPCs) — `IngestBooking` (paste), `IngestEmail` (a full/forwarded email — MIME-parsed to plain text via `internal/email`, trip resolved from the subject via `internal/emailimport`), CRUD, `GetTripCostSummary`, `LinkBookingToTrip`, `ExtractBookingField`
 - **PersonaService** (4 RPCs) — List/get/resolve/set default persona
 - **LocationService** (2 RPCs) — `UpdateLocation`, `GetNearby`
@@ -114,7 +114,7 @@ Deleted in the SaaS-to-OSS transition (do not reference): `internal/payment`, `i
 - **Logging**: Use `log/slog` for all Go logging. Structured key-value pairs, not `log.Printf` or `fmt.Printf`.
 - **Imports**: Alias proto types as `toquiv1`, connect stubs as `toquiv1connect`.
 - **ConnectRPC routes**: `/toqui.v1.ServiceName/MethodName`
-- **Chat tables**: `chat_sessions` (scoped by user_id + trip_id; trip_id is TEXT — `_lobby` for selection mode; `expire_at` drives retention) and `chat_messages` (FK to session, ordered by monotonic `seq`)
+- **Chat tables**: `chat_sessions` (scoped by user_id + trip_id; trip_id is TEXT — `_lobby` for selection mode, otherwise the trip's id as Postgres prints it, lower-case, whatever case the request used; `expire_at` drives retention) and `chat_messages` (FK to session, ordered by monotonic `seq`)
 - **SQL**: Use `sqlc.arg(name)` named parameters (not positional `$N`) for COALESCE-heavy queries.
 
 ## Request Pipeline
@@ -279,6 +279,26 @@ Config loads in three layers via `internal/config/`:
 | `OTEL_EXPORTER_OTLP_ENDPOINT` / `_HEADERS` / `_PROTOCOL` / `OTEL_SERVICE_NAME` | (none = telemetry disabled) | Optional OpenTelemetry OTLP exporter config (`gcsm://` supported in headers) |
 | `OTEL_TRACES_SAMPLER_ARG` | (none = AlwaysSample) | Head-sampling ratio `0.0`–`1.0`, wrapped in `ParentBased` |
 
+## Trip Access
+
+A person on a trip is its owner, an editor or a viewer; a collaborator counts once they have accepted the invite. `trip.Service.Authorize(ctx, userID, tripID, need)` answers who may do what: it returns the trip and the caller's role, or one of three errors that `mapTripErr` (ConnectRPC) and `writeTripErr` (REST) turn into the answer:
+
+| Caller | Error | ConnectRPC | REST |
+|--------|-------|------------|------|
+| cannot see the trip: a stranger, a removed collaborator, an invitee who has not accepted, or an id that does not exist | `trip.ErrTripNotFound` | `NotFound` "trip not found" | 404 `trip not found` |
+| on the trip, but the action is the owner's | `trip.ErrNotOwner` | `PermissionDenied` | 403 |
+| a viewer where an editor is needed | `trip.ErrNotOwnerOrEditor` | `PermissionDenied` "editor access required" | 403 |
+
+A stranger gets the same answer for a real trip id and a random one, so a refusal never confirms that a trip exists. No refusal carries database text. A lookup that fails for any other reason is a server error, not a 404.
+
+| Needs | Routes |
+|-------|--------|
+| viewer | `GetTrip`, `GetItinerary`, the three ChatService RPCs, `/bundle`, `/export/ical`, `/export/pdf`, `/api/search/itinerary` hits |
+| editor | `UpdateItinerary`, `ReorderItineraryItem`, the chat's itinerary write tools, `GET /api/trips/{id}/collaborators` |
+| owner | `UpdateTrip`, `DeleteTrip`, `CloneTrip`, the chat's `update_trip` tool, invite, remove a collaborator, sharing |
+
+Every route in the table goes through `Authorize` except four. Itinerary search applies the same rule inside its query (`SearchItineraryItems`). `UpdateItinerary` makes the same two checks by hand (`GetByIDOrCollaborator`, then `CanEditTrip`) with the same codes. The bundle calls `GetByIDOrCollaborator` and answers 404 to any error from it, a database failure included. Sharing is owner-only by its own lookup and says 404 to everyone else, members too. The BookingService RPCs that take a trip id (`IngestBooking`, `LinkBookingToTrip`) are outside the table and say `PermissionDenied` to a stranger as well as to a viewer. Bookings belong to the person who added them: each member sees and exports only their own, whatever their role.
+
 ## Trip Mode System
 
 ```mermaid
@@ -325,8 +345,9 @@ The AI in chat has access to tools injected by the handler layer (`internal/hand
 | `web_search`             | all modes (global registry) | Web search via SearXNG or Google Custom Search (`SEARCH_PROVIDER`). Always registered: without a backend it's a stub returning a success-shaped `no_web_access` result so the AI falls back to parametric knowledge instead of retrying. | — |
 | `place_lookup`           | all modes (global registry) | Place details (address, rating, hours, coords) via Google Places. Always registered; a graceful `no_place_data` stub when `GOOGLE_PLACES_API_KEY` is unset. | — |
 
-**Ownership gating** (`BuildPlanningAndCompanionTools`, #263): itinerary write tools are given to the trip owner or a collaborator with editor role; `update_trip` is owner-only.
+**Ownership gating** (`BuildPlanningAndCompanionTools`, #263): itinerary write tools are given to the trip owner or a collaborator with editor role; `update_trip` is owner-only. `reorder_itinerary_items` moves through `trip.Service.MoveItineraryItem`, the move the `ReorderItineraryItem` RPC makes, so an editor's chat can move what their app can; it moves only items of the chat's own trip, and an id or title it cannot find comes back as "item not found" naming it.
 
+A viewer gets none of the write tools, and their system prompt names none of them. One flag carries that, `chat.SendMessageParams.ReadOnly`, set by the handler from the caller's role: `Persona.SystemPrompt(mode, readOnly)` leaves out the planning rules marked `needsEdit` and renumbers the rest, drops conflict detection and the companion editing block, and starts from the expert prompt composed without its `create_itinerary_items` paragraph; `buildTripContext` swaps the itinerary-tool paragraph for a VIEW-ONLY ACCESS one (`viewOnlyContext`): they can read the plan but not change it, only the owner or an editor can, and the assistant is to say so in a sentence. A new prompt rule that names a write tool has to be marked `needsEdit`; `TestSystemPrompt_ForAViewerNamesNoToolThatChangesTheTrip` fails otherwise. The prompt an owner or editor gets is pinned by hash in `TestSystemPrompt_ForOwnersAndEditorsIsPinned`: a change to it is deliberate, verified against the model, and comes with the new hash. The planning-mode re-prompt for a missing `create_itinerary_items` call (`processEventsWithToolLoop`) runs only when that tool was offered. Nothing strips tool-call markup a model writes as text.
 
 **CompanionGate** (`internal/handlers/tool_companion_gate.go`): in companion mode, `create_itinerary_items`, `delete_itinerary_items`, and `reorder_itinerary_items` are wrapped by an LLM-classifier gate that only allows execution when the user's most recent message *explicitly* requests an itinerary modification. This prevents "recommend a lunch spot" being interpreted as "add a lunch spot to the itinerary." Fail-closed: classifier errors block the call.
 
@@ -557,11 +578,11 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 ### Authenticated REST
 - `POST /api/feedback` — user feedback
 - `GET|PUT /api/preferences` — user preferences (fed into chat context)
-- `GET /api/search/itinerary`, `GET /api/search/bookings` — cross-trip search
+- `GET /api/search/itinerary`, `GET /api/search/bookings` — cross-trip search. Itinerary search covers every trip the asker can read, their own and those shared with them, and a hit is the item as `GetItinerary` shows it (`itinerarySearchHit`: ids, day, order, type, title, description, times, timezone, cost), not the row: no linked booking, no raw metadata; booking search covers the asker's own bookings only
 - `GET /api/export/{...}` — GDPR data export download
 - `GET /api/trips/share?trip_id=`, `POST /api/trips/share`, `POST /api/trips/unshare` — trip sharing, for the trip's owner only (anyone else gets 404, as for a trip that does not exist). GET answers `{shared, share_token}`; POST share makes the link, or returns the one the trip already has, so asking twice never breaks a link in use (and then changes nothing: no `updated_at` bump, no audit event); POST unshare clears the token (on a trip with none it likewise changes nothing and still answers 200), and sharing again makes a new one
-- `POST /api/trips/accept-invite`, `POST /api/trips/{id}/invite`, `GET /api/trips/{id}/collaborators`, `DELETE /api/trips/{id}/collaborators/{userId}` — collaboration (invite emails via Resend when configured)
-- `GET /api/trips/{id}/export/ical`, `GET /api/trips/{id}/export/pdf` — itinerary exports
+- `POST /api/trips/accept-invite`, `POST /api/trips/{id}/invite`, `GET /api/trips/{id}/collaborators`, `DELETE /api/trips/{id}/collaborators/{email}` — collaboration (invite emails via Resend when configured). Invite and remove are the owner's, the list is for the owner and editors; refusals follow Trip Access (404 to someone who cannot see the trip, 403 to a member). Remove takes the invited email, URL-encoded, in any letter case, which also covers an invite not yet accepted (`normalizeInviteEmail` folds it the way the invite did before storing it); it answers 204 when it removed someone and 404 `collaborator not found` when the address matched nobody. A user id or collaborator row id in that place matches nobody
+- `GET /api/trips/{id}/export/ical`, `GET /api/trips/{id}/export/pdf` — itinerary exports, for anyone who can read the trip. They carry the plan as `GetItinerary` shows it and the asker's own bookings
 - `GET /api/trips/{id}/bundle` — offline companion bundle (trip + itinerary + the asker's own bookings + recent chat + matching guides; `If-Modified-Since`/304 + `bundle_version`; `no-store`, since one address answers each person differently)
 
 ### Debug (local only)
@@ -628,7 +649,7 @@ Structured events via `internal/audit/` (slog to stdout). Events actually emitte
 
 ### Security Checklist for New Handlers
 
-1. **Ownership checks**: verify `userID` from auth context before returning or mutating data
+1. **Ownership checks**: verify `userID` from auth context before returning or mutating data. For anything keyed on a trip, call `trip.Service.Authorize` with the role the action needs and pass its error to `mapTripErr` or `writeTripErr` (see Trip Access)
 2. **Body limits**: REST POST handlers use `http.MaxBytesReader`
 3. **Domain allowlist**: new signup paths must check the `ALLOWED_EMAIL_DOMAINS` gate
 4. **Token type**: `ValidateToken()` for access, `ValidateRefreshToken()` for refresh

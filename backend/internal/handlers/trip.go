@@ -112,13 +112,9 @@ func (h *TripHandler) GetTrip(ctx context.Context, req *connect.Request[toquiv1.
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	// Try owner access first, then collaborator access.
-	t, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID)
+	t, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trip not found"))
-		}
-		return nil, internalError(ctx, "get trip", err)
+		return nil, mapTripErr(ctx, "get trip", err)
 	}
 
 	var themes []string
@@ -216,6 +212,10 @@ func (h *TripHandler) UpdateTrip(ctx context.Context, req *connect.Request[toqui
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleOwner); err != nil {
+		return nil, mapTripErr(ctx, "authorize trip update", err)
+	}
+
 	var startDate, endDate *time.Time
 	if req.Msg.StartDate != "" {
 		t, err := time.Parse("2006-01-02", req.Msg.StartDate)
@@ -275,12 +275,10 @@ func (h *TripHandler) DeleteTrip(ctx context.Context, req *connect.Request[toqui
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	// Verify the trip exists and belongs to the caller before deleting.
-	// Returning NotFound for missing trips makes the API behave correctly
-	// against concurrent deletes and double-clicks instead of silently
-	// succeeding (#188).
-	if _, err := h.tripSvc.GetByID(ctx, userID, tripID); err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("trip not found"))
+	// A trip that is already gone answers NotFound, so a concurrent delete
+	// or a double-click does not silently succeed (#188).
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleOwner); err != nil {
+		return nil, mapTripErr(ctx, "authorize trip delete", err)
 	}
 
 	// Use lifecycle service to purge chat data + trip rows
@@ -303,6 +301,10 @@ func (h *TripHandler) CloneTrip(ctx context.Context, req *connect.Request[toquiv
 	tripID, err := uuid.Parse(req.Msg.TripId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleOwner); err != nil {
+		return nil, mapTripErr(ctx, "authorize trip clone", err)
 	}
 
 	cloned, err := h.tripSvc.CloneTrip(ctx, userID, tripID, req.Msg.Title)
@@ -332,9 +334,8 @@ func (h *TripHandler) GetItinerary(ctx context.Context, req *connect.Request[toq
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
-	// Verify trip ownership or collaborator access before returning itinerary.
-	if _, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID); err != nil {
-		return nil, connect.NewError(connect.CodeNotFound, err)
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer); err != nil {
+		return nil, mapTripErr(ctx, "authorize itinerary read", err)
 	}
 
 	items, err := h.tripSvc.GetItinerary(ctx, tripID)
@@ -450,13 +451,8 @@ func (h *TripHandler) ReorderItineraryItem(ctx context.Context, req *connect.Req
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid item_id"))
 	}
 
-	// Access check: trip owner or editor collaborator.
-	canEdit, err := h.tripSvc.CanEditTrip(ctx, userID, tripID)
-	if err != nil {
-		return nil, internalError(ctx, "check edit access", err)
-	}
-	if !canEdit {
-		return nil, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("editor access required to reorder itinerary"))
+	if _, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleEditor); err != nil {
+		return nil, mapTripErr(ctx, "authorize itinerary reorder", err)
 	}
 
 	moved, err := h.tripSvc.MoveItineraryItem(ctx, userID, tripID, itemID, int(req.Msg.TargetDay), int(req.Msg.TargetPosition))

@@ -91,21 +91,10 @@ SELECT * FROM itinerary_items
 WHERE booking_id = $1 AND trip_id = $2
 LIMIT 1;
 
--- name: MoveItineraryItem :one
-UPDATE itinerary_items
-SET day_number = sqlc.arg(day_number), order_in_day = sqlc.arg(order_in_day)
-WHERE itinerary_items.id = sqlc.arg(id)
-  AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = sqlc.arg(user_id))
-RETURNING *;
-
 -- name: MoveItineraryItemForOwnerOrEditor :one
--- Authz-gated reorder used by ReorderItineraryItem RPC (#361 P2 fix).
--- The handler pre-checks via CanEditTrip which returns true for
--- editor-role collaborators too, but the old MoveItineraryItem SQL
--- filtered only on trips.user_id = $caller — so editors hit zero
--- rows and the handler surfaced a confusing CodeNotFound. This
--- query matches the #263 owner-or-accepted-editor pattern used by
--- DeleteItineraryItemByOwnerOrEditor so editors can reorder.
+-- The one move query, for the ReorderItineraryItem RPC and the chat tool
+-- alike: an owner-only variant made an editor's move match zero rows.
+-- Same owner-or-accepted-editor pattern as DeleteItineraryItemByOwnerOrEditor (#263).
 UPDATE itinerary_items ii
 SET day_number = sqlc.arg(day_number), order_in_day = sqlc.arg(order_in_day)
 WHERE ii.id = sqlc.arg(id)
@@ -161,9 +150,13 @@ FROM itinerary_items
 WHERE trip_id = sqlc.arg(source_trip_id)::uuid;
 
 -- name: SearchItineraryItems :many
+-- Every trip the caller can read, as GetTripByIDOrCollaborator decides it.
 SELECT ii.* FROM itinerary_items ii
 JOIN trips t ON t.id = ii.trip_id
-WHERE t.user_id = sqlc.arg(user_id)
+WHERE (t.user_id = sqlc.arg(user_id) OR EXISTS (
+    SELECT 1 FROM trip_collaborators tc
+    WHERE tc.trip_id = t.id AND tc.user_id = sqlc.arg(user_id) AND tc.accepted_at IS NOT NULL
+  ))
   AND (ii.title ILIKE '%' || sqlc.arg(query) || '%' OR ii.description ILIKE '%' || sqlc.arg(query) || '%')
 ORDER BY ii.created_at DESC
 LIMIT sqlc.arg(max_results);

@@ -118,7 +118,7 @@ func TestBuildTripContext_BookingTimesAndLegs(t *testing.T) {
 			{"flight_number":"AM 508","departure_airport":"MEX","arrival_airport":"CUN",
 			 "departure_time":"2027-03-23T07:50:00Z","arrival_time":"2027-03-23T11:26:00-05:00"}]}`),
 	}
-	got := buildTripContext("Mexico", "", "MX", nil, "2027-03-20", "2027-03-28", "planning", nil, nil, []dbgen.Booking{flight}, 0, nil, "")
+	got := buildTripContext("Mexico", "", "MX", nil, "2027-03-20", "2027-03-28", "planning", nil, nil, []dbgen.Booking{flight}, 0, nil, "", false)
 	for _, want := range []string{
 		"Tue Mar 23 2027 07:50, America/Mexico_City time",
 		// Leg offsets are unreliable; the ticket's wall clock is what counts.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -68,11 +69,51 @@ func (h *SearchHandler) HandleSearchItinerary(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	hits := make([]itinerarySearchHit, len(items))
+	for i, item := range items {
+		hits[i] = newItinerarySearchHit(item)
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
-		"items": items,
-		"count": len(items),
+		"items": hits,
+		"count": len(hits),
 	})
+}
+
+// itinerarySearchHit is an item as GetItinerary shows it to anyone who can
+// read the trip. Hits come from shared trips too, so the row's other columns
+// (the linked booking, raw metadata) stay out.
+type itinerarySearchHit struct {
+	ID                 uuid.UUID          `json:"id"`
+	TripID             uuid.UUID          `json:"trip_id"`
+	DayNumber          pgtype.Int4        `json:"day_number"`
+	OrderInDay         pgtype.Int4        `json:"order_in_day"`
+	Type               pgtype.Text        `json:"type"`
+	Title              pgtype.Text        `json:"title"`
+	Description        pgtype.Text        `json:"description"`
+	StartTime          pgtype.Timestamptz `json:"start_time"`
+	EndTime            pgtype.Timestamptz `json:"end_time"`
+	Timezone           pgtype.Text        `json:"timezone"`
+	EstimatedCostCents pgtype.Int8        `json:"estimated_cost_cents"`
+	CostCurrency       pgtype.Text        `json:"cost_currency"`
+}
+
+func newItinerarySearchHit(item dbgen.ItineraryItem) itinerarySearchHit {
+	return itinerarySearchHit{
+		ID:                 item.ID,
+		TripID:             item.TripID,
+		DayNumber:          item.DayNumber,
+		OrderInDay:         item.OrderInDay,
+		Type:               item.Type,
+		Title:              item.Title,
+		Description:        item.Description,
+		StartTime:          item.StartTime,
+		EndTime:            item.EndTime,
+		Timezone:           item.Timezone,
+		EstimatedCostCents: item.EstimatedCostCents,
+		CostCurrency:       item.CostCurrency,
+	}
 }
 
 // HandleSearchBookings handles GET /api/search/bookings?q=delta&limit=20

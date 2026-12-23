@@ -113,6 +113,9 @@ type SendMessageParams struct {
 	ExtraTools []tools.Tool
 	// ExtraSystemContext is appended to the system prompt (e.g., trip list for selection mode)
 	ExtraSystemContext string
+	// ReadOnly is a viewer of a shared trip: ExtraTools holds nothing that
+	// changes it, and the persona prompt drops its rules for such tools.
+	ReadOnly bool
 
 	// PersonaSwitchCh is an optional buffered channel (size 1) that signals
 	// a mid-turn persona handoff. When suggest_expert fires, the handler
@@ -262,7 +265,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	// the tool loop can rebuild the prompt when an expert hands off
 	// mid-turn (#175).
 	buildPrompt := func(p *persona.Persona) string {
-		sp := p.SystemPrompt(params.Mode)
+		sp := p.SystemPrompt(params.Mode, params.ReadOnly)
 
 		// Inject conversation summary for context continuity (#250).
 		if summaryCtx := BuildSummaryContext(session); summaryCtx != "" {
@@ -698,7 +701,10 @@ func (s *Service) processEventsWithToolLoop(ctx context.Context, aiReq *ai.ChatR
 		// Either trigger fires a retry (up to 2 per turn with escalating
 		// tone). The retry message names the tool explicitly so the AI
 		// can't talk its way out of calling it.
-		if aiReq.Mode == "planning" && fabricationRetries < 2 && !itineraryDone {
+		// A viewer is offered no create tool: re-prompting for it could only
+		// get the call written out as text.
+		_, canCreateItems := extraTools["create_itinerary_items"]
+		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone {
 			triggered := ""
 			switch {
 			case impliesItineraryCreation(responseText):

@@ -82,6 +82,24 @@ var ErrInvalidInitialStatus = errors.New("invalid initial trip status")
 // should map this to connect.CodePermissionDenied (#343).
 var ErrNotOwnerOrEditor = errors.New("user is not trip owner or editor-role collaborator")
 
+// ErrTripNotFound is returned when the trip does not exist or the caller is
+// neither its owner nor an accepted collaborator. The two are one answer on
+// purpose: telling them apart would confirm a trip id to a stranger.
+var ErrTripNotFound = errors.New("trip not found")
+
+// ErrNotOwner is returned when the caller can see the trip but the action is
+// the owner's alone.
+var ErrNotOwner = errors.New("user is not the trip owner")
+
+// Role is what a user may do on a trip they can see, lowest first.
+type Role int
+
+const (
+	RoleViewer Role = iota + 1
+	RoleEditor
+	RoleOwner
+)
+
 // shareTokenAlphabet is the character set for generating share tokens.
 const shareTokenAlphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 
@@ -346,12 +364,9 @@ func (s *Service) ListTemplates(ctx context.Context, limit, offset int32) ([]dbg
 }
 
 // MoveItineraryItem moves a single itinerary item to a new day/position.
-// Authz: trip owner OR accepted editor-role collaborator (#263, #361 P2).
-// Before #361 this used the owner-only MoveItineraryItem query, so editors
-// hit pgx.ErrNoRows and the handler surfaced CodeNotFound despite the
-// handler-layer CanEditTrip pre-check saying yes. Now uses the gated
-// MoveItineraryItemForOwnerOrEditor which mirrors the delete-side
-// DeleteItineraryItemByOwnerOrEditor predicate.
+// Authz: trip owner OR accepted editor-role collaborator (#263, #361 P2),
+// decided on the item's own trip; anyone else gets pgx.ErrNoRows. tripID
+// takes no part in it, so a caller bound to one trip checks the item is on it.
 func (s *Service) MoveItineraryItem(ctx context.Context, userID, tripID, itemID uuid.UUID, targetDay, targetPos int) (*dbgen.ItineraryItem, error) {
 	if targetPos <= 0 {
 		targetPos = 1
@@ -750,6 +765,42 @@ func (s *Service) IsEditorCollaborator(ctx context.Context, userID, tripID uuid.
 		return false, fmt.Errorf("is editor collaborator: %w", err)
 	}
 	return ok, nil
+}
+
+// Authorize returns the trip and the caller's role on it when that role is at
+// least need. A trip the caller cannot see is ErrTripNotFound; one they can
+// see with too low a role is ErrNotOwner or ErrNotOwnerOrEditor, so a handler
+// answers not-found to strangers and permission-denied to members.
+func (s *Service) Authorize(ctx context.Context, userID, tripID uuid.UUID, need Role) (*dbgen.Trip, Role, error) {
+	t, err := s.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{
+		ID:     tripID,
+		UserID: userID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, ErrTripNotFound
+	}
+	if err != nil {
+		return nil, 0, fmt.Errorf("get trip: %w", err)
+	}
+	role := RoleOwner
+	if t.UserID != userID {
+		isEditor, err := s.IsEditorCollaborator(ctx, userID, tripID)
+		if err != nil {
+			return nil, 0, err
+		}
+		role = RoleViewer
+		if isEditor {
+			role = RoleEditor
+		}
+	}
+	switch {
+	case role >= need:
+		return &t, role, nil
+	case need == RoleOwner:
+		return nil, role, ErrNotOwner
+	default:
+		return nil, role, ErrNotOwnerOrEditor
+	}
 }
 
 // CanEditTrip reports whether the user is the trip owner or an accepted

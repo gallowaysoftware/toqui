@@ -1,9 +1,16 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 func TestSearchItinerary_MethodNotAllowed(t *testing.T) {
@@ -73,5 +80,45 @@ func TestSearchBookings_NoAuth(t *testing.T) {
 
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("status = %d, want %d", w.Code, http.StatusUnauthorized)
+	}
+}
+
+// Search reaches trips shared with the caller, so a hit is the item as
+// GetItinerary shows it and nothing else of the row.
+func TestItinerarySearchHit_CarriesOnlyWhatTheItineraryShows(t *testing.T) {
+	item := dbgen.ItineraryItem{
+		ID:           uuid.New(),
+		TripID:       uuid.New(),
+		DayNumber:    pgtype.Int4{Int32: 2, Valid: true},
+		Title:        pgtype.Text{String: "Colosseum", Valid: true},
+		Location:     "0101000020E6100000",
+		Metadata:     []byte(`{"source":"booking"}`),
+		BookingID:    pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		LocationName: pgtype.Text{String: "Piazza del Colosseo", Valid: true},
+	}
+
+	raw, err := json.Marshal(newItinerarySearchHit(item))
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	var hit map[string]any
+	if err := json.Unmarshal(raw, &hit); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	var got []string
+	for key := range hit {
+		got = append(got, key)
+	}
+	slices.Sort(got)
+	want := []string{
+		"cost_currency", "day_number", "description", "end_time", "estimated_cost_cents",
+		"id", "order_in_day", "start_time", "timezone", "title", "trip_id", "type",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("a hit carries %v, want %v", got, want)
+	}
+	if hit["id"] != item.ID.String() || hit["trip_id"] != item.TripID.String() || hit["title"] != "Colosseum" || hit["day_number"] != float64(2) {
+		t.Errorf("a hit lost the item's own fields: %s", raw)
 	}
 }

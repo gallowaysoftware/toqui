@@ -14,17 +14,13 @@ SET user_id = $2, accepted_at = NOW()
 WHERE invite_token = $1 AND accepted_at IS NULL
 RETURNING *;
 
--- name: RemoveCollaborator :exec
+-- name: RemoveCollaborator :execrows
 DELETE FROM trip_collaborators
-WHERE trip_id = $1 AND email = $2;
+WHERE trip_id = sqlc.arg(trip_id) AND email = sqlc.arg(email);
 
 -- name: GetCollaboratorByToken :one
 SELECT * FROM trip_collaborators
 WHERE invite_token = $1;
-
--- name: GetCollaboratorAccess :one
-SELECT * FROM trip_collaborators
-WHERE trip_id = $1 AND user_id = $2;
 
 -- name: ListSharedTrips :many
 SELECT t.* FROM trips t
@@ -40,6 +36,3 @@ SELECT EXISTS (
   SELECT 1 FROM trip_collaborators
   WHERE trip_id = $1 AND user_id = $2 AND accepted_at IS NOT NULL AND role = $3
 ) AS is_collaborator;
-
--- name: GetTripOwner :one
-SELECT user_id FROM trips WHERE id = $1;

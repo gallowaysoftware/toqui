@@ -3,22 +3,30 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
+// itineraryMover is the part of *trip.Service the reorder tool uses. Its move
+// is the one the ReorderItineraryItem RPC makes, so the tool lets through
+// whoever the RPC does: the owner and editors.
+type itineraryMover interface {
+	GetItinerary(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
+	MoveItineraryItem(ctx context.Context, userID, tripID, itemID uuid.UUID, targetDay, targetPos int) (*dbgen.ItineraryItem, error)
+}
+
 // ReorderItineraryTool is a chat tool that lets the AI move itinerary items
-// between days or change their position within a day. It wraps the
-// MoveItineraryItem query for targeted, non-destructive reordering.
+// between days or change their position within a day.
 type ReorderItineraryTool struct {
-	queries *dbgen.Queries
+	tripSvc itineraryMover
 	tripID  uuid.UUID
 	userID  uuid.UUID
 }
@@ -34,8 +42,8 @@ type reorderMove struct {
 	TargetPos int    `json:"target_position"`
 }
 
-func NewReorderItineraryTool(queries *dbgen.Queries, tripID, userID uuid.UUID) *ReorderItineraryTool {
-	return &ReorderItineraryTool{queries: queries, tripID: tripID, userID: userID}
+func NewReorderItineraryTool(tripSvc itineraryMover, tripID, userID uuid.UUID) *ReorderItineraryTool {
+	return &ReorderItineraryTool{tripSvc: tripSvc, tripID: tripID, userID: userID}
 }
 
 func (t *ReorderItineraryTool) Definition() ai.ToolDefinition {
@@ -90,14 +98,19 @@ func (t *ReorderItineraryTool) Execute(ctx context.Context, args json.RawMessage
 		})
 	}
 
-	// Load current itinerary for fuzzy matching.
-	var items []dbgen.ItineraryItem
-	if t.queries != nil {
-		var err error
-		items, err = t.queries.ListItineraryItemsByTrip(ctx, t.tripID)
-		if err != nil {
-			slog.Warn("reorder tool: failed to load itinerary for matching", "error", err)
-		}
+	// The trip's own items: titles are matched against them, and an id from
+	// anywhere else is not found rather than moved.
+	items, err := t.tripSvc.GetItinerary(ctx, t.tripID)
+	if err != nil {
+		slog.Error("reorder_itinerary_items: failed to load itinerary", "error", err, "trip_id", t.tripID)
+		return json.Marshal(map[string]string{
+			"error":   "load_failed",
+			"message": "Could not load the current itinerary, so nothing was moved.",
+		})
+	}
+	onTrip := make(map[uuid.UUID]bool, len(items))
+	for _, item := range items {
+		onTrip[item.ID] = true
 	}
 
 	results := make([]map[string]any, 0, len(params.Moves))
@@ -106,8 +119,8 @@ func (t *ReorderItineraryTool) Execute(ctx context.Context, args json.RawMessage
 	for _, move := range params.Moves {
 		// Resolve item ID — prefer explicit UUID, fall back to title match.
 		var itemID uuid.UUID
+		var notFound string
 		if move.ItemID != "" {
-			var err error
 			itemID, err = uuid.Parse(move.ItemID)
 			if err != nil {
 				results = append(results, map[string]any{
@@ -117,13 +130,23 @@ func (t *ReorderItineraryTool) Execute(ctx context.Context, args json.RawMessage
 				})
 				continue
 			}
+			notFound = fmt.Sprintf("item not found: no itinerary item on this trip has the id %s", itemID)
+			if !onTrip[itemID] {
+				results = append(results, map[string]any{
+					"item_id": move.ItemID,
+					"status":  "error",
+					"message": notFound,
+				})
+				continue
+			}
 		} else if move.ItemTitle != "" {
+			notFound = fmt.Sprintf("item not found: no itinerary item on this trip matches the title '%s'", move.ItemTitle)
 			itemID = fuzzyMatchItem(items, move.ItemTitle)
 			if itemID == uuid.Nil {
 				results = append(results, map[string]any{
 					"item_title": move.ItemTitle,
 					"status":     "error",
-					"message":    fmt.Sprintf("no itinerary item found matching '%s'", move.ItemTitle),
+					"message":    notFound,
 				})
 				continue
 			}
@@ -140,17 +163,19 @@ func (t *ReorderItineraryTool) Execute(ctx context.Context, args json.RawMessage
 			targetPos = 1
 		}
 
-		moved, err := t.queries.MoveItineraryItem(ctx, dbgen.MoveItineraryItemParams{
-			DayNumber:  pgtype.Int4{Int32: int32(move.TargetDay), Valid: true},
-			OrderInDay: pgtype.Int4{Int32: int32(targetPos), Valid: true},
-			ID:         itemID,
-			UserID:     t.userID,
-		})
+		moved, err := t.tripSvc.MoveItineraryItem(ctx, t.userID, t.tripID, itemID, move.TargetDay, targetPos)
 		if err != nil {
+			// No row: the item was deleted, or the caller stopped being an
+			// editor, after the itinerary above was read.
+			message := notFound
+			if !errors.Is(err, pgx.ErrNoRows) {
+				slog.Error("reorder_itinerary_items: move failed", "error", err, "trip_id", t.tripID, "item_id", itemID)
+				message = "the item could not be moved because of a temporary problem; nothing about it changed"
+			}
 			results = append(results, map[string]any{
 				"item_id": itemID.String(),
 				"status":  "error",
-				"message": fmt.Sprintf("failed to move item: %v", err),
+				"message": message,
 			})
 			continue
 		}

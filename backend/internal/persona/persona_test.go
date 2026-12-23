@@ -311,10 +311,10 @@ func TestPersonaSystemPromptModes(t *testing.T) {
 	}
 
 	// Test that mode-specific prompts are appended
-	selection := p.SystemPrompt("selection")
-	planning := p.SystemPrompt("planning")
-	companion := p.SystemPrompt("companion")
-	base := p.SystemPrompt("")
+	selection := p.SystemPrompt("selection", false)
+	planning := p.SystemPrompt("planning", false)
+	companion := p.SystemPrompt("companion", false)
+	base := p.SystemPrompt("", false)
 
 	if selection == base {
 		t.Error("selection mode should differ from base")

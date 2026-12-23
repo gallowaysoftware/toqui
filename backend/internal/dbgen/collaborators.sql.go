@@ -89,33 +89,6 @@ func (q *Queries) CountCollaboratorsByTrip(ctx context.Context, tripID uuid.UUID
 	return count, err
 }
 
-const getCollaboratorAccess = `-- name: GetCollaboratorAccess :one
-SELECT id, trip_id, user_id, email, role, invite_token, invited_by, invited_at, accepted_at FROM trip_collaborators
-WHERE trip_id = $1 AND user_id = $2
-`
-
-type GetCollaboratorAccessParams struct {
-	TripID uuid.UUID   `json:"trip_id"`
-	UserID pgtype.UUID `json:"user_id"`
-}
-
-func (q *Queries) GetCollaboratorAccess(ctx context.Context, arg GetCollaboratorAccessParams) (TripCollaborator, error) {
-	row := q.db.QueryRow(ctx, getCollaboratorAccess, arg.TripID, arg.UserID)
-	var i TripCollaborator
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.UserID,
-		&i.Email,
-		&i.Role,
-		&i.InviteToken,
-		&i.InvitedBy,
-		&i.InvitedAt,
-		&i.AcceptedAt,
-	)
-	return i, err
-}
-
 const getCollaboratorByToken = `-- name: GetCollaboratorByToken :one
 SELECT id, trip_id, user_id, email, role, invite_token, invited_by, invited_at, accepted_at FROM trip_collaborators
 WHERE invite_token = $1
@@ -136,17 +109,6 @@ func (q *Queries) GetCollaboratorByToken(ctx context.Context, inviteToken pgtype
 		&i.AcceptedAt,
 	)
 	return i, err
-}
-
-const getTripOwner = `-- name: GetTripOwner :one
-SELECT user_id FROM trips WHERE id = $1
-`
-
-func (q *Queries) GetTripOwner(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, getTripOwner, id)
-	var user_id uuid.UUID
-	err := row.Scan(&user_id)
-	return user_id, err
 }
 
 const isAcceptedCollaboratorWithRole = `-- name: IsAcceptedCollaboratorWithRole :one
@@ -256,7 +218,7 @@ func (q *Queries) ListSharedTrips(ctx context.Context, userID pgtype.UUID) ([]Tr
 	return items, nil
 }
 
-const removeCollaborator = `-- name: RemoveCollaborator :exec
+const removeCollaborator = `-- name: RemoveCollaborator :execrows
 DELETE FROM trip_collaborators
 WHERE trip_id = $1 AND email = $2
 `
@@ -266,7 +228,10 @@ type RemoveCollaboratorParams struct {
 	Email  string    `json:"email"`
 }
 
-func (q *Queries) RemoveCollaborator(ctx context.Context, arg RemoveCollaboratorParams) error {
-	_, err := q.db.Exec(ctx, removeCollaborator, arg.TripID, arg.Email)
-	return err
+func (q *Queries) RemoveCollaborator(ctx context.Context, arg RemoveCollaboratorParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeCollaborator, arg.TripID, arg.Email)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
