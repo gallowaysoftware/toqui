@@ -49,7 +49,7 @@ import { Text } from "@/components/ui/Text";
 import { WeatherCard } from "@/components/weather/WeatherCard";
 import { useAuth } from "@/lib/auth";
 import { fonts, radius, space } from "@/lib/design";
-import { exportItineraryICal, hasCalendarDays } from "@/lib/export/calendar-export";
+import { hasCalendarDays } from "@/lib/export/calendar-export";
 import { exportItineraryPDF } from "@/lib/export/pdf-export";
 import { useBookings } from "@/lib/hooks/useBookings";
 import { useCollaborators } from "@/lib/hooks/useCollaborators";
@@ -57,6 +57,7 @@ import { useDestinationGuide } from "@/lib/hooks/useDestinationGuide";
 import { useIsWide } from "@/lib/hooks/useIsWide";
 import { useItinerary } from "@/lib/hooks/useItinerary";
 import { useShareTrip, useTripSharing } from "@/lib/hooks/useTripSharing";
+import { useCalendarExport } from "@/lib/hooks/useCalendarExport";
 import { useTrip, useUpdateTrip } from "@/lib/hooks/useTrips";
 import { useWeather } from "@/lib/hooks/useWeather";
 import { useOfflineSync, useOfflineTrip } from "@/lib/offline";
@@ -118,6 +119,7 @@ export default function TripDetailScreen() {
   const isOwner = !!user && !!trip && trip.userId === user.id;
   const { share, isSharing } = useShareTrip(tripId!, trip?.title ?? "");
   const sharing = useTripSharing(tripId!, isOwner);
+  const calendar = useCalendarExport(trip);
   const [shareNudgeDismissed, setShareNudgeDismissed] = useState(false);
 
   const firstLocation =
@@ -206,6 +208,9 @@ export default function TripDetailScreen() {
   const { days, unscheduled } = tripDays(trip, itinerary);
   const hasPlan =
     unscheduled.length > 0 || days.some((day) => day.items.length > 0);
+  // The calendar is the server's file, so there is none to offer from a saved copy.
+  const offersCalendar =
+    !!itinerary && hasPlan && !isOffline && hasCalendarDays(trip, itinerary);
   // An undated trip whose plan has nothing on a day yet has no days to list.
   const onlyUnscheduled = hasPlan && days.length === 0;
   const totalDays = tripLengthDays(trip);
@@ -722,12 +727,13 @@ export default function TripDetailScreen() {
               icon={(color) => <FileText color={color} size={16} />}
               onPress={() => void exportItineraryPDF(trip, itinerary)}
             />
-            {hasCalendarDays(trip, itinerary) ? (
+            {offersCalendar ? (
               <Button
                 label={t("tripDetail.exportCalendar")}
                 variant="outline"
                 icon={(color) => <CalendarDays color={color} size={16} />}
-                onPress={() => void exportItineraryICal(trip, itinerary)}
+                disabled={calendar.isPending}
+                onPress={calendar.start}
               />
             ) : null}
           </>
@@ -755,6 +761,26 @@ export default function TripDetailScreen() {
           />
         )}
       </View>
+      {offersCalendar && calendar.problem ? (
+        <Text
+          accessibilityRole="alert"
+          style={[
+            styles.meta,
+            {
+              color:
+                calendar.problem === "failed"
+                  ? colors.error
+                  : colors.textSecondary,
+            },
+          ]}
+        >
+          {t(
+            calendar.problem === "failed"
+              ? "tripDetail.calendarFailed"
+              : "tripDetail.calendarEmpty",
+          )}
+        </Text>
+      ) : null}
     </ScrollView>
   );
 }

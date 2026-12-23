@@ -175,6 +175,7 @@ lib/                          Shared utilities
     useWeather.ts             Current weather for trip destination (Open-Meteo)
     useCollaborators.ts       Trip collaborator management
     useTripSharing.ts         A trip's public link: read it, make it, stop it; useShareTrip() is what every Share button calls
+    useCalendarExport.ts      The trip page's Export Calendar action: start it, whether it is under way, why no file was saved
     useOnboarding.ts          Onboarding flow state
     useNetworkStatus.ts       Online/offline detection, reconnection handling
     useIsWide.ts              True from the wide breakpoint up, or from a breakpoint given
@@ -190,7 +191,7 @@ lib/                          Shared utilities
     savedBookings.ts          The bookings part of that reader (kind as a word, no time zones)
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
-    calendar-export.ts        ICS calendar export, and whether a plan has days to export onto
+    calendar-export.ts        Downloads the server's ICS export, and whether a plan has anything dated to export
     account-export.ts         Downloads the account's data export (GET /api/export/, refreshing the sign-in once on a 401)
     saveTextFile.ts           Hands a text file to the user: blob download on web, cache file + share sheet in the apps
 src/gen/                      Generated protobuf TypeScript bindings (committed)
@@ -362,6 +363,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
 | `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status |
 | `useTripSharing` | REST (`authFetch`) | Whether a trip has a public link (`GET /api/trips/share?trip_id=`, owner only), with `useStartSharing` and `useStopSharing`. `useShareTrip` is the Share button's action: it reads the state afresh, asks before making a link, then opens the share sheet (or copies the link where there is none) |
+| `useCalendarExport` | REST (`authFetch`) | Downloads a trip's calendar from `GET /api/trips/{id}/export/ical` and saves it; reports an event-less calendar or a failed download so the page can say so |
 | `useOnboarding` | Local state | Onboarding flow state (age gate, template selection, first trip) |
 | `useNetworkStatus` | expo-network | Online/offline detection, reconnection handling |
 | `useFeedback` | REST | Submit user feedback (`POST /api/feedback`) |
@@ -386,10 +388,10 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | Export | Native | Web |
 |--------|--------|-----|
 | PDF (`pdf-export.ts`) | `expo-print` → system PDF dialog, `expo-sharing` | `window.print()` with print stylesheet |
-| Calendar ICS (`calendar-export.ts`) | `saveTextFile`: `expo-file-system` (`File`, `Paths`) + `expo-sharing` | `saveTextFile`: Blob download |
+| Calendar ICS (`calendar-export.ts`; the file is the server's `/api/trips/{id}/export/ical`, so it needs a connection) | `saveTextFile`: `expo-file-system` (`File`, `Paths`) + `expo-sharing` | `saveTextFile`: Blob download |
 | Account data (`account-export.ts`) | same | same |
 
-The first two generate from the trip itinerary and are reached from the trip page; the third is on the settings tab. Write files with `saveTextFile`: `writeAsStringAsync` imported from `expo-file-system` itself throws in this SDK (it survives only under `expo-file-system/legacy`).
+The PDF is generated on the device from the trip itinerary; the calendar and the account data are downloaded from the server. The first two are reached from the trip page (the calendar only while online), the third from the settings tab. Write files with `saveTextFile`: `writeAsStringAsync` imported from `expo-file-system` itself throws in this SDK (it survives only under `expo-file-system/legacy`).
 
 ## iOS Build
 

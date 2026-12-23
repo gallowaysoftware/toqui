@@ -372,9 +372,14 @@ func writeICSLine(b *strings.Builder, property, value string) {
 	// We fold at 73 to account for the CRLF.
 	const maxLen = 73
 	for len(line) > maxLen {
-		b.WriteString(line[:maxLen])
+		// Never inside a character: a reader that decodes before unfolding cannot rejoin the halves.
+		cut := maxLen
+		for cut > 1 && !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		b.WriteString(line[:cut])
 		b.WriteString("\r\n ")
-		line = line[maxLen:]
+		line = line[cut:]
 	}
 	b.WriteString(line)
 	b.WriteString("\r\n")

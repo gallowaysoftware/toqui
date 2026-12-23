@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -550,6 +551,36 @@ func TestWriteICSLine_Folding(t *testing.T) {
 	unfolded = strings.TrimSuffix(unfolded, "\r\n")
 	if unfolded != "SUMMARY:"+longValue {
 		t.Errorf("unfolded content mismatch: got %q", unfolded)
+	}
+}
+
+func TestWriteICSLine_FoldsBetweenCharacters(t *testing.T) {
+	values := []string{
+		"東京スカイツリーと浅草寺を巡る一日ツアー、夜は新宿で居酒屋めぐり",
+		"Dîner à l'Hôtel de la Côte d'Azur après la visite du château",
+		"Flight ✈️ and a family 👨‍👩‍👧‍👦 dinner, then the night train",
+	}
+	for _, value := range values {
+		// Every alignment of the text against the fold, not only the one a fixed prefix gives.
+		for pad := 0; pad < 80; pad++ {
+			padded := strings.Repeat("a", pad) + strings.Repeat(value, 3)
+			var b strings.Builder
+			writeICSLine(&b, "SUMMARY", padded)
+
+			physical := strings.Split(strings.TrimSuffix(b.String(), "\r\n"), "\r\n")
+			for i, line := range physical {
+				if !utf8.ValidString(line) {
+					t.Fatalf("pad %d: line %d is cut inside a character: %q", pad, i, line)
+				}
+				if len(line) > 75 {
+					t.Fatalf("pad %d: line %d is %d octets", pad, i, len(line))
+				}
+			}
+			unfolded := strings.ReplaceAll(strings.TrimSuffix(b.String(), "\r\n"), "\r\n ", "")
+			if unfolded != "SUMMARY:"+escapeICSValue(padded) {
+				t.Fatalf("pad %d: unfolded content differs: %q", pad, unfolded)
+			}
+		}
 	}
 }
 
