@@ -50,7 +50,7 @@ type tripQueries interface {
 	UpdateTripDestinations(ctx context.Context, arg dbgen.UpdateTripDestinationsParams) (pgconn.CommandTag, error)
 	DeleteTrip(ctx context.Context, arg dbgen.DeleteTripParams) error
 	EnableTripSharing(ctx context.Context, arg dbgen.EnableTripSharingParams) (dbgen.Trip, error)
-	DisableTripSharing(ctx context.Context, arg dbgen.DisableTripSharingParams) (dbgen.Trip, error)
+	DisableTripSharing(ctx context.Context, arg dbgen.DisableTripSharingParams) (int64, error)
 	ListTripTemplates(ctx context.Context, arg dbgen.ListTripTemplatesParams) ([]dbgen.Trip, error)
 	CountTripTemplates(ctx context.Context) (int64, error)
 	IsAcceptedCollaboratorWithRole(ctx context.Context, arg dbgen.IsAcceptedCollaboratorWithRoleParams) (bool, error)
@@ -529,33 +529,57 @@ func (s *Service) CloneTrip(ctx context.Context, userID, sourceTripID uuid.UUID,
 	return &final, nil
 }
 
-func (s *Service) EnableSharing(ctx context.Context, userID, tripID uuid.UUID) (string, error) {
-	token, err := generateShareToken()
+// EnableSharing returns the trip's share token, making one if it has none;
+// created says whether this call made it.
+func (s *Service) EnableSharing(ctx context.Context, userID, tripID uuid.UUID) (token string, created bool, err error) {
+	fresh, err := generateShareToken()
 	if err != nil {
-		return "", fmt.Errorf("generate share token: %w", err)
+		return "", false, fmt.Errorf("generate share token: %w", err)
 	}
 
-	_, err = s.queries.EnableTripSharing(ctx, dbgen.EnableTripSharingParams{
-		ShareToken: pgtype.Text{String: token, Valid: true},
+	shared, err := s.queries.EnableTripSharing(ctx, dbgen.EnableTripSharingParams{
+		ShareToken: pgtype.Text{String: fresh, Valid: true},
 		ID:         tripID,
 		UserID:     userID,
 	})
 	if err != nil {
-		return "", fmt.Errorf("enable trip sharing: %w", err)
+		return "", false, fmt.Errorf("enable trip sharing: %w", err)
 	}
 
-	return token, nil
+	return shared.ShareToken.String, shared.ShareToken.String == fresh, nil
 }
 
-func (s *Service) DisableSharing(ctx context.Context, userID, tripID uuid.UUID) error {
-	_, err := s.queries.DisableTripSharing(ctx, dbgen.DisableTripSharingParams{
+// ShareToken returns the share token of a trip userID owns, or "" when the
+// trip is not shared.
+func (s *Service) ShareToken(ctx context.Context, userID, tripID uuid.UUID) (string, error) {
+	owned, err := s.queries.GetTripByID(ctx, dbgen.GetTripByIDParams{
 		ID:     tripID,
 		UserID: userID,
 	})
 	if err != nil {
-		return fmt.Errorf("disable trip sharing: %w", err)
+		return "", fmt.Errorf("get trip share token: %w", err)
 	}
-	return nil
+	return owned.ShareToken.String, nil
+}
+
+// DisableSharing takes the owner's trip off its public link. stopped is false
+// when the trip had none, which is not an error; a trip that is not the
+// caller's is pgx.ErrNoRows.
+func (s *Service) DisableSharing(ctx context.Context, userID, tripID uuid.UUID) (stopped bool, err error) {
+	changed, err := s.queries.DisableTripSharing(ctx, dbgen.DisableTripSharingParams{
+		ID:     tripID,
+		UserID: userID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("disable trip sharing: %w", err)
+	}
+	if changed > 0 {
+		return true, nil
+	}
+	if _, err := s.queries.GetTripByID(ctx, dbgen.GetTripByIDParams{ID: tripID, UserID: userID}); err != nil {
+		return false, fmt.Errorf("disable trip sharing: %w", err)
+	}
+	return false, nil
 }
 
 func (s *Service) GetByShareToken(ctx context.Context, token string) (*dbgen.Trip, error) {

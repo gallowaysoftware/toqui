@@ -3,7 +3,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   View,
 } from "react-native";
@@ -49,9 +48,6 @@ import { SectionTabs } from "@/components/ui/SectionTabs";
 import { Text } from "@/components/ui/Text";
 import { WeatherCard } from "@/components/weather/WeatherCard";
 import { useAuth } from "@/lib/auth";
-import { authFetch } from "@/lib/authFetch";
-import { getConfig, getPublicUrl } from "@/lib/config";
-import { alertNotice } from "@/lib/confirm";
 import { fonts, radius, space } from "@/lib/design";
 import { exportItineraryICal, hasCalendarDays } from "@/lib/export/calendar-export";
 import { exportItineraryPDF } from "@/lib/export/pdf-export";
@@ -60,6 +56,7 @@ import { useCollaborators } from "@/lib/hooks/useCollaborators";
 import { useDestinationGuide } from "@/lib/hooks/useDestinationGuide";
 import { useIsWide } from "@/lib/hooks/useIsWide";
 import { useItinerary } from "@/lib/hooks/useItinerary";
+import { useShareTrip, useTripSharing } from "@/lib/hooks/useTripSharing";
 import { useTrip, useUpdateTrip } from "@/lib/hooks/useTrips";
 import { useWeather } from "@/lib/hooks/useWeather";
 import { useOfflineSync, useOfflineTrip } from "@/lib/offline";
@@ -94,7 +91,7 @@ export default function TripDetailScreen() {
   const twoColumn = useIsWide(TWO_COLUMN_BREAKPOINT);
   const [section, setSection] = useState<Section>("itinerary");
   const { colors } = useTheme();
-  const { accessToken } = useAuth();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
 
   const {
@@ -117,7 +114,10 @@ export default function TripDetailScreen() {
 
   const updateTrip = useUpdateTrip();
   const { guide } = useDestinationGuide(trip?.destinationCountry || undefined);
-  const [isSharing, setIsSharing] = useState(false);
+  // Only the owner can share a trip, so nobody else is offered it.
+  const isOwner = !!user && !!trip && trip.userId === user.id;
+  const { share, isSharing } = useShareTrip(tripId!, trip?.title ?? "");
+  const sharing = useTripSharing(tripId!, isOwner);
   const [shareNudgeDismissed, setShareNudgeDismissed] = useState(false);
 
   const firstLocation =
@@ -193,34 +193,6 @@ export default function TripDetailScreen() {
     return first === last
       ? t("tripPage.ideasPromptDay", { day: first })
       : t("tripPage.ideasPromptDays", { first, last });
-  };
-
-  const handleShare = async () => {
-    setIsSharing(true);
-    try {
-      const res = await authFetch(
-        `${getConfig().apiUrl}/api/trips/share`,
-        accessToken,
-        {
-          method: "POST",
-          body: JSON.stringify({ trip_id: tripId }),
-        },
-      );
-      if (!res.ok) throw new Error(`Failed to enable sharing (${res.status})`);
-      const data: { share_token: string } = await res.json();
-      const shareUrl = getPublicUrl(`/shared/${data.share_token}`);
-      await Share.share({
-        message: `${trip.title} — ${shareUrl}`,
-        url: shareUrl,
-      });
-    } catch (err) {
-      // Closing the share sheet is not a failure.
-      if (err instanceof Error && err.message.includes("User did not share"))
-        return;
-      alertNotice({ title: t("common.error") });
-    } finally {
-      setIsSharing(false);
-    }
   };
 
   const phase = tripPhase(trip, localToday());
@@ -408,20 +380,22 @@ export default function TripDetailScreen() {
             testID="trip-members"
           />
         )}
-        <IconButton
-          label={t("share.button")}
-          outlined
-          disabled={isSharing}
-          icon={(color) =>
-            isSharing ? (
-              <ActivityIndicator size="small" color={color} />
-            ) : (
-              <Share2 color={color} size={18} />
-            )
-          }
-          onPress={() => void handleShare()}
-          testID="trip-share"
-        />
+        {isOwner ? (
+          <IconButton
+            label={t("share.button")}
+            outlined
+            disabled={isSharing}
+            icon={(color) =>
+              isSharing ? (
+                <ActivityIndicator size="small" color={color} />
+              ) : (
+                <Share2 color={color} size={18} />
+              )
+            }
+            onPress={() => void share()}
+            testID="trip-share"
+          />
+        ) : null}
         <IconButton
           label={t("tripDetail.settings")}
           outlined
@@ -431,12 +405,16 @@ export default function TripDetailScreen() {
         />
       </View>
 
-      {hasPlan && !shareNudgeDismissed && (
-        <ShareNudgeBanner
-          onShare={() => void handleShare()}
-          onDismiss={dismissShareNudge}
-        />
-      )}
+      {/* The nudge is for a trip not yet shared; until that is read it would be a guess. */}
+      {isOwner &&
+        hasPlan &&
+        sharing.data?.link === null &&
+        !shareNudgeDismissed && (
+          <ShareNudgeBanner
+            onShare={() => void share()}
+            onDismiss={dismissShareNudge}
+          />
+        )}
 
       {stops.length >= 2 && (
         <View style={styles.section}>

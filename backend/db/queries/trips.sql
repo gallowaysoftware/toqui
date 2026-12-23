@@ -64,14 +64,17 @@ WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id);
 DELETE FROM trips WHERE id = $1 AND user_id = $2;
 
 -- name: EnableTripSharing :one
-UPDATE trips SET share_token = sqlc.arg(share_token), updated_at = NOW()
+-- A trip already shared keeps its token: asking again must not break the link passed around.
+-- Nor is it a change to the trip, whose updated_at is the version of every member's offline copy.
+UPDATE trips SET share_token = COALESCE(share_token, sqlc.arg(share_token)),
+    updated_at = CASE WHEN share_token IS NULL THEN NOW() ELSE updated_at END
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
 
--- name: DisableTripSharing :one
+-- name: DisableTripSharing :execrows
+-- A trip with no link is left as it is, for the same reason sharing a shared one is.
 UPDATE trips SET share_token = NULL, updated_at = NOW()
-WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
-RETURNING *;
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND share_token IS NOT NULL;
 
 -- name: GetTripByShareToken :one
 SELECT * FROM trips WHERE share_token = sqlc.arg(share_token);

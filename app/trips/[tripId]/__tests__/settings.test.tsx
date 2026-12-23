@@ -75,6 +75,10 @@ vi.mock("@/lib/hooks/useCollaborators", () => ({
 vi.mock("@/lib/confirm", () => ({
   confirmDestructive: (opts: unknown) => mockConfirm(opts),
 }));
+vi.mock("@/components/trips/TripSharingSection", () => ({
+  TripSharingSection: ({ tripId }: { tripId: string }) =>
+    createElement("div", { "data-testid": "trip-sharing" }, tripId),
+}));
 
 import TripSettingsScreen from "../settings";
 
@@ -320,6 +324,15 @@ describe("TripSettingsScreen", () => {
     state.peopleFailed = false;
     rerender(tree());
     expect(screen.getByText("Nobody else has joined yet.")).toBeInTheDocument();
+  });
+
+  it("gives the owner the trip's sharing, and nobody else", () => {
+    const view = render(tree());
+    expect(screen.getByTestId("trip-sharing")).toHaveTextContent("trip-1");
+
+    state.userId = "someone-else";
+    view.rerender(tree());
+    expect(screen.queryByTestId("trip-sharing")).toBeNull();
   });
 
   it("shows someone who is not the owner the details, with nothing to change or delete", () => {

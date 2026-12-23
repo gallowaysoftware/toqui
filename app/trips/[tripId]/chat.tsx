@@ -6,10 +6,8 @@ import {
   Platform,
   ActivityIndicator,
   Pressable,
-  Share,
 } from "react-native";
 import { Text } from "@/components/ui/Text";
-import { alertNotice } from "@/lib/confirm";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocalSearchParams, useNavigation, Stack } from "expo-router";
 import { useTranslation } from "react-i18next";
@@ -41,8 +39,7 @@ import FeedbackModal from "@/components/feedback/FeedbackModal";
 import type { ChatMessage, PersonaIntroData } from "@/lib/hooks/useChat";
 import { useTheme } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
-import { authFetch } from "@/lib/authFetch";
-import { getConfig, getPublicUrl } from "@/lib/config";
+import { useShareTrip } from "@/lib/hooks/useTripSharing";
 import { getAutoPersona } from "@/lib/data/autoPersona";
 
 const CHAT_SUGGESTION_DEFS = [
@@ -63,12 +60,12 @@ export default function ChatScreen() {
   }>();
   const navigation = useNavigation();
   const { colors } = useTheme();
-  const { accessToken } = useAuth();
+  const { user } = useAuth();
   const { trip } = useTrip(tripId!);
+  const { share, isSharing } = useShareTrip(tripId!, trip?.title ?? "");
   const autoPersona = useMemo(() => getAutoPersona(trip?.title), [trip?.title]);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [showSharePrompt, setShowSharePrompt] = useState(false);
-  const [isSharePromptSharing, setIsSharePromptSharing] = useState(false);
   const sharePromptCheckedRef = useRef(false);
 
   // Offline support
@@ -149,52 +146,6 @@ export default function ChatScreen() {
       });
     }
   }, [toolActivity, tripId, sharePromptKey]);
-
-  const handleShareFromChat = useCallback(async () => {
-    if (!tripId) return;
-    setIsSharePromptSharing(true);
-    try {
-      const res = await authFetch(
-        `${getConfig().apiUrl}/api/trips/share`,
-        accessToken,
-        { method: "POST", body: JSON.stringify({ trip_id: tripId }) },
-      );
-      if (!res.ok) throw new Error(`Failed to enable sharing (${res.status})`);
-      const data: { share_token: string } = await res.json();
-      const shareUrl = getPublicUrl(`/shared/${data.share_token}`);
-      const shareMessage = trip?.destinationCountry
-        ? `Check out my trip to ${trip.destinationCountry} on Toqui!`
-        : `Check out "${trip?.title ?? "my trip"}" on Toqui!`;
-
-      if (
-        Platform.OS === "web" &&
-        typeof navigator !== "undefined" &&
-        navigator.share
-      ) {
-        await navigator.share({
-          title: `${trip?.title ?? "My Trip"} — Toqui`,
-          text: shareMessage,
-          url: shareUrl,
-        });
-      } else {
-        await Share.share({
-          message: `${shareMessage}\n${shareUrl}`,
-          url: shareUrl,
-        });
-      }
-    } catch (err) {
-      if (
-        err instanceof Error &&
-        (err.message.includes("User did not share") ||
-          err.name === "AbortError")
-      )
-        return;
-      alertNotice({ title: t("common.error") });
-    } finally {
-      setIsSharePromptSharing(false);
-      setShowSharePrompt(false);
-    }
-  }, [tripId, accessToken, trip, t]);
 
   const suggestions = useMemo(
     () =>
@@ -394,12 +345,18 @@ export default function ChatScreen() {
                   style={styles.start}
                 />
               )}
-              {showSharePrompt && !isStreaming && (
-                <SharePromptCard
-                  onShare={handleShareFromChat}
-                  isSharing={isSharePromptSharing}
-                />
-              )}
+              {/* Only the owner can share a trip, so nobody else is prompted to. */}
+              {showSharePrompt &&
+                !isStreaming &&
+                !!user &&
+                trip?.userId === user.id && (
+                  <SharePromptCard
+                    onShare={() =>
+                      void share().finally(() => setShowSharePrompt(false))
+                    }
+                    isSharing={isSharing}
+                  />
+                )}
               {showFollowUps && lastAssistantMessage && (
                 <FollowUpSuggestions
                   lastAssistantMessage={lastAssistantMessage}

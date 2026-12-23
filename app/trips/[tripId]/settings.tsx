@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react-native";
 import { DatePicker } from "@/components/DatePicker";
+import { TripSharingSection } from "@/components/trips/TripSharingSection";
 import {
   SettingsLink,
   SettingsSection,
@@ -106,6 +107,9 @@ export default function TripSettingsScreen() {
             </View>
           </SettingsSection>
         )}
+
+        {/* The server tells only the owner whether a trip is shared, and lets nobody else change it. */}
+        {isOwner ? <TripSharingSection tripId={trip.id} /> : null}
 
         {isOwner ? <DeleteTrip tripId={trip.id} /> : null}
       </View>

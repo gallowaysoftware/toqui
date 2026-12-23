@@ -69,6 +69,11 @@ For internet-facing deploys, put Caddy or Traefik in front of the
 frontend container and let it manage Let's Encrypt certs. Don't
 expose Postgres or the backend directly.
 
+That proxy sees every request path, and the path of a shared trip
+(`/shared/<token>`) is the link's whole secret: both containers keep the
+links people open out of their own logs, so keep them out of the
+proxy's access log too.
+
 ---
 
 ## Pattern 2: Fly.io

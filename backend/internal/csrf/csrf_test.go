@@ -1,8 +1,11 @@
 package csrf
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -194,5 +197,36 @@ func TestDeleteAndPutProtected(t *testing.T) {
 		if rec.Code != http.StatusForbidden {
 			t.Errorf("%s: expected 403, got %d", method, rec.Code)
 		}
+	}
+}
+
+// A share link's token is its whole secret; a refused request must not write it down.
+func TestRejection_LogsNoShareToken(t *testing.T) {
+	var logged bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logged, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	handler := Middleware(okHandler, []string{"https://app.example"}, nil)
+	for _, origin := range []string{"null", "https://evil.example", ""} {
+		req := httptest.NewRequest(http.MethodPost, "/shared/9OeSAcFqarTMHvPMtlEZNI", nil)
+		addAuthCookie(req)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("origin %q: status = %d, want 403", origin, rec.Code)
+		}
+	}
+	req := httptest.NewRequest(http.MethodPost, "/shared/9OeSAcFqarTMHvPMtlEZNI", nil)
+	addAuthCookie(req)
+	req.Header.Set("Referer", "https://evil.example/page")
+	handler.ServeHTTP(httptest.NewRecorder(), req)
+
+	out := logged.String()
+	if strings.Contains(out, "9OeSAcFqarTMHvPMtlEZNI") || strings.Count(out, `"path":"/shared/:token"`) != 4 {
+		t.Errorf("each of the four refusals should name /shared/:token and no token:\n%s", out)
 	}
 }

@@ -568,8 +568,8 @@ func main() {
 	})
 
 	// Shared trip routes
-	mux.HandleFunc("/api/trips/share", sharedHandler.HandleEnable)    // POST — enable sharing (auth)
-	mux.HandleFunc("/api/trips/unshare", sharedHandler.HandleDisable) // POST — disable sharing (auth)
+	mux.HandleFunc("/api/trips/share", sharedHandler.HandleShare)     // GET — is it shared; POST — share it (auth, owner)
+	mux.HandleFunc("/api/trips/unshare", sharedHandler.HandleDisable) // POST — stop sharing (auth, owner)
 	mux.HandleFunc("/shared/", sharedHandler.HandlePublicView)        // GET — public view (no auth)
 
 	mux.Handle(toquiv1connect.NewAuthServiceHandler(authHandler, interceptors))
@@ -626,7 +626,7 @@ func main() {
 	// breaks ConnectRPC server-streaming RPCs (e.g. ChatService/SendMessage).
 	var handler http.Handler
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		handler = otelhttp.NewHandler(inner, "toqui-backend")
+		handler = otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(telemetry.Traced))
 	} else {
 		handler = inner
 	}
@@ -804,7 +804,7 @@ func requestLoggingMiddleware(next http.Handler) http.Handler {
 
 		attrs := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", telemetry.RecordedPath(r.URL.Path),
 			"status", sw.status,
 			"duration_ms", duration.Milliseconds(),
 			"user_agent", r.Header.Get("User-Agent"),
@@ -824,7 +824,7 @@ func recoveryMiddleware(next http.Handler) http.Handler {
 				slog.Error("panic recovered",
 					"error", rec,
 					"method", r.Method,
-					"path", r.URL.Path,
+					"path", telemetry.RecordedPath(r.URL.Path),
 					"stack", string(debug.Stack()),
 				)
 				http.Error(w, "Internal Server Error", http.StatusInternalServerError)

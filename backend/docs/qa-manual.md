@@ -287,16 +287,20 @@ curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/usage
 # Referral
 curl -s -H "Authorization: Bearer $TOKEN" http://localhost:8090/api/referral
 
-# Share trip
+# Share trip (owner only; a trip already shared answers with the link it has)
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"trip_id\": \"$TRIP_ID\"}" \
   http://localhost:8090/api/trips/share
 
+# Is it shared? (owner only) → {"shared":true,"share_token":"…"} or {"shared":false}
+curl -s -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8090/api/trips/share?trip_id=$TRIP_ID"
+
 # View shared trip (public, no auth)
 curl -s http://localhost:8090/shared/<share-token>
 
-# Unshare
+# Unshare (owner only); the link above then answers 404
 curl -s -X POST -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
   -d "{\"trip_id\": \"$TRIP_ID\"}" \
@@ -382,10 +386,17 @@ Walk through these flows after injecting the token:
 
 ### Trip sharing
 
-- [ ] Share button generates a link
+- [ ] Share on the trip page asks before it makes a link; Cancel makes none (trip settings still says "Not shared")
+- [ ] Confirming makes the link and opens the share sheet, or copies the link where the browser has none
+- [ ] Share on a trip already shared does not ask again and hands over the same link
+- [ ] Trip settings → Share by link says whether the trip is shared and shows the link; Copy link copies it
+- [ ] Someone who is not the owner sees no Share button, no share prompt in the chat and no Share by link section
 - [ ] `/shared/<token>` is accessible without auth
 - [ ] `/shared/<token>` shows no booking confirmation code, in the page or in the JSON it is built from
-- [ ] Unshare revokes access (shared link 404s)
+- [ ] The JSON behind `/shared/<token>` holds the trip's title, description, country and dates and the plan's items, and nothing else: no `bookings`, `status`, `budget_cents`, `currency` or `destination_countries`
+- [ ] Stop sharing in trip settings asks first; once confirmed the old link shows "This link doesn't open a trip" and its JSON answers 404
+- [ ] Sharing again after stopping makes a different link; the old one stays dead
+- [ ] After a shared page is opened, the link's token is in neither the backend's log nor the web container's (`docker logs`), as a path or as a referer
 
 ### Settings
 

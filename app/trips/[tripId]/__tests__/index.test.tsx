@@ -28,6 +28,7 @@ const invalidateQueries = vi.fn();
 
 const mexico = create(TripSchema, {
   id: "t1",
+  userId: "owner-1",
   title: "Mexico",
   status: TripStatus.PLANNING,
   startDate: "2027-03-20",
@@ -84,7 +85,13 @@ const state = {
   membersHidden: false,
   offline: false,
   stored: null as unknown,
+  userId: "owner-1",
+  sharing: undefined as { link: string | null } | undefined,
+  isSharing: false,
+  nudgeDismissed: true,
 };
+const share = vi.fn((_tripId: string, _title: string) => Promise.resolve());
+const sharingAskedFor = vi.fn();
 
 // The saved offline copy, as the server's bundle is kept on the device.
 const savedCopy = (savedBy: string) => ({
@@ -111,7 +118,7 @@ vi.mock("react-native-safe-area-context", () => ({
 }));
 vi.mock("@react-native-async-storage/async-storage", () => ({
   default: {
-    getItem: () => Promise.resolve("true"),
+    getItem: () => Promise.resolve(state.nudgeDismissed ? "true" : null),
     setItem: () => Promise.resolve(),
   },
 }));
@@ -200,13 +207,24 @@ vi.mock("@/lib/offline", async () => {
     // As the hook does it: what the device holds, read for whoever is signed in.
     useOfflineTrip: () => ({
       isOffline: state.offline,
-      saved: readSavedTrip(state.stored, "me"),
+      saved: readSavedTrip(state.stored, state.userId),
     }),
     useOfflineSync: () => ({ lastSyncedAt: null }),
   };
 });
-vi.mock("@/lib/auth", () => ({ useAuth: () => ({ accessToken: "token" }) }));
-vi.mock("@/lib/authFetch", () => ({ authFetch: vi.fn() }));
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ accessToken: "token", user: { id: state.userId } }),
+}));
+vi.mock("@/lib/hooks/useTripSharing", () => ({
+  useShareTrip: (tripId: string, title: string) => ({
+    share: () => share(tripId, title),
+    isSharing: state.isSharing,
+  }),
+  useTripSharing: (tripId: string, enabled: boolean) => {
+    sharingAskedFor(tripId, enabled);
+    return { data: enabled ? state.sharing : undefined };
+  },
+}));
 vi.mock("@/lib/export/pdf-export", () => ({ exportItineraryPDF: vi.fn() }));
 vi.mock("@/lib/export/calendar-export", async (original) => ({
   ...(await original<typeof import("@/lib/export/calendar-export")>()),
@@ -220,7 +238,8 @@ vi.mock("@/components/weather/WeatherCard", () => ({
   WeatherCard: () => null,
 }));
 vi.mock("@/components/share/ShareNudgeBanner", () => ({
-  ShareNudgeBanner: () => null,
+  ShareNudgeBanner: ({ onShare }: { onShare: () => void }) =>
+    createElement("button", { "data-testid": "share-nudge", onClick: onShare }),
 }));
 
 import TripDetailScreen from "@/app/trips/[tripId]/index";
@@ -245,6 +264,10 @@ beforeEach(() => {
     membersHidden: false,
     offline: false,
     stored: null,
+    userId: "owner-1",
+    sharing: undefined,
+    isSharing: false,
+    nudgeDismissed: true,
   });
 });
 afterEach(() => {
@@ -670,7 +693,7 @@ describe("trip page", () => {
     it("shows the copy this person saved while offline, though the read failed", () => {
       state.offline = true;
       state.tripError = new Error("Failed to fetch");
-      state.stored = savedCopy("me");
+      state.stored = savedCopy("owner-1");
       show();
       expect(
         screen.getByRole("heading", { level: 1, name: "Greece" }),
@@ -693,11 +716,56 @@ describe("trip page", () => {
 
     it("does not fall back to the saved copy while online", () => {
       state.tripError = new Error("503");
-      state.stored = savedCopy("me");
+      state.stored = savedCopy("owner-1");
       show();
       expect(screen.getByText("Couldn't load this trip")).toBeTruthy();
       expect(screen.queryByText("Greece")).toBeNull();
     });
+  });
+
+  it("offers sharing to the owner, through the flow that asks first", () => {
+    show();
+    fireEvent.click(screen.getByTestId("trip-share"));
+    expect(share).toHaveBeenCalledWith("t1", "Mexico");
+    expect(sharingAskedFor).toHaveBeenLastCalledWith("t1", true);
+  });
+
+  it("holds the share button while a share is under way", () => {
+    state.isSharing = true;
+    show();
+    expect(screen.getByTestId("trip-share")).toBeDisabled();
+  });
+
+  it("offers sharing to nobody but the owner, and does not ask the server about it", () => {
+    state.userId = "editor-1";
+    state.nudgeDismissed = false;
+    state.sharing = { link: null };
+    show();
+    expect(screen.queryByTestId("trip-share")).toBeNull();
+    expect(screen.queryByTestId("share-nudge")).toBeNull();
+    expect(sharingAskedFor).toHaveBeenLastCalledWith("t1", false);
+    // The other actions are still there.
+    expect(screen.getByTestId("trip-settings")).toBeTruthy();
+  });
+
+  it("nudges the owner to share only a planned trip known to have no link", () => {
+    state.nudgeDismissed = false;
+    const view = show();
+    expect(screen.queryByTestId("share-nudge")).toBeNull();
+
+    state.sharing = { link: "https://app.test/shared/tok123" };
+    view.rerender(createElement(TripDetailScreen));
+    expect(screen.queryByTestId("share-nudge")).toBeNull();
+
+    state.sharing = { link: null };
+    state.itinerary = nothingPlanned;
+    view.rerender(createElement(TripDetailScreen));
+    expect(screen.queryByTestId("share-nudge")).toBeNull();
+
+    state.itinerary = plan;
+    view.rerender(createElement(TripDetailScreen));
+    fireEvent.click(screen.getByTestId("share-nudge"));
+    expect(share).toHaveBeenCalledWith("t1", "Mexico");
   });
 
   it("offers a retry when the trip itself cannot be loaded", () => {

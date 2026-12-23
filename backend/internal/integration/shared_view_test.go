@@ -47,7 +47,7 @@ func TestSharedView_NamesNoConfirmationCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create trip: %v", err)
 	}
-	token, err := tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
+	token, _, err := tripSvc.EnableSharing(ctx, owner.ID, tr.ID)
 	if err != nil {
 		t.Fatalf("enable sharing: %v", err)
 	}
@@ -67,7 +67,7 @@ func TestSharedView_NamesNoConfirmationCode(t *testing.T) {
 		}
 	}
 	book(owner.ID, "OWNR77")
-	// A member's booking: the handler lists only the owner's, and this code must go all the same.
+	// A member's booking: its code must go like the owner's.
 	book(editor.ID, "EDTR88")
 
 	plan := func(day int32, title, description string) {

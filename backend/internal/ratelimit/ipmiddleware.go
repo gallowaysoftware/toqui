@@ -13,6 +13,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/time/rate"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/telemetry"
 )
 
 type ipEntry struct {
@@ -58,7 +60,7 @@ func (l *IPRateLimiter) Middleware(next http.Handler) http.Handler {
 
 		entry := l.getOrCreate(key)
 		if !entry.limiter.Allow() {
-			slog.Warn("rate limit exceeded", "key", key, "path", r.URL.Path)
+			slog.Warn("rate limit exceeded", "key", key, "path", telemetry.RecordedPath(r.URL.Path))
 			if l.rateLimitHits != nil {
 				l.rateLimitHits.Add(r.Context(), 1, metric.WithAttributes(
 					attribute.String("ratelimit.type", "ip"),
