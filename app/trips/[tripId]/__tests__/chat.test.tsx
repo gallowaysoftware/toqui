@@ -31,10 +31,16 @@ const savedCopy = (savedBy: string) => ({
   ],
 });
 
+const header = { options: {} as object };
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => params,
   useNavigation: () => navigation,
-  Stack: { Screen: () => null },
+  Stack: {
+    Screen: ({ options }: { options: object }) => {
+      header.options = options;
+      return null;
+    },
+  },
 }));
 vi.mock("lucide-react-native", () => {
   const Icon = () => null;
@@ -124,6 +130,12 @@ beforeEach(() => {
 });
 
 describe("trip chat", () => {
+  it("leaves the header's back button to the layout", () => {
+    render(createElement(ChatScreen));
+    expect(header.options).toHaveProperty("headerRight");
+    expect(header.options).not.toHaveProperty("headerLeft");
+  });
+
   it("holds a handed-over question until the conversation so far has loaded", () => {
     params.suggestedPrompt = QUESTION;
     const { rerender } = render(createElement(ChatScreen));

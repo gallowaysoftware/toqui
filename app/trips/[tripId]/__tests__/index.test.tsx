@@ -75,6 +75,7 @@ const state = {
   twoColumn: false,
   trip: mexico as typeof mexico | undefined,
   tripError: null as Error | null,
+  tripLoading: false,
   itinerary: plan as typeof plan | undefined,
   itineraryLoading: false,
   bookings: [flightOut],
@@ -108,8 +109,14 @@ const savedCopy = (savedBy: string) => ({
   ],
 });
 
+const header = { options: {} as object };
 vi.mock("expo-router", () => ({
-  Stack: { Screen: () => null },
+  Stack: {
+    Screen: ({ options }: { options: object }) => {
+      header.options = options;
+      return null;
+    },
+  },
   useRouter: () => router,
   useLocalSearchParams: () => ({ tripId: "t1" }),
 }));
@@ -165,7 +172,7 @@ vi.mock("@/lib/hooks/useIsWide", () => ({
 vi.mock("@/lib/hooks/useTrips", () => ({
   useTrip: () => ({
     trip: state.trip,
-    isLoading: false,
+    isLoading: state.tripLoading,
     error: state.tripError,
   }),
   useUpdateTrip: () => ({ mutate: vi.fn(), isPending: false }),
@@ -254,6 +261,7 @@ beforeEach(() => {
     twoColumn: false,
     trip: mexico,
     tripError: null,
+    tripLoading: false,
     itinerary: plan,
     itineraryLoading: false,
     bookings: [flightOut],
@@ -734,6 +742,19 @@ describe("trip page", () => {
       expect(screen.getByText("Couldn't load this trip")).toBeTruthy();
       expect(screen.queryByText("Greece")).toBeNull();
     });
+
+    it.each([
+      ["is being read", () => (state.tripLoading = true)],
+      ["could not be read", () => (state.tripError = new Error("503"))],
+    ])(
+      "leaves the header's back button to the layout while the trip %s",
+      (_, arrange) => {
+        arrange();
+        show();
+        expect(header.options).toMatchObject({ headerShown: true });
+        expect(header.options).not.toHaveProperty("headerLeft");
+      },
+    );
   });
 
   it("offers sharing to the owner, through the flow that asks first", () => {

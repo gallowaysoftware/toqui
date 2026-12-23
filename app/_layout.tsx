@@ -12,6 +12,7 @@ import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { AIDisclaimerGate } from "@/components/auth/AIDisclaimerGate";
 import { OfflineBanner } from "@/components/OfflineBanner";
+import { HeaderBack } from "@/components/shell/HeaderBack";
 import { SideRail } from "@/components/shell/SideRail";
 import { loadConfig, onConfigChange } from "@/lib/config";
 import { CONTENT_MAX_WIDTH, fonts } from "@/lib/design";
@@ -64,6 +65,7 @@ function Shell() {
               headerTitleStyle: { fontFamily: fonts.display, fontSize: 20 },
               headerShadowVisible: false,
               contentStyle: { backgroundColor: colors.surfaceSecondary },
+              headerLeft: () => <HeaderBack fallback="/" />,
             }}
           >
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
