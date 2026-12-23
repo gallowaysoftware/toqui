@@ -593,6 +593,9 @@ func TestChat_EditorKeepsTheWriteToolsAndTheirRules(t *testing.T) {
 	if slices.Contains(offered, "update_trip") {
 		t.Error("an editor was offered update_trip")
 	}
+	if strings.Contains(prompt, "update_trip") {
+		t.Error("an editor's prompt names update_trip, which they are not offered")
+	}
 }
 
 // The session is filed under the trip's own id however the request spelled

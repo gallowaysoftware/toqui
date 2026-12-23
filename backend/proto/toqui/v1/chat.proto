@@ -35,6 +35,10 @@ message SendMessageRequest {
   string persona_id = 6;
   // Optional: file attachments (images, PDFs, text files)
   repeated Attachment attachments = 7;
+  // Optional: the IANA time zone of the device (e.g. "America/Halifax"), so
+  // that "today" in the prompt is the traveler's date, not the server's.
+  // Used for this message only; never stored or logged.
+  string time_zone = 8 [(buf.validate.field).string.max_len = 64];
 }
 
 message Attachment {

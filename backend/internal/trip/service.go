@@ -863,9 +863,10 @@ func (s *Service) GetItineraryForOwnerOrEditor(ctx context.Context, callerID, tr
 // DaySummary and DayDate are day-level fields from the proto Itinerary.
 // The itinerary_items table has no dedicated day-level row, so these values
 // are stored in the items' metadata JSONB under the "day_summary" and
-// "day_date" keys and reconstructed by itineraryToProto() at read time.
-// This avoids a schema migration while making the UpdateItinerary RPC
-// round-trip day-level data correctly (Run 5 R-07/N-05 P2).
+// "day_date" keys and read back by itineraryToProto(). This avoids a schema
+// migration while letting the UpdateItinerary RPC round-trip the summary
+// (Run 5 R-07/N-05 P2). The date round-trips only on a trip without a start
+// date: on a dated trip itineraryToProto derives each day's date from it.
 type ReplaceItineraryItem struct {
 	DayNumber          int
 	OrderInDay         int

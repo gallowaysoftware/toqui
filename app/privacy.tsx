@@ -68,7 +68,7 @@ export default function PrivacyScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Privacy Policy</Text>
-      <Text style={styles.lastUpdated}>Last updated: December 22, 2026</Text>
+      <Text style={styles.lastUpdated}>Last updated: December 23, 2026</Text>
 
       <Text style={styles.text}>
         Galloway Software Solutions Inc. ("we," "us," or "our") operates Toqui,
@@ -123,6 +123,12 @@ export default function PrivacyScreen() {
         We automatically collect standard technical information including device
         type, operating system, app version, and general usage patterns to
         maintain and improve the Service.
+      </Text>
+      <Text style={styles.text}>
+        Each chat message you send also carries your device's time zone, so
+        that the assistant knows what today's date is where you are. We use
+        it to work out the date for that message and do not store it; the AI
+        provider is given the date, not the time zone.
       </Text>
 
       <Text style={styles.subsectionTitle}>Analytics</Text>

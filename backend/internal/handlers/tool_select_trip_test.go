@@ -7,11 +7,46 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
-// SelectTripTool — same shape as CreateTripTool; cover Definition + the
-// arg-validation paths that fail before tripSvc.GetByID. The happy path
-// (real trip lookup) needs a DB and lives in integration tests.
+type stubTripGetter struct{ trip dbgen.Trip }
+
+func (s stubTripGetter) GetByID(context.Context, uuid.UUID, uuid.UUID) (*dbgen.Trip, error) {
+	return &s.trip, nil
+}
+
+// A trip picked in selection mode is written to in the same turn, under a
+// prompt built before it was picked: the result is where its days are read.
+func TestSelectTripTool_ResultCarriesTheTripsDays(t *testing.T) {
+	run := func(tr dbgen.Trip) map[string]string {
+		t.Helper()
+		tool := &SelectTripTool{tripSvc: stubTripGetter{trip: tr}, userID: uuid.New()}
+		raw, err := tool.Execute(context.Background(), json.RawMessage(`{"trip_id":"`+tr.ID.String()+`"}`))
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		var result map[string]string
+		if err := json.Unmarshal(raw, &result); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		return result
+	}
+
+	dated := run(dbgen.Trip{ID: uuid.New(), Title: "Mexico", Status: "planning", StartDate: pgDay(t, "2027-03-13"), EndDate: pgDay(t, "2027-03-21")})
+	if dated["start_date"] != "2027-03-13" || dated["end_date"] != "2027-03-21" {
+		t.Errorf("dates = %q to %q, want 2027-03-13 to 2027-03-21", dated["start_date"], dated["end_date"])
+	}
+	if rows := dayRows(dated["trip_days"]); len(rows) != 9 || rows[3] != "Day 4: Tue Mar 16 2027" {
+		t.Errorf("trip_days rows = %q, want the nine days with Tue Mar 16 2027 as Day 4", rows)
+	}
+
+	undated := run(dbgen.Trip{ID: uuid.New(), Title: "Someday", Status: "planning"})
+	if _, ok := undated["start_date"]; ok || !strings.Contains(undated["trip_days"], "Travel dates: none yet") {
+		t.Errorf("an undated trip's result should say it has no dates: %v", undated)
+	}
+}
 
 func TestSelectTripTool_Definition(t *testing.T) {
 	tool := NewSelectTripTool(nil, uuid.New(), nil)

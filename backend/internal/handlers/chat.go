@@ -113,7 +113,8 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 	var destinationCountries []string
 	var tripThemes []string
 	var tripTitle, tripDescription string
-	var tripStartDate, tripEndDate string
+	var tripStartDate, tripEndDate pgtype.Date
+	var tripZone string
 	var tripStatus string
 	var existingItinerary []dbgen.ItineraryItem
 	var existingBookings []dbgen.Booking
@@ -123,6 +124,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 	var isCollaboratorEditor bool // true if user is an editor collaborator (not owner)
 	var tripOwnerID uuid.UUID     // populated from the loaded trip row; feeds ownership gate in BuildPlanningAndCompanionTools
 	var readOnly bool             // a viewer: no write tools, and the prompt says so
+	var tripRole trip.Role
 
 	// Every mode that names a trip, selection included: the session row and
 	// the model's context are both keyed on it. The store gets the trip's own
@@ -140,6 +142,7 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 		storeTripID = t.ID.String()
 		isCollaboratorEditor = role == trip.RoleEditor
 		readOnly = role == trip.RoleViewer
+		tripRole = role
 	}
 
 	if !isSelection && t != nil {
@@ -158,12 +161,8 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 		} else if destinationCountry != "" {
 			destinationCountries = []string{destinationCountry}
 		}
-		if t.StartDate.Valid {
-			tripStartDate = t.StartDate.Time.Format(dateFormatLong)
-		}
-		if t.EndDate.Valid {
-			tripEndDate = t.EndDate.Time.Format(dateFormatLong)
-		}
+		tripStartDate, tripEndDate = t.StartDate, t.EndDate
+		tripZone = t.Timezone.String
 		if t.BudgetCents.Valid {
 			tripBudgetCents = &t.BudgetCents.Int64
 		}
@@ -361,10 +360,10 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 			})
 
 		params.ExtraTools = []tools.Tool{createTripTool, selectTripTool, expertTool, deferredItineraryTool}
-		params.ExtraSystemContext = h.buildSelectionContext(ctx, userID)
+		params.ExtraSystemContext = h.buildSelectionContext(ctx, userID, todayLine(time.Now(), req.Msg.TimeZone, ""))
 	} else {
 		// Planning/companion mode: inject trip metadata so the AI knows what trip it's working on
-		params.ExtraSystemContext = buildTripContext(tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, readOnly)
+		params.ExtraSystemContext = buildTripContext(todayLine(time.Now(), req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole)
 	}
 
 	// Inject user preferences into the system context (all modes).
@@ -561,24 +560,11 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 			}
 			if len(localItinerary) > 0 {
 				if tripID, err := uuid.Parse(req.Msg.TripId); err == nil {
-					if allItems, err := h.tripSvc.GetItinerary(ctx, tripID); err == nil {
+					if update, err := h.ItineraryUpdate(ctx, userID, tripID); err == nil {
 						slog.Info("itinerary update: sending items to client",
-							"trip_id", tripID, "callback_count", len(localItinerary), "db_count", len(allItems))
-						// Best-effort: fetch coordinates; empty map is fine (map pins
-						// may appear after next itinerary fetch once geocoding completes).
-						coordsMap := make(map[uuid.UUID]trip.ItineraryItemCoords)
-						if coords, err := h.tripSvc.GetItineraryCoords(ctx, tripID); err == nil {
-							for _, c := range coords {
-								coordsMap[c.ID] = c
-							}
-						}
+							"trip_id", tripID, "callback_count", len(localItinerary), "day_count", len(update.Itinerary.Days))
 						if err := stream.Send(&toquiv1.SendMessageResponse{
-							Event: &toquiv1.SendMessageResponse_ItineraryUpdate{
-								ItineraryUpdate: &toquiv1.ItineraryUpdate{
-									TripId:    req.Msg.TripId,
-									Itinerary: itineraryToProto(req.Msg.TripId, allItems, coordsMap),
-								},
-							},
+							Event: &toquiv1.SendMessageResponse_ItineraryUpdate{ItineraryUpdate: update},
 						}); err != nil {
 							slog.Warn("stream.Send ItineraryUpdate failed", "error", err)
 						}
@@ -661,6 +647,28 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 	}
 
 	return nil
+}
+
+// ItineraryUpdate is the trip's plan as the chat stream sends it after a tool
+// changed it. The trip is read here, not taken from the top of the turn:
+// update_trip may have moved its dates since, and the days' dates follow them.
+func (h *ChatHandler) ItineraryUpdate(ctx context.Context, userID, tripID uuid.UUID) (*toquiv1.ItineraryUpdate, error) {
+	t, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer)
+	if err != nil {
+		return nil, err
+	}
+	items, err := h.tripSvc.GetItinerary(ctx, tripID)
+	if err != nil {
+		return nil, err
+	}
+	// Best-effort: without coordinates the map shows no pins until the next fetch.
+	coordsMap := make(map[uuid.UUID]trip.ItineraryItemCoords)
+	if coords, err := h.tripSvc.GetItineraryCoords(ctx, tripID); err == nil {
+		for _, c := range coords {
+			coordsMap[c.ID] = c
+		}
+	}
+	return &toquiv1.ItineraryUpdate{TripId: t.ID.String(), Itinerary: itineraryToProto(t, items, coordsMap)}, nil
 }
 
 // BuildPlanningAndCompanionTools returns the write tools available in
@@ -836,9 +844,9 @@ func bookingWhen(b dbgen.Booking) string {
 	}
 	format := func(t time.Time) string {
 		if dateOnly(t) {
-			return t.Format("Mon Jan 2 2006")
+			return t.Format(dateFormatDay)
 		}
-		return t.Format("Mon Jan 2 2006 15:04")
+		return t.Format(dateFormatDay + " 15:04")
 	}
 	start := b.StartTime.Time.In(loc)
 	suffix := ", " + zone + " time"
@@ -854,7 +862,7 @@ func bookingWhen(b dbgen.Booking) string {
 		}
 		// Such an end is only ever stored from a full instant, so midnight
 		// here is a real time.
-		return format(start) + suffix + "; ends " + end.Format("Mon Jan 2 2006 15:04") + " on that same clock, which may not be the local time where it ends"
+		return format(start) + suffix + "; ends " + end.Format(dateFormatDay+" 15:04") + " on that same clock, which may not be the local time where it ends"
 	case !sameDay:
 		return format(start) + " to " + format(end) + suffix
 	case dateOnly(end):
@@ -904,13 +912,20 @@ const viewOnlyContext = "\n\nVIEW-ONLY ACCESS: The person you are talking to is 
 
 // buildTripContext returns system prompt context for planning/companion mode:
 // the trip's metadata so the AI knows what it's helping with.
-func buildTripContext(title, description, destinationCountry string, destinationCountries []string, startDate, endDate, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string, readOnly bool) string {
+func buildTripContext(today, title, description, destinationCountry string, destinationCountries []string, startDate, endDate pgtype.Date, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string, role trip.Role) string {
+	readOnly := role == trip.RoleViewer
+	setsDates := role == trip.RoleOwner
+
 	if title == "" && description == "" && destinationCountry == "" && len(destinationCountries) == 0 {
 		return ""
 	}
 
+	start, end := dateOrNil(startDate), dateOrNil(endDate)
+	// False for a trip whose end is missing or before its start: its length is not known.
+	datesKnown := tripDays(start, end) > 0
+
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Today's date is %s.\n\n", time.Now().Format(dateFormatLong))
+	sb.WriteString(today + "\n\n")
 	sb.WriteString("CURRENT TRIP CONTEXT:\n")
 	if title != "" {
 		statusLabel := status
@@ -935,13 +950,25 @@ func buildTripContext(title, description, destinationCountry string, destination
 	} else if len(destinationCountries) == 1 {
 		fmt.Fprintf(&sb, "- Destination: %s\n", sanitizeForPrompt(destinationCountries[0], 100))
 	}
-	if startDate != "" && endDate != "" {
-		fmt.Fprintf(&sb, "- Travel dates: %s to %s\n", startDate, endDate)
-	} else if startDate != "" {
-		fmt.Fprintf(&sb, "- Start date: %s\n", startDate)
-	} else if endDate != "" {
-		fmt.Fprintf(&sb, "- End date: %s\n", endDate)
+	if start != nil && end != nil {
+		fmt.Fprintf(&sb, "- Travel dates: %s to %s\n", start.Format(dateFormatLong), end.Format(dateFormatLong))
+	} else if start != nil {
+		fmt.Fprintf(&sb, "- Start date: %s\n", start.Format(dateFormatLong))
+	} else if end != nil {
+		fmt.Fprintf(&sb, "- End date: %s\n", end.Format(dateFormatLong))
 	}
+	fmt.Fprintf(&sb, "- %s", tripCalendar(start, end))
+	switch {
+	case start == nil && !setsDates:
+		sb.WriteString(" " + ownerSetsDates + " Do NOT invent dates, and a length alone (\"a long weekend\") is not a date. When the plan depends on the dates and they have not given them, ask once, briefly.")
+	case start == nil:
+		sb.WriteString(" As soon as the traveler states their dates, even in passing (\"I'm here till the 25th\"), call update_trip with start_date and end_date BEFORE you answer; saving the dates is not a change to the itinerary, so do it in companion mode too. Save only dates the traveler has given: do NOT invent them, and a length alone (\"a long weekend\") is not a date. When the plan depends on the dates and they have not given them, ask once, briefly.")
+	case !datesKnown && !setsDates:
+		sb.WriteString(" " + ownerSetsDates + " Do NOT invent an end date. When the plan depends on how long the trip is and they have not said, ask once, briefly.")
+	case !datesKnown:
+		sb.WriteString(" As soon as the traveler says when the trip ends or how long it is, call update_trip with end_date BEFORE you answer; saving the dates is not a change to the itinerary, so do it in companion mode too. Do NOT invent an end date. When the plan depends on how long the trip is and they have not said, ask once, briefly.")
+	}
+	sb.WriteString("\n")
 	if len(themes) > 0 {
 		sanitized := make([]string, len(themes))
 		for i, t := range themes {
@@ -985,7 +1012,9 @@ func buildTripContext(title, description, destinationCountry string, destination
 		itemCount := 0
 		for _, day := range dayNums {
 			items := dayItems[day]
-			if day > 0 {
+			if day > 0 && start != nil {
+				fmt.Fprintf(&sb, "  Day %d (%s):", day, tripDayLabel(*start, int(day)))
+			} else if day > 0 {
 				fmt.Fprintf(&sb, "  Day %d:", day)
 			} else {
 				sb.WriteString("  Unscheduled:")
@@ -1074,15 +1103,8 @@ func buildTripContext(title, description, destinationCountry string, destination
 	}
 
 	// Smart planning advice based on trip context
-	if startDate != "" && endDate != "" {
-		start, errS := time.Parse(dateFormatLong, startDate)
-		end, errE := time.Parse(dateFormatLong, endDate)
-		if errS == nil && errE == nil {
-			tripDays := int(end.Sub(start).Hours()/24) + 1
-			if tripDays > 7 {
-				fmt.Fprintf(&sb, "\nThis is a longer trip (%d days). Build in rest/flex days every 3-4 days of activities — travelers burn out on packed schedules. Don't over-schedule every day.\n", tripDays)
-			}
-		}
+	if days := tripDays(start, end); days > 7 {
+		fmt.Fprintf(&sb, "\nThis is a longer trip (%d days). Build in rest/flex days every 3-4 days of activities — travelers burn out on packed schedules. Don't over-schedule every day.\n", days)
 	}
 
 	if collaboratorCount > 0 {
@@ -1101,7 +1123,11 @@ func buildTripContext(title, description, destinationCountry string, destination
 		sb.WriteString("\nThe traveler has accommodation bookings listed above. When planning daily activities, consider proximity to their hotel/accommodation and suggest activities in nearby neighborhoods first.\n")
 	}
 
-	sb.WriteString("\nYou already know the trip destination, dates, existing itinerary, bookings, and group size. Do NOT ask for this information again. If USER PREFERENCES are provided below, use them without asking again — only ask about preferences that are NOT already listed. For any unlisted preferences (interests, mobility needs, travel style, etc.), DO ask clarifying questions to give better recommendations.")
+	known := "destination, dates, existing itinerary, bookings, and group size"
+	if !datesKnown {
+		known = "destination, existing itinerary, bookings, and group size"
+	}
+	sb.WriteString("\nYou already know the trip " + known + ". Do NOT ask for this information again. If USER PREFERENCES are provided below, use them without asking again — only ask about preferences that are NOT already listed. For any unlisted preferences (interests, mobility needs, travel style, etc.), DO ask clarifying questions to give better recommendations.")
 
 	// Differentiate itinerary tool behavior between planning and companion mode.
 	// In planning mode, the AI should proactively create items. In companion mode
@@ -1120,14 +1146,27 @@ func buildTripContext(title, description, destinationCountry string, destination
 	return sb.String()
 }
 
+const selectionDatesRule = `DATES: When the user has said when they are traveling in a way you can pin to calendar days ("March 13 to 21", "I land tonight and have 2 days", "next Friday for a week"), pass start_date and end_date to create_trip, working relative days out from today's date above. When they have only named a month, a season or a length ("4 days in May 2027", "sometime next spring", "a long weekend"), no calendar day has been given: create the trip WITHOUT start_date and end_date and do NOT invent days. The create_trip and select_trip results say which date each day number is (trip_days): read any day_number you send afterwards off that list.
+`
+
+// ownerSetsDates stands in for the update_trip instruction in the prompt of
+// an editor or viewer: only the owner is offered that tool, and a tool named
+// in the prompt gets called, or written out.
+const ownerSetsDates = "Only the trip's owner can set the dates: when the person you are talking to states dates, use them for this conversation and tell them the owner has to save them."
+
 // buildSelectionContext returns system prompt context for selection mode:
 // the user's existing trips so Toqui can help them find or create one.
-func (h *ChatHandler) buildSelectionContext(ctx context.Context, userID uuid.UUID) string {
-	today := time.Now().Format(dateFormatLong)
-
+func (h *ChatHandler) buildSelectionContext(ctx context.Context, userID uuid.UUID, today string) string {
 	trips, _, err := h.tripSvc.ListByUser(ctx, userID, "", 20, 0)
-	if err != nil || len(trips) == 0 {
-		return fmt.Sprintf(`Today's date is %s.
+	if err != nil {
+		trips = nil
+	}
+	return selectionContext(today, trips)
+}
+
+func selectionContext(today string, trips []dbgen.Trip) string {
+	if len(trips) == 0 {
+		return fmt.Sprintf(`%s
 
 You are in SELECTION mode — no trip is selected yet.
 
@@ -1138,11 +1177,12 @@ Help the user decide on a trip. You can:
 The user has no existing trips yet. Help them get started!
 
 When the user expresses interest in a specific destination or trip idea, proactively create the trip for them using the create_trip tool. Don't wait for them to explicitly say "create a trip" — if they say something like "I want to go to Japan" or "planning a weekend in Paris", go ahead and create it.
-`, today)
+
+`+selectionDatesRule, today)
 	}
 
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "Today's date is %s.\n\n", today)
+	sb.WriteString(today + "\n\n")
 	sb.WriteString(`You are in SELECTION mode — no trip is selected yet.
 
 Help the user decide on a trip. You can:
@@ -1154,6 +1194,7 @@ IMPORTANT: When the user vaguely refers to an existing trip (e.g., "that Japan t
 
 When the user expresses interest in a NEW destination or trip idea, proactively create the trip using create_trip. Don't wait for them to explicitly say "create a trip" — if they say something like "I want to go to Japan" or "planning a weekend in Paris" and there's no matching existing trip, go ahead and create it.
 
+` + selectionDatesRule + `
 The user's existing trips:
 `)
 	for _, t := range trips {
@@ -1161,6 +1202,16 @@ The user's existing trips:
 		fmt.Fprintf(&sb, "- %s (id: %s, status: %s", sanitizeForPrompt(t.Title, 200), t.ID, status)
 		if t.DestinationCountry.Valid && t.DestinationCountry.String != "" {
 			fmt.Fprintf(&sb, ", destination: %s", sanitizeForPrompt(t.DestinationCountry.String, 100))
+		}
+		switch {
+		case t.StartDate.Valid && t.EndDate.Valid:
+			fmt.Fprintf(&sb, ", dates: %s to %s", t.StartDate.Time.Format(dateFormatDay), t.EndDate.Time.Format(dateFormatDay))
+		case t.StartDate.Valid:
+			fmt.Fprintf(&sb, ", starts: %s", t.StartDate.Time.Format(dateFormatDay))
+		case t.EndDate.Valid:
+			fmt.Fprintf(&sb, ", ends: %s", t.EndDate.Time.Format(dateFormatDay))
+		default:
+			sb.WriteString(", no dates yet")
 		}
 		sb.WriteString(")")
 		if t.Description.Valid && t.Description.String != "" {

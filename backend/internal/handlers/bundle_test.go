@@ -224,7 +224,7 @@ func TestBuildBundleItinerary(t *testing.T) {
 		itemID1: {ID: itemID1, Latitude: 37.9715, Longitude: 23.7267},
 	}
 
-	days := buildBundleItinerary(items, coordsMap)
+	days := buildBundleItinerary(pgtype.Date{}, items, coordsMap)
 
 	if len(days) != 2 {
 		t.Fatalf("expected 2 days, got %d", len(days))
@@ -267,7 +267,7 @@ func TestBuildBundleItinerary(t *testing.T) {
 }
 
 func TestBuildBundleItinerary_Empty(t *testing.T) {
-	days := buildBundleItinerary(nil, nil)
+	days := buildBundleItinerary(pgtype.Date{}, nil, nil)
 	if len(days) != 0 {
 		t.Errorf("expected 0 days for nil items, got %d", len(days))
 	}
@@ -597,7 +597,7 @@ func TestBundleResponseMatchesAppFixture(t *testing.T) {
 			BudgetCents:          pgtype.Int8{Int64: budget, Valid: true},
 			Currency:             pgtype.Text{String: "EUR", Valid: true},
 		}, []string{"romance", "food"}),
-		Itinerary: buildBundleItinerary([]dbgen.ItineraryItem{
+		Itinerary: buildBundleItinerary(pgtype.Date{Time: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), Valid: true}, []dbgen.ItineraryItem{
 			{
 				ID:                 acropolis,
 				DayNumber:          pgtype.Int4{Int32: 1, Valid: true},
