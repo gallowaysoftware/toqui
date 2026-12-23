@@ -211,6 +211,67 @@ func TestChatStoreToolLoopRoundTrip(t *testing.T) {
 	}
 }
 
+// A tool call and its results are given to AddMessages together. Postgres
+// refuses a NUL in JSONB, so a result that holds one cannot be stored: its
+// call must then not be stored either, nor the session touched.
+func TestChatStoreAddMessagesStoresAllOrNone(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	ctx := context.Background()
+	store := chatstore.New(env.Pool)
+
+	userID := newChatFixtureUser(t, ctx, env, "pair")
+	tripID := uuid.NewString()
+	session, err := store.CreateSession(ctx, userID, tripID, "planning")
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	pair := func(id, result string) []*chatstore.ChatMessage {
+		return []*chatstore.ChatMessage{
+			{Role: "assistant", ToolCalls: []chatstore.StoredToolCall{{ID: id, Name: "web_search", Arguments: `{}`}}},
+			{Role: "user", ToolResults: []chatstore.StoredToolResult{{ToolCallID: id, Name: "web_search", Content: result}}},
+		}
+	}
+	stored := func() []*chatstore.ChatMessage {
+		t.Helper()
+		messages, err := store.GetMessages(ctx, userID, tripID, session.ID, 10)
+		if err != nil {
+			t.Fatalf("get messages: %v", err)
+		}
+		return messages
+	}
+
+	whole := pair("call_1", `{"results":[]}`)
+	if err := store.AddMessages(ctx, userID, tripID, session.ID, whole...); err != nil {
+		t.Fatalf("add a call and its result: %v", err)
+	}
+	messages := stored()
+	if len(messages) != 2 || len(messages[0].ToolCalls) != 1 || len(messages[1].ToolResults) != 1 {
+		t.Fatalf("stored %+v, want the call and then its result", messages)
+	}
+	if whole[0].ID != messages[0].ID || whole[1].ID != messages[1].ID {
+		t.Errorf("AddMessages did not set the ids the messages were stored under")
+	}
+	before, err := store.GetSession(ctx, userID, tripID, session.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+
+	if err := store.AddMessages(ctx, userID, tripID, session.ID, pair("call_2", "a result with a \x00 in it")...); err == nil {
+		t.Fatal("a result Postgres cannot hold was stored without an error")
+	}
+	if messages := stored(); len(messages) != 2 {
+		t.Errorf("history holds %d messages after a write that failed part way, want the 2 from before it", len(messages))
+	}
+	after, err := store.GetSession(ctx, userID, tripID, session.ID)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if !after.LastMessageAt.Equal(before.LastMessageAt) {
+		t.Errorf("LastMessageAt moved from %s to %s for a write that stored nothing", before.LastMessageAt, after.LastMessageAt)
+	}
+}
+
 // TestChatStoreImplicitSessionCreation pins the AddMessage upsert path: a
 // message addressed to an unknown (but valid-UUID) session ID implicitly
 // creates the session, matching the old Firestore MergeAll behaviour.

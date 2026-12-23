@@ -574,7 +574,7 @@ func main() {
 
 	mux.Handle(toquiv1connect.NewAuthServiceHandler(authHandler, interceptors))
 	mux.Handle(toquiv1connect.NewTripServiceHandler(tripHandler, interceptors))
-	mux.Handle(toquiv1connect.NewChatServiceHandler(chatHandler, interceptors))
+	handleChat(mux, chatHandler, interceptors)
 	mux.Handle(toquiv1connect.NewBookingServiceHandler(bookingHandler, interceptors))
 	mux.Handle(toquiv1connect.NewLocationServiceHandler(locationHandler, interceptors))
 	mux.Handle(toquiv1connect.NewPersonaServiceHandler(personaHandler, interceptors))
@@ -610,35 +610,9 @@ func main() {
 		corsOrigins = []string{cfg.FrontendURL}
 	}
 
-	// CSRF protection — validate Origin/Referer on state-changing requests.
-	// Webhooks are exempt; each verifies its own signature.
-	csrfProtected := csrf.Middleware(mux, corsOrigins, []string{"/webhooks/"})
+	handler := withMiddleware(mux, corsOrigins, ipLimiter, otelMetrics, os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "")
 
-	// Middleware chain: recovery → request ID → request logging → security headers → CORS → cookie auth → IP rate limit → CSRF → metrics → handler
-	// IP rate limiter runs after cookie auth so it can use Bearer token (set by
-	// CookieAuth for web browsers) as the rate limit key instead of spoofable X-Forwarded-For.
-	// otelhttp wraps the outermost layer to trace all incoming HTTP requests.
-	// telemetry.Middleware sits inside the chain to record request duration/count with accurate status codes.
-	inner := recoveryMiddleware(requestid.Middleware(requestLoggingMiddleware(securityHeadersMiddleware(corsMiddleware(middleware.CookieAuth(ipLimiter.Middleware(telemetry.Middleware(otelMetrics, csrfProtected))), corsOrigins)))))
-
-	// Only wrap with otelhttp when an OTLP exporter endpoint is configured.
-	// otelhttp's response-writer wrapper does not propagate http.Flusher, which
-	// breaks ConnectRPC server-streaming RPCs (e.g. ChatService/SendMessage).
-	var handler http.Handler
-	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
-		handler = otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(telemetry.Traced))
-	} else {
-		handler = inner
-	}
-
-	server := &http.Server{
-		Addr:              ":" + cfg.Port,
-		Handler:           h2c.NewHandler(handler, &http2.Server{}),
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      300 * time.Second, // long for SSE streaming responses
-		IdleTimeout:       120 * time.Second,
-	}
+	server := newServer(":"+cfg.Port, handler)
 
 	// Background lifecycle jobs — token cleanup, trip archival, deletion retries.
 	// Cancelling jobsCtx signals the jobs goroutine to stop gracefully.
@@ -693,6 +667,53 @@ func main() {
 		slog.Error("server error", "error", err)
 		os.Exit(1)
 	}
+}
+
+func newServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h2c.NewHandler(handler, &http2.Server{}),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      300 * time.Second, // the chat stream has its own: chatWriteTimeout
+		IdleTimeout:       120 * time.Second,
+	}
+}
+
+// chatWriteTimeout is how long a chat reply may take to write, in place of the
+// server's WriteTimeout. The minute past the turn's own ceiling is for what
+// the handler does around the turn: reading the trip before it, storing and
+// sending the closing note after it.
+const chatWriteTimeout = chat.TurnCeiling + time.Minute
+
+// handleChat registers the chat service, with its own write deadline for the
+// one RPC whose response is written for as long as a turn lasts.
+func handleChat(mux *http.ServeMux, svc toquiv1connect.ChatServiceHandler, opts ...connect.HandlerOption) {
+	path, rpcs := toquiv1connect.NewChatServiceHandler(svc, opts...)
+	mux.Handle(path, rpcs)
+	mux.Handle(toquiv1connect.ChatServiceSendMessageProcedure, middleware.WriteDeadline(rpcs, chatWriteTimeout))
+}
+
+// withMiddleware wraps the server's routes in its middleware. A layer that
+// replaces the http.ResponseWriter must give its wrapper an Unwrap method:
+// middleware.WriteDeadline reaches the connection only through it.
+func withMiddleware(routes http.Handler, corsOrigins []string, ipLimiter *ratelimit.IPRateLimiter, otelMetrics *telemetry.Metrics, traced bool) http.Handler {
+	// CSRF protection — validate Origin/Referer on state-changing requests.
+	// Webhooks are exempt; each verifies its own signature.
+	csrfProtected := csrf.Middleware(routes, corsOrigins, []string{"/webhooks/"})
+
+	// Middleware chain: recovery → request ID → request logging → security headers → CORS → cookie auth → IP rate limit → CSRF → metrics → handler
+	// IP rate limiter runs after cookie auth so it can use Bearer token (set by
+	// CookieAuth for web browsers) as the rate limit key instead of spoofable X-Forwarded-For.
+	// otelhttp wraps the outermost layer to trace all incoming HTTP requests.
+	// telemetry.Middleware sits inside the chain to record request duration/count with accurate status codes.
+	inner := recoveryMiddleware(requestid.Middleware(requestLoggingMiddleware(securityHeadersMiddleware(corsMiddleware(middleware.CookieAuth(ipLimiter.Middleware(telemetry.Middleware(otelMetrics, csrfProtected))), corsOrigins)))))
+
+	// Traced only when there is an OTLP endpoint to export the spans to.
+	if traced {
+		return otelhttp.NewHandler(inner, "toqui-backend", otelhttp.WithFilter(telemetry.Traced))
+	}
+	return inner
 }
 
 // newAIIdentityGenerator creates an IdentityGenerator that uses the AI provider
@@ -777,6 +798,10 @@ func (sw *statusWriter) Flush() {
 	if f, ok := sw.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+func (sw *statusWriter) Unwrap() http.ResponseWriter {
+	return sw.ResponseWriter
 }
 
 // requestLoggingMiddleware logs each HTTP request with method, path, status, and

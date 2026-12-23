@@ -13,7 +13,23 @@ const (
 	EventToolResult
 	EventDone
 	EventError
+	// EventActivity reports that the provider sent something, whether or not it
+	// became another event (a tool call's argument fragments, a keep-alive).
+	// It carries nothing; consumers that do not time a stream ignore it.
+	EventActivity
 )
+
+// signalActivity never blocks and never queues behind unread events: those are
+// proof enough that the stream is alive, and the buffer is theirs.
+func signalActivity(ch chan<- Event) {
+	if len(ch) > 0 {
+		return
+	}
+	select {
+	case ch <- Event{Type: EventActivity}:
+	default:
+	}
+}
 
 type Provider interface {
 	ChatStream(ctx context.Context, req *ChatRequest) (<-chan Event, error)

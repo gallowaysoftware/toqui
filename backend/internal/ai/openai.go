@@ -326,6 +326,7 @@ type pendingOpenAITool struct {
 
 func (o *OpenAIProvider) processStream(ctx context.Context, body io.Reader, ch chan<- Event) {
 	reader := NewSSEReader(body)
+	reader.OnLine = func() { signalActivity(ch) }
 
 	// Tool calls keyed by their index in delta.tool_calls[]. OpenAI uses the
 	// index as the stable identifier across deltas; id/name may appear in

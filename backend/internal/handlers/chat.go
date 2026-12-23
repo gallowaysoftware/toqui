@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,8 @@ type ChatHandler struct {
 	queries       *dbgen.Queries
 	pool          *pgxpool.Pool
 	locator       *places.Locator
+	// heartbeatEvery is chatHeartbeatInterval unless a test has set it.
+	heartbeatEvery time.Duration
 }
 
 func NewChatHandler(chatSvc *chat.Service, tripSvc *trip.Service, themeSvc *theme.Service, locationCache *location.Cache, locationSvc *location.Service, pool *pgxpool.Pool) *ChatHandler {
@@ -59,6 +62,13 @@ func NewChatHandler(chatSvc *chat.Service, tripSvc *trip.Service, themeSvc *them
 		queries:       dbgen.New(pool),
 		pool:          pool,
 	}
+}
+
+// WithHeartbeatInterval replaces chatHeartbeatInterval, for tests that cannot
+// wait that long.
+func (h *ChatHandler) WithHeartbeatInterval(interval time.Duration) *ChatHandler {
+	h.heartbeatEvery = interval
+	return h
 }
 
 // WithLocator gives the itinerary tool somewhere to send the places of the
@@ -76,6 +86,10 @@ func (h *ChatHandler) WithAIProvider(provider ai.Provider) *ChatHandler {
 }
 
 func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toquiv1.SendMessageRequest], stream *connect.ServerStream[toquiv1.SendMessageResponse]) error {
+	return h.sendMessage(ctx, req, stream)
+}
+
+func (h *ChatHandler) sendMessage(ctx context.Context, req *connect.Request[toquiv1.SendMessageRequest], out chatSender) error {
 	userID, ok := auth.UserIDFromContext(ctx)
 	if !ok {
 		return connect.NewError(connect.CodeUnauthenticated, nil)
@@ -96,6 +110,16 @@ func (h *ChatHandler) SendMessage(ctx context.Context, req *connect.Request[toqu
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	}
 
+	// From here to the return, so that the model calls made before the reply
+	// starts are covered as well as the reply.
+	stream := startHeartbeat(out, cmp.Or(h.heartbeatEvery, chatHeartbeatInterval))
+	defer stream.Stop()
+	return h.runTurn(ctx, userID, req, stream)
+}
+
+// runTurn is handed the stream with the heartbeat on it and nothing else to
+// send on, so that no send of the turn can go round that stream's lock.
+func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connect.Request[toquiv1.SendMessageRequest], stream *heartbeatStream) error {
 	// Companion mode can work without a trip (standalone), so don't force it to selection.
 	isSelection := req.Msg.Mode == toquiv1.ChatMode_CHAT_MODE_SELECTION ||
 		(req.Msg.TripId == "" && req.Msg.Mode != toquiv1.ChatMode_CHAT_MODE_COMPANION)

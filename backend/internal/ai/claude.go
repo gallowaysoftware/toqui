@@ -229,6 +229,7 @@ type pendingTool struct {
 
 func (c *ClaudeProvider) processStream(ctx context.Context, body io.Reader, ch chan<- Event) {
 	reader := NewSSEReader(body)
+	reader.OnLine = func() { signalActivity(ch) }
 	// Track pending tool calls by content block index
 	toolBlocks := make(map[int]*pendingTool)
 	var stopReason string

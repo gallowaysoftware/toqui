@@ -68,6 +68,7 @@ message SendMessageResponse {
     TripCreated trip_created = 9;
     TripSelected trip_selected = 10;
     TripUpdated trip_updated = 11;
+    Heartbeat heartbeat = 12;
   }
 }
 
@@ -127,6 +128,11 @@ message ErrorEvent {
   string message = 1;
   string code = 2;
 }
+
+// Sent when nothing else has been for a while, so that no proxy between the
+// server and the client takes a long turn for an idle connection. It carries
+// nothing and says nothing about progress: clients ignore it.
+message Heartbeat {}
 
 message ChatSession {
   string id = 1;

@@ -269,3 +269,28 @@ func TestBuildRequest_DefaultMaxTokens(t *testing.T) {
 		t.Errorf("default max_tokens = %v, want 4096", body["max_tokens"])
 	}
 }
+
+func TestClaudeProcessStream_ToolInputFragmentsSignalActivity(t *testing.T) {
+	feed := newLineFeed(t, (&ClaudeProvider{}).processStream)
+
+	for _, silent := range []string{
+		`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"create_trip"}}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"title\":"}}`,
+		`{"type":"ping"}`,
+		`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"\"Lisbon\"}"}}`,
+	} {
+		feed.send(silent)
+		if ev := feed.next(); ev.Type != EventActivity {
+			t.Fatalf("%s produced %+v, want activity", silent, ev)
+		}
+	}
+
+	feed.send(`{"type":"content_block_stop","index":0}`)
+	if ev := feed.next(); ev.Type != EventActivity {
+		t.Fatalf("the closing block first produced %+v, want activity", ev)
+	}
+	call := feed.next()
+	if call.Type != EventToolCall || call.Tool.Arguments != `{"title":"Lisbon"}` {
+		t.Fatalf("got %+v, want the stitched tool call", call)
+	}
+}

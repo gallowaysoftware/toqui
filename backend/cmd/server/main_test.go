@@ -2,11 +2,27 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+	"golang.org/x/net/http2"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/chat"
+	"github.com/gallowaysoftware/toqui/backend/internal/ratelimit"
+	"github.com/gallowaysoftware/toqui/backend/internal/telemetry"
+
+	toquiv1 "github.com/gallowaysoftware/toqui/backend/gen/toqui/v1"
+	"github.com/gallowaysoftware/toqui/backend/gen/toqui/v1/toquiv1connect"
 )
 
 // The token in a share link is the link's whole secret and lasts until the
@@ -52,5 +68,108 @@ func TestRecovery_LeavesOutAShareLinksToken(t *testing.T) {
 	out := logged.String()
 	if strings.Contains(out, "9OeSAcFqarTMHvPMtlEZNI") || !strings.Contains(out, `"path":"/shared/:token"`) {
 		t.Errorf("the panic log should name /shared/:token and no token:\n%s", out)
+	}
+}
+
+// slowChat answers after wait, later than the test server's WriteTimeout, or
+// as soon as the request has been given up on.
+type slowChat struct {
+	toquiv1connect.UnimplementedChatServiceHandler
+	wait time.Duration
+}
+
+func (s slowChat) pause(ctx context.Context) {
+	select {
+	case <-time.After(s.wait):
+	case <-ctx.Done():
+	}
+}
+
+func (s slowChat) SendMessage(ctx context.Context, _ *connect.Request[toquiv1.SendMessageRequest], stream *connect.ServerStream[toquiv1.SendMessageResponse]) error {
+	s.pause(ctx)
+	return stream.Send(&toquiv1.SendMessageResponse{
+		Event: &toquiv1.SendMessageResponse_TextDelta{TextDelta: &toquiv1.TextDelta{Text: "late"}},
+	})
+}
+
+func (s slowChat) GetChatHistory(ctx context.Context, _ *connect.Request[toquiv1.GetChatHistoryRequest]) (*connect.Response[toquiv1.GetChatHistoryResponse], error) {
+	s.pause(ctx)
+	return connect.NewResponse(&toquiv1.GetChatHistoryResponse{}), nil
+}
+
+// inFlight counts the requests still inside next, middleware included. Closing
+// an h2c server does not wait for them, and one that outlives its test logs
+// into whatever the next test has made the default logger.
+func inFlight(next http.Handler) (http.Handler, *sync.WaitGroup) {
+	var running sync.WaitGroup
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		running.Add(1)
+		defer running.Done()
+		next.ServeHTTP(w, r)
+	}), &running
+}
+
+// A chat reply is written for as long as its turn lasts. It must outlive the
+// server's WriteTimeout through every middleware the server has, on both
+// protocols it speaks, while every other route keeps that timeout.
+func TestChatStream_OutlivesTheServersWriteTimeout(t *testing.T) {
+	const writeTimeout = 200 * time.Millisecond
+
+	h2cClient := &http.Client{Transport: &http2.Transport{
+		AllowHTTP: true,
+		DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, addr)
+		},
+	}}
+	clients := map[string]*http.Client{"HTTP/1.1": {}, "h2c": h2cClient}
+
+	for _, traced := range []bool{false, true} {
+		for protocol, httpClient := range clients {
+			t.Run(fmt.Sprintf("%s traced=%t", protocol, traced), func(t *testing.T) {
+				t.Parallel()
+				metrics, err := telemetry.NewMetrics()
+				if err != nil {
+					t.Fatal(err)
+				}
+				limiter := ratelimit.NewIPRateLimiter(120, 20)
+				t.Cleanup(limiter.Stop)
+
+				mux := http.NewServeMux()
+				handleChat(mux, slowChat{wait: 3 * writeTimeout})
+				handler, running := inFlight(withMiddleware(mux, nil, limiter, metrics, traced))
+				srv := httptest.NewUnstartedServer(nil)
+				srv.Config = newServer("", handler)
+				srv.Config.WriteTimeout = writeTimeout
+				srv.Start()
+				t.Cleanup(srv.Close)
+				t.Cleanup(running.Wait)
+				chatClient := toquiv1connect.NewChatServiceClient(httpClient, srv.URL)
+
+				stream, err := chatClient.SendMessage(t.Context(), connect.NewRequest(&toquiv1.SendMessageRequest{Content: "hello"}))
+				if err != nil {
+					t.Fatalf("SendMessage: %v", err)
+				}
+				if !stream.Receive() || stream.Msg().GetTextDelta().GetText() != "late" {
+					t.Errorf("the chat stream was cut off at the server's WriteTimeout: %v", stream.Err())
+				}
+				_ = stream.Close()
+
+				if _, err := chatClient.GetChatHistory(t.Context(), connect.NewRequest(&toquiv1.GetChatHistoryRequest{})); err == nil {
+					t.Error("another route answered after the server's WriteTimeout, want it to keep that timeout")
+				}
+			})
+		}
+	}
+}
+
+// A turn that ends at its ceiling is closed with a note, written after it: the
+// stream has to be writable for longer than the turn. Every other route keeps
+// the server's own, shorter limit.
+func TestChatWriteTimeout_OutlastsTheTurnAndTheServersOwn(t *testing.T) {
+	if chatWriteTimeout <= chat.TurnCeiling {
+		t.Errorf("chatWriteTimeout = %s, want more than the turn ceiling %s", chatWriteTimeout, chat.TurnCeiling)
+	}
+	if server := newServer("", nil).WriteTimeout; server <= 0 || server >= chatWriteTimeout {
+		t.Errorf("the server's WriteTimeout = %s, want one, and shorter than the chat stream's %s", server, chatWriteTimeout)
 	}
 }

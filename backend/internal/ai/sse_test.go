@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 // SSEReader is shared by Claude + Gemini Vertex AI SSE streams. A bug
@@ -215,3 +216,106 @@ func TestSSEReader_EmptyBody(t *testing.T) {
 
 // _ ensures io is used in the test file (some tools insist on it).
 var _ = io.EOF
+
+func TestSSEReader_OnLineSeesEveryLineTheProviderSends(t *testing.T) {
+	body := strings.NewReader(": keep-alive\n\nevent: ping\ndata: first\n\ndata: [DONE]\n\n")
+	r := NewSSEReader(body)
+	var lines int
+	r.OnLine = func() { lines++ }
+
+	if data, _, err := r.Next(context.Background()); err != nil || data != "first" {
+		t.Fatalf("Next() = %q, %v, want the data line", data, err)
+	}
+	if lines != 3 {
+		t.Errorf("OnLine ran %d times before the first payload, want 3: the comment, the event line and the data line", lines)
+	}
+}
+
+// lineFeed runs an adapter's stream parser over a pipe, so a test can send one
+// SSE payload and see exactly what it produced before sending the next.
+type lineFeed struct {
+	t      *testing.T
+	w      *io.PipeWriter
+	events chan Event
+}
+
+func newLineFeed(t *testing.T, process func(context.Context, io.Reader, chan<- Event)) lineFeed {
+	t.Helper()
+	r, w := io.Pipe()
+	events := make(chan Event, 64)
+	go func() {
+		defer close(events)
+		process(context.Background(), r, events)
+	}()
+	t.Cleanup(func() { _ = w.Close() })
+	return lineFeed{t: t, w: w, events: events}
+}
+
+func (f lineFeed) send(payload string) {
+	f.t.Helper()
+	f.sendLine("data: " + payload)
+}
+
+func (f lineFeed) sendLine(line string) {
+	f.t.Helper()
+	if _, err := io.WriteString(f.w, line+"\n\n"); err != nil {
+		f.t.Fatalf("write to stream: %v", err)
+	}
+}
+
+// wantOnlyActivity reads one event. A test that goes on to read the next
+// thing it sends has also seen that nothing else came of this one.
+func (f lineFeed) wantOnlyActivity(what string) {
+	f.t.Helper()
+	if ev := f.next(); ev.Type != EventActivity {
+		f.t.Fatalf("%s produced %+v, want activity", what, ev)
+	}
+}
+
+func (f lineFeed) next() Event {
+	f.t.Helper()
+	select {
+	case ev, ok := <-f.events:
+		if !ok {
+			f.t.Fatal("stream ended, want another event")
+		}
+		return ev
+	case <-time.After(2 * time.Second):
+		f.t.Fatal("no event within 2s")
+		return Event{}
+	}
+}
+
+func TestSignalActivity_NeverBlocksOrQueuesBehindUnreadEvents(t *testing.T) {
+	for _, capacity := range []int{1, 8} {
+		ch := make(chan Event, capacity)
+		ch <- Event{Type: EventTextDelta, Text: "unread"}
+
+		sent := make(chan struct{})
+		go func() {
+			signalActivity(ch)
+			close(sent)
+		}()
+
+		select {
+		case <-sent:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("signalActivity blocked on a channel of capacity %d", capacity)
+		}
+		if len(ch) != 1 {
+			t.Errorf("capacity %d: %d events queued, want only the unread text delta", capacity, len(ch))
+		}
+	}
+
+	unread := make(chan Event)
+	returned := make(chan struct{})
+	go func() {
+		signalActivity(unread)
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("signalActivity blocked on a channel nobody is reading")
+	}
+}

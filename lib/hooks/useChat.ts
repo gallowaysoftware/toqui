@@ -123,6 +123,11 @@ interface UseChatOptions {
   onResourceExhausted?: () => void;
 }
 
+// How long a reply may deliver nothing before the client gives up on it. The
+// server sends a heartbeat every 15s for as long as a turn lasts, so a stream
+// this quiet is dead, however long the turn itself is allowed to run.
+const STREAM_SILENCE_LIMIT_MS = 90_000;
+
 export function useChat(
   tripId: string | undefined,
   mode: "planning" | "companion" | "selection",
@@ -210,8 +215,8 @@ export function useChat(
   // setTimeout — or an in-flight stream still calling state setters — survives
   // unmount and races teardown. In tests that throws `window is not defined`
   // once jsdom is gone, failing the whole run even though every test passed.
-  // Aborting the stream drives its loop into the finally that clears the 90s
-  // timeout and nulls the controller (same as abortStream()).
+  // Aborting the stream drives its loop into the finally that clears the
+  // silence timeout and nulls the controller (same as abortStream()).
   useEffect(() => {
     return () => {
       for (const t of geocodeTimersRef.current) clearTimeout(t);
@@ -360,16 +365,16 @@ export function useChat(
       const conversation = conversationRef.current;
       const controller = new AbortController();
       abortControllerRef.current = controller;
-      // 90s ceiling. Selection-mode first messages routinely chain
-      // create_trip → suggest_expert → create_itinerary_items, with p95
-      // landing 15-45s on warm Claude / Gemini and brushing 60s under
-      // load. The previous 60s ceiling was clipping legitimate streams.
-      // Bumped to 90s per toqui#190 LB-7.
       let timedOut = false;
-      const timeout = setTimeout(() => {
-        timedOut = true;
-        controller.abort();
-      }, 90_000);
+      let timeout: ReturnType<typeof setTimeout> | undefined;
+      const expectMore = () => {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, STREAM_SILENCE_LIMIT_MS);
+      };
+      expectMore();
 
       setLastFailedMessage(null);
       const displayContent = attachments?.length
@@ -412,8 +417,12 @@ export function useChat(
         }, { signal: controller.signal })) {
           // What still arrives after a reset belongs to the conversation before it.
           if (conversationRef.current !== conversation) return;
+          expectMore();
           const resp = event;
           switch (resp.event.case) {
+            // Nothing to show, and no state to touch: it has done its work above.
+            case "heartbeat":
+              break;
             case "textDelta": {
               fullText += resp.event.value.text;
               // First delta: push a placeholder message and record its ID.

@@ -331,6 +331,7 @@ func (g *GeminiProvider) buildRequest(req *ChatRequest) map[string]any {
 
 func (g *GeminiProvider) processStream(ctx context.Context, body io.Reader, ch chan<- Event) {
 	reader := NewSSEReader(body)
+	reader.OnLine = func() { signalActivity(ch) }
 	var usage *Usage
 	var hadFunctionCall bool
 
