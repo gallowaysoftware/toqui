@@ -693,6 +693,7 @@ func (e *accessEnv) book(userID uuid.UUID, code string) dbgen.Booking {
 		ConfirmationCode: pgtype.Text{String: code, Valid: true},
 		Title:            "Stay " + code,
 		Source:           "manual",
+		StartTime:        pgtype.Timestamptz{Time: time.Date(2027, 5, 10, 15, 0, 0, 0, time.UTC), Valid: true},
 	})
 	if err != nil {
 		e.t.Fatalf("create booking %s: %v", code, err)
@@ -723,6 +724,10 @@ func TestExports_OpenToCollaboratorsWithOnlyTheirOwnBookings(t *testing.T) {
 	e := newAccessEnv(t)
 	e.book(e.owner.ID, "OWNERCODE1")
 	e.book(e.viewer.ID, "VIEWERCODE1")
+	// The calendar holds only what has a date; the item gets one from its day.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE trips SET start_date = '2027-05-10' WHERE id = $1`, e.trip.ID); err != nil {
+		t.Fatalf("date the trip: %v", err)
+	}
 	ical := handlers.NewICalExportHandler(e.tripSvc, e.authSvc, e.pool).HandleExportICal
 	pdf := handlers.NewPDFExportHandler(e.tripSvc, e.authSvc, e.pool).HandleExportPDF
 	base := "/api/trips/" + e.trip.ID.String() + "/export/"
