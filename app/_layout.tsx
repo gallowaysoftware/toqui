@@ -11,6 +11,7 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { I18nProvider } from "@/lib/i18n";
 import { ThemeProvider, useTheme } from "@/lib/theme";
 import { AIDisclaimerGate } from "@/components/auth/AIDisclaimerGate";
+import { SessionReturn } from "@/components/auth/SessionReturn";
 import { OfflineBanner } from "@/components/OfflineBanner";
 import { HeaderBack } from "@/components/shell/HeaderBack";
 import { SideRail } from "@/components/shell/SideRail";
@@ -42,6 +43,7 @@ function Shell() {
       style={[layoutStyles.shell, { backgroundColor: colors.surfaceSecondary }]}
     >
       <StatusBar style={isDark ? "light" : "dark"} />
+      <SessionReturn />
       {showRail && (
         // The rail is dark in both themes; under the status bar it would hide the clock on a tablet.
         <View style={[layoutStyles.railSlot, { paddingTop: insets.top }]}>

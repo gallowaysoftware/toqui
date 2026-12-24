@@ -60,6 +60,7 @@
     "welcomeTitle": "Where do you want to go?",
     "welcomeSubtitle": "Pick a destination or create your own trip",
     "noDestination": "No destination",
+    "signedOut": "You were signed out. Sign in again to continue.",
     "signInNote": "Sign in to start planning your next trip.",
     "valueProps": {
       "experts": "800+ expert personas for every destination",

@@ -46,6 +46,9 @@ vi.mock("@/components/ErrorBoundary", () => ({ ErrorBoundary: pass }));
 vi.mock("@/components/auth/AIDisclaimerGate", () => ({
   AIDisclaimerGate: pass,
 }));
+vi.mock("@/components/auth/SessionReturn", () => ({
+  SessionReturn: () => null,
+}));
 vi.mock("@/components/OfflineBanner", () => ({ OfflineBanner: () => null }));
 vi.mock("@/components/shell/SideRail", () => ({ SideRail: () => null }));
 vi.mock("@/components/shell/HeaderBack", () => ({

@@ -19,6 +19,7 @@ func TestSeverityForEvent(t *testing.T) {
 		{EventLoginDeniedDomain, slog.LevelWarn},
 		{EventLoginDeniedCapacity, slog.LevelWarn},
 		{EventTokenRefreshDenied, slog.LevelWarn},
+		{EventTokenReuseInWindow, slog.LevelWarn},
 		{EventPaymentValidation, slog.LevelWarn},
 
 		// Info-level: normal operations.

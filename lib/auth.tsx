@@ -49,6 +49,8 @@ const tokenStorage = {
   },
 };
 
+const LOCK_WAIT_MS = 10_000;
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -68,6 +70,8 @@ interface AuthState {
   /** Creates an account whose only sign-in method is a new passkey. */
   registerWithPasskey: (email: string, name: string) => Promise<void>;
   user: AuthUser | null;
+  /** Whose session ended without this tab asking for it, until the next sign-in; "" if unknown. */
+  endedUserId: string | null;
   logout: () => Promise<void>;
   refreshTokens: () => Promise<string | null>;
   setTokensManually: (access: string, refresh: string) => Promise<void>;
@@ -95,6 +99,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [refreshToken, setRefreshToken] = useState<string | null>(null);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [endedUserId, setEndedUserId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const queryClient = useQueryClient();
   // Who the device's cached and saved travel data belongs to.
@@ -187,6 +192,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const forgotten =
           res.user?.id !== userIdRef.current ? forgetTravelData() : undefined;
         userIdRef.current = res.user?.id ?? null;
+        setEndedUserId(null);
         setAccessToken(res.accessToken);
         setRefreshToken(res.refreshToken);
         const u: AuthUser | null = res.user
@@ -273,10 +279,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [applyAuthResponse],
   );
 
-  const renew = useCallback(async (): Promise<string | null> => {
-    // Before anything is awaited: a sign-out can land in any of the waits below.
-    const session = sessionRef.current;
-    await changeRef.current;
+  // The access token another tab has stored for this person since the refresh token was `known`, if any.
+  const takeStored = useCallback(async (session: number, known: string | null): Promise<string | null> => {
+    const rt = await tokenStorage.get("toqui_refresh_token");
+    const at = await tokenStorage.get("toqui_access_token");
+    const stored = parseUser(await tokenStorage.get("toqui_user"));
+    if (sessionRef.current !== session || !rt || !at || rt === known || stored?.id !== userIdRef.current) return null;
+    setAccessToken(at);
+    setRefreshToken(rt);
+    return at;
+  }, []);
+
+  const renewStored = useCallback(async (session: number, before: string | null): Promise<string | null> => {
+    const renewed = await takeStored(session, before);
+    if (renewed) return renewed;
     const rt = await tokenStorage.get("toqui_refresh_token");
     if (!rt || sessionRef.current !== session) return null;
     try {
@@ -284,6 +300,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const client = createClient(AuthService, transport);
       const res = await client.refreshToken({ refreshToken: rt });
       // Signed out, or signed in again, while the server was answering: these tokens are nobody's now.
+      if (sessionRef.current !== session) return null;
+      // A tab that did not wait has stored a token since: this answer may be a spent one by now.
+      const newer = await takeStored(session, rt);
+      if (newer) return newer;
       if (sessionRef.current !== session) return null;
       // On web the stored token may be one another tab put there for someone
       // else. Forgotten and replaced in one step, as at a sign-in.
@@ -319,14 +339,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         err instanceof ConnectError &&
         err.code === Code.Unauthenticated
       ) {
-        await endSession();
+        const ended = userIdRef.current ?? "";
+        const done = endSession();
+        setEndedUserId(ended);
+        await done;
       }
       return null;
     }
-  }, [endSession, forgetTravelData]);
+  }, [endSession, forgetTravelData, takeStored]);
 
-  // The server takes each refresh token once and treats a second use as theft,
-  // so callers that renew at the same moment share one request.
+  const renew = useCallback(async (): Promise<string | null> => {
+    // Before anything is awaited: a sign-out can land in any of the waits below.
+    const session = sessionRef.current;
+    await changeRef.current;
+    const before = await tokenStorage.get("toqui_refresh_token");
+    const run = () => renewStored(session, before);
+    // Absent on native and on a page served over plain http.
+    const locks = Platform.OS === "web" ? globalThis.navigator?.locks : undefined;
+    if (!locks) return run();
+    // A tab stuck on a dead connection must not hold up the others for good,
+    // and the server lets two tabs renew at once.
+    const wait = new AbortController();
+    setTimeout(() => wait.abort(), LOCK_WAIT_MS);
+    return locks
+      .request("toqui_token_renewal", { signal: wait.signal }, run)
+      .catch(run);
+  }, [renewStored]);
+
+  // The server takes each refresh token once, and treats a second use as theft
+  // once a short window has passed, so callers that renew at the same moment
+  // share one request.
   const refreshTokens = useCallback((): Promise<string | null> => {
     renewalRef.current ??= renew().finally(() => {
       renewalRef.current = null;
@@ -347,6 +389,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next = event.key ? parseUser(event.newValue) : null;
       if ((next?.id ?? null) !== userIdRef.current) {
         sessionRef.current += 1;
+        setEndedUserId(next ? null : userIdRef.current);
         userIdRef.current = next?.id ?? null;
         // The tokens held here are the last person's; the new ones follow in their own events.
         setAccessToken(null);
@@ -366,6 +409,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       accessToken,
       refreshToken,
       user,
+      endedUserId,
       isLoading,
       login,
       loginWithOIDC,
@@ -381,6 +425,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       accessToken,
       refreshToken,
       user,
+      endedUserId,
       isLoading,
       login,
       loginWithOIDC,

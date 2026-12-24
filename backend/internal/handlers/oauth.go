@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -403,118 +404,16 @@ func (h *OAuthHandler) HandleRefresh(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Token rotation inside a transaction with SELECT ... FOR UPDATE so two
-	// concurrent refreshes with the same JTI cannot both observe
-	// revoked=false and each issue a new token. The loser blocks on the
-	// row lock until the winner commits, then sees revoked=true and trips
-	// reuse detection. See toqui-backend#369 (P1 #2).
-	family := claims.Family
-	var refreshResult *auth.RefreshTokenResult
-	var user dbgen.User
-
-	if claims.JTI != "" {
-		tx, txErr := h.pool.Begin(ctx)
-		if txErr != nil {
-			slog.Error("begin refresh tx", "error", txErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		defer func() { _ = tx.Rollback(ctx) }()
-		qtx := h.queries.WithTx(tx)
-
-		stored, dbErr := qtx.GetRefreshTokenByJTIForUpdate(ctx, claims.JTI)
-		if dbErr != nil {
-			slog.Warn("refresh token JTI not found in database", "jti", claims.JTI)
-			auth.ClearAuthCookies(w, h.secureCookies)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if stored.Revoked {
-			// Token reuse detected — revoke entire family (breach). Commit
-			// so the family revoke persists even though we bail right after.
-			audit.Log(audit.EventTokenReuse,
-				"user_id", claims.UserID.String(),
-				"jti", claims.JTI,
-				"family", stored.Family.String(),
-				"ip", ip,
-			)
-			if revokeErr := qtx.RevokeRefreshTokenFamily(ctx, stored.Family); revokeErr != nil {
-				slog.Error("revoke token family on reuse detection", "error", revokeErr, "family", stored.Family.String())
-			}
-			if commitErr := tx.Commit(ctx); commitErr != nil {
-				slog.Error("commit family revoke on reuse detection", "error", commitErr)
-			}
-			auth.ClearAuthCookies(w, h.secureCookies)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if revokeErr := qtx.RevokeRefreshToken(ctx, claims.JTI); revokeErr != nil {
-			slog.Error("revoke used refresh token", "error", revokeErr, "jti", claims.JTI)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		family = stored.Family
-
-		var uErr error
-		user, uErr = qtx.GetUserByID(ctx, claims.UserID)
-		if uErr != nil {
-			slog.Error("get user for cookie refresh", "error", uErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		var rErr error
-		refreshResult, rErr = h.authSvc.GenerateRefreshToken(user.ID, family)
-		if rErr != nil {
-			slog.Error("generate refresh token for cookie refresh", "error", rErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		if _, dbErr := qtx.CreateRefreshToken(ctx, dbgen.CreateRefreshTokenParams{
-			UserID:    user.ID,
-			Jti:       refreshResult.JTI,
-			Family:    refreshResult.Family,
-			ExpiresAt: refreshResult.ExpiresAt,
-		}); dbErr != nil {
-			slog.Error("store refresh token for cookie refresh", "error", dbErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		if commitErr := tx.Commit(ctx); commitErr != nil {
-			slog.Error("commit cookie refresh tx", "error", commitErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-	} else {
-		// Pre-rotation token (no JTI): legacy path, no row to lock.
-		var uErr error
-		user, uErr = h.queries.GetUserByID(ctx, claims.UserID)
-		if uErr != nil {
-			slog.Error("get user for cookie refresh", "error", uErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		var rErr error
-		refreshResult, rErr = h.authSvc.GenerateRefreshToken(user.ID, family)
-		if rErr != nil {
-			slog.Error("generate refresh token for cookie refresh", "error", rErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-
-		if _, dbErr := h.queries.CreateRefreshToken(ctx, dbgen.CreateRefreshTokenParams{
-			UserID:    user.ID,
-			Jti:       refreshResult.JTI,
-			Family:    refreshResult.Family,
-			ExpiresAt: refreshResult.ExpiresAt,
-		}); dbErr != nil {
-			slog.Error("store refresh token for cookie refresh", "error", dbErr)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
+	user, refreshResult, err := rotateRefreshToken(ctx, h.pool, h.authSvc, claims, ip)
+	if errors.Is(err, errRefreshRefused) {
+		auth.ClearAuthCookies(w, h.secureCookies)
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		slog.Error("rotate refresh token for cookie refresh", "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
 	}
 
 	accessToken, err := h.authSvc.GenerateAccessToken(user.ID)
@@ -563,8 +462,10 @@ func (h *OAuthHandler) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	if refreshToken != "" {
 		claims, err := h.authSvc.ValidateRefreshToken(refreshToken)
 		if err == nil && claims.JTI != "" {
-			if revokeErr := h.queries.RevokeRefreshToken(r.Context(), claims.JTI); revokeErr != nil {
-				slog.Error("revoke refresh token on logout", "error", revokeErr, "jti", claims.JTI)
+			// The whole family: another request may just have rotated the
+			// token in this cookie, and its successor would outlive the sign-out.
+			if revokeErr := revokeRefreshTokenFamily(r.Context(), h.pool, claims.Family); revokeErr != nil {
+				slog.Error("revoke refresh token family on logout", "error", revokeErr, "jti", claims.JTI)
 			}
 			audit.Log(audit.EventLogout, "user_id", claims.UserID.String())
 		}

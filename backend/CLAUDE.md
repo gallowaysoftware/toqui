@@ -630,7 +630,7 @@ Every ceremony is `Begin…` (returns `options_json` for `navigator.credentials`
 - `POST /auth/exchange` — reads OAuth cookie, returns `{user, expires_at}`, sets `toqui_access`/`toqui_refresh` HttpOnly cookies
 - `POST /auth/refresh` — cookie-based rotation (JTI/family), sets new cookies
 - `AuthService/RefreshToken` — native-app variant
-- `POST /auth/logout` — revokes refresh token, clears cookies, 204
+- `POST /auth/logout` — revokes the refresh token's family, clears cookies, 204
 
 **Auth cookies** (`internal/auth/cookies.go`): `toqui_access` (HttpOnly, Secure, SameSite=Lax, Path=/, 1h) and `toqui_refresh` (Path=/auth, 30 days). **Self-host caveat**: when `TARGET_ENV != local`, `main.go` hard-codes the cookie domain to `.toqui.travel` (`auth.SetAuthCookieDomain`) — a hosted-era leftover that breaks cookie auth on other domains; native Bearer flow is unaffected.
 
@@ -723,9 +723,13 @@ A middleware that wraps the `http.ResponseWriter` must give its wrapper an `Unwr
 DB-backed with JTI and family tracking (`refresh_tokens` table):
 
 1. **Login** creates a new token family; JTI + family stored.
-2. **Refresh** validates JTI, revokes the used token, issues a new one in the same family.
-3. **Reuse detection**: presenting a revoked token revokes the entire family (breach response).
-4. **Cleanup**: hourly lifecycle job runs `DeleteExpiredRefreshTokens` and `DeleteExpiredWebauthnChallenges`.
+2. **Refresh** validates JTI, revokes the used token and stamps `rotated_at`, issues a new one in the same family. The RPC and `POST /auth/refresh` share `rotateRefreshToken` (`internal/handlers/refresh_rotation.go`).
+3. **Reuse window**: a token rotated less than `refreshReuseWindow` (30 s) ago and presented again gets the family's live token again (same JTI, signed again), audited as `auth.token_reuse_in_window`. A page reloaded mid-refresh never stores the answer, and two tabs can refresh at once. Using the window does not extend it. A token two rotations old is answered too while it is inside its own window: without Web Locks a tab's request can be overtaken by two renewals of another's. **At most one token of a family is ever live**: a second one would let a thief and the owner each renew their own unnoticed. Do not end the live token and issue another instead: a tab may store the ended one last, and its next refresh would revoke the family.
+4. **Reuse detection**: presenting any other revoked token revokes the entire family (breach response).
+5. **Only rotation opens a window.** Ending a token any other way must leave `rotated_at` NULL and close its siblings' windows, so use `RevokeRefreshTokenFamily`, which does both, never a single-token revoke. `POST /auth/logout` revokes the family. Tokens revoked before migration `20261224120000` have no `rotated_at` and no window.
+6. **Locking**: whatever adds to or revokes a family takes `LockRefreshTokenFamily` first, then the row lock, so a revoked family cannot gain a live token. `RevokeRefreshTokenFamily` does not take it for you.
+7. **Which errors end a session**: only a refused token is `Unauthenticated` (`errRefreshRefused`), because the app signs the person out on it; a database fault is `Internal`.
+8. **Cleanup**: hourly lifecycle job runs `DeleteExpiredRefreshTokens` and `DeleteExpiredWebauthnChallenges`.
 
 ### Auth Lockout
 
@@ -735,7 +739,7 @@ Per-IP failure tracking via `AuthLimiter` (`internal/ratelimit/`): 5 failed atte
 
 Structured events via `internal/audit/` (slog to stdout). Events actually emitted:
 
-- `auth.login`, `auth.login_denied.domain`, `auth.token_refresh`, `auth.token_refresh_denied`, `auth.token_reuse_detected`, `auth.logout`, `auth.account_delete`, `auth.data_export`, `auth.passkey_login_denied`, `auth.passkey_add`, `auth.passkey_remove`
+- `auth.login`, `auth.login_denied.domain`, `auth.token_refresh`, `auth.token_refresh_denied`, `auth.token_reuse_detected`, `auth.token_reuse_in_window`, `auth.logout`, `auth.account_delete`, `auth.data_export`, `auth.passkey_login_denied`, `auth.passkey_add`, `auth.passkey_remove`
 - `trip.share`, `trip.unshare`, `trip.invite`, `trip.invite_accept`, `trip.collaborator_remove`
 - `booking.merge` — booking mutated via the dedup/merge path (attrs: `via` = confirmation_code | fuzzy_match | race_recovery)
 

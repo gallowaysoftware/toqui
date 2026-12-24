@@ -143,13 +143,14 @@ type ProInterest struct {
 }
 
 type RefreshToken struct {
-	ID        uuid.UUID `json:"id"`
-	UserID    uuid.UUID `json:"user_id"`
-	Jti       string    `json:"jti"`
-	Family    uuid.UUID `json:"family"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Revoked   bool      `json:"revoked"`
-	CreatedAt time.Time `json:"created_at"`
+	ID        uuid.UUID          `json:"id"`
+	UserID    uuid.UUID          `json:"user_id"`
+	Jti       string             `json:"jti"`
+	Family    uuid.UUID          `json:"family"`
+	ExpiresAt time.Time          `json:"expires_at"`
+	Revoked   bool               `json:"revoked"`
+	CreatedAt time.Time          `json:"created_at"`
+	RotatedAt pgtype.Timestamptz `json:"rotated_at"`
 }
 
 type Theme struct {

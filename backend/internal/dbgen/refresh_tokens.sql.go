@@ -15,7 +15,7 @@ import (
 const createRefreshToken = `-- name: CreateRefreshToken :one
 INSERT INTO refresh_tokens (user_id, jti, family, expires_at)
 VALUES ($1, $2, $3, $4)
-RETURNING id, user_id, jti, family, expires_at, revoked, created_at
+RETURNING id, user_id, jti, family, expires_at, revoked, created_at, rotated_at
 `
 
 type CreateRefreshTokenParams struct {
@@ -41,6 +41,7 @@ func (q *Queries) CreateRefreshToken(ctx context.Context, arg CreateRefreshToken
 		&i.ExpiresAt,
 		&i.Revoked,
 		&i.CreatedAt,
+		&i.RotatedAt,
 	)
 	return i, err
 }
@@ -55,8 +56,30 @@ func (q *Queries) DeleteExpiredRefreshTokens(ctx context.Context) error {
 	return err
 }
 
+const getLiveRefreshTokenInFamily = `-- name: GetLiveRefreshTokenInFamily :one
+SELECT id, user_id, jti, family, expires_at, revoked, created_at, rotated_at FROM refresh_tokens
+WHERE family = $1 AND NOT revoked
+`
+
+// A family has at most one, kept so by LockRefreshTokenFamily.
+func (q *Queries) GetLiveRefreshTokenInFamily(ctx context.Context, family uuid.UUID) (RefreshToken, error) {
+	row := q.db.QueryRow(ctx, getLiveRefreshTokenInFamily, family)
+	var i RefreshToken
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Jti,
+		&i.Family,
+		&i.ExpiresAt,
+		&i.Revoked,
+		&i.CreatedAt,
+		&i.RotatedAt,
+	)
+	return i, err
+}
+
 const getRefreshTokenByJTI = `-- name: GetRefreshTokenByJTI :one
-SELECT id, user_id, jti, family, expires_at, revoked, created_at FROM refresh_tokens
+SELECT id, user_id, jti, family, expires_at, revoked, created_at, rotated_at FROM refresh_tokens
 WHERE jti = $1
 `
 
@@ -71,53 +94,82 @@ func (q *Queries) GetRefreshTokenByJTI(ctx context.Context, jti string) (Refresh
 		&i.ExpiresAt,
 		&i.Revoked,
 		&i.CreatedAt,
+		&i.RotatedAt,
 	)
 	return i, err
 }
 
 const getRefreshTokenByJTIForUpdate = `-- name: GetRefreshTokenByJTIForUpdate :one
-SELECT id, user_id, jti, family, expires_at, revoked, created_at FROM refresh_tokens
-WHERE jti = $1
+SELECT refresh_tokens.id, refresh_tokens.user_id, refresh_tokens.jti, refresh_tokens.family, refresh_tokens.expires_at, refresh_tokens.revoked, refresh_tokens.created_at, refresh_tokens.rotated_at,
+    COALESCE(rotated_at > now() - make_interval(secs => $1::float8), false)::boolean AS recently_rotated
+FROM refresh_tokens
+WHERE jti = $2
 FOR UPDATE
 `
+
+type GetRefreshTokenByJTIForUpdateParams struct {
+	WindowSeconds float64 `json:"window_seconds"`
+	Jti           string  `json:"jti"`
+}
+
+type GetRefreshTokenByJTIForUpdateRow struct {
+	RefreshToken    RefreshToken `json:"refresh_token"`
+	RecentlyRotated bool         `json:"recently_rotated"`
+}
 
 // Row-locks the refresh_tokens row for the duration of the enclosing
 // transaction so concurrent RefreshToken RPCs serialize on rotation.
 // Must be used inside a transaction; closes the TOCTOU window where two
 // parallel refreshes with the same JTI could both observe revoked=false.
-func (q *Queries) GetRefreshTokenByJTIForUpdate(ctx context.Context, jti string) (RefreshToken, error) {
-	row := q.db.QueryRow(ctx, getRefreshTokenByJTIForUpdate, jti)
-	var i RefreshToken
+func (q *Queries) GetRefreshTokenByJTIForUpdate(ctx context.Context, arg GetRefreshTokenByJTIForUpdateParams) (GetRefreshTokenByJTIForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getRefreshTokenByJTIForUpdate, arg.WindowSeconds, arg.Jti)
+	var i GetRefreshTokenByJTIForUpdateRow
 	err := row.Scan(
-		&i.ID,
-		&i.UserID,
-		&i.Jti,
-		&i.Family,
-		&i.ExpiresAt,
-		&i.Revoked,
-		&i.CreatedAt,
+		&i.RefreshToken.ID,
+		&i.RefreshToken.UserID,
+		&i.RefreshToken.Jti,
+		&i.RefreshToken.Family,
+		&i.RefreshToken.ExpiresAt,
+		&i.RefreshToken.Revoked,
+		&i.RefreshToken.CreatedAt,
+		&i.RefreshToken.RotatedAt,
+		&i.RecentlyRotated,
 	)
 	return i, err
 }
 
-const revokeRefreshToken = `-- name: RevokeRefreshToken :exec
-UPDATE refresh_tokens
-SET revoked = true
-WHERE jti = $1
+const lockRefreshTokenFamily = `-- name: LockRefreshTokenFamily :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::uuid::text, 0))
 `
 
-func (q *Queries) RevokeRefreshToken(ctx context.Context, jti string) error {
-	_, err := q.db.Exec(ctx, revokeRefreshToken, jti)
+// Held to the end of the transaction, and taken before any row lock. The row
+// lock alone would let a family be revoked while another of its tokens is
+// being exchanged, and the successor inserted meanwhile would outlive it.
+func (q *Queries) LockRefreshTokenFamily(ctx context.Context, family uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockRefreshTokenFamily, family)
 	return err
 }
 
 const revokeRefreshTokenFamily = `-- name: RevokeRefreshTokenFamily :exec
 UPDATE refresh_tokens
-SET revoked = true
+SET revoked = true, rotated_at = NULL
 WHERE family = $1
 `
 
+// Clearing rotated_at closes the reuse window of every token in the family.
 func (q *Queries) RevokeRefreshTokenFamily(ctx context.Context, family uuid.UUID) error {
 	_, err := q.db.Exec(ctx, revokeRefreshTokenFamily, family)
+	return err
+}
+
+const rotateRefreshToken = `-- name: RotateRefreshToken :exec
+UPDATE refresh_tokens
+SET revoked = true, rotated_at = now()
+WHERE jti = $1 AND NOT revoked
+`
+
+// Only a live token: a second exchange must not move rotated_at forward.
+func (q *Queries) RotateRefreshToken(ctx context.Context, jti string) error {
+	_, err := q.db.Exec(ctx, rotateRefreshToken, jti)
 	return err
 }

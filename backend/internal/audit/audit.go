@@ -17,6 +17,7 @@ const (
 	EventTokenRefresh        = "auth.token_refresh"
 	EventTokenRefreshDenied  = "auth.token_refresh_denied"
 	EventTokenReuse          = "auth.token_reuse_detected"
+	EventTokenReuseInWindow  = "auth.token_reuse_in_window"
 	EventAuthLockout         = "auth.lockout"
 	EventLogout              = "auth.logout"
 	EventPasskeyLoginDenied  = "auth.passkey_login_denied"
@@ -64,7 +65,7 @@ func severityForEvent(event string) slog.Level {
 
 	// Suspicious / denied: failed auth attempts, payment validation failures.
 	case EventLoginDeniedDomain, EventLoginDeniedCapacity, EventLoginDeniedUnderAge,
-		EventTokenRefreshDenied, EventPaymentValidation, EventWebhookAuthFailed:
+		EventTokenRefreshDenied, EventTokenReuseInWindow, EventPaymentValidation, EventWebhookAuthFailed:
 		return slog.LevelWarn
 
 	// Everything else: normal operational events.

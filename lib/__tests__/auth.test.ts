@@ -471,6 +471,221 @@ describe("AuthProvider", () => {
     expect(localStorage.getItem("toqui_refresh_token")).toBe("fresh-rt");
   });
 
+  describe("a session that ends", () => {
+    const refused = new ConnectError("invalid refresh token", Code.Unauthenticated);
+
+    it("names whose it was when the server refuses the token, until the next sign-in", async () => {
+      signedInWithTravelData();
+      mockRefreshToken.mockRejectedValue(refused);
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user?.id).toBe("u-1"));
+      expect(result.current.endedUserId).toBeNull();
+
+      await act(async () => {
+        await result.current.refreshTokens();
+      });
+      expect(result.current.endedUserId).toBe("u-1");
+      expect(travelDataLeft()).toEqual(NOTHING);
+
+      mockEmailLogin.mockResolvedValue({ accessToken: "at-2", refreshToken: "rt-2", user: { id: "u-1", email: "a@b", name: "A" } });
+      await act(async () => {
+        await result.current.loginWithEmail("a@b", "pw");
+      });
+      expect(result.current.endedUserId).toBeNull();
+    });
+
+    it.each([
+      ["the network fails", ConnectError.from(new TypeError("Failed to fetch"))],
+      ["the server faults", new ConnectError("internal error", Code.Internal)],
+    ])("is not one where %s", async (_, failure) => {
+      signedInWithTravelData();
+      mockRefreshToken.mockRejectedValue(failure);
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user?.id).toBe("u-1"));
+      await act(async () => {
+        await result.current.refreshTokens();
+      });
+      expect(result.current.endedUserId).toBeNull();
+      expect(result.current.accessToken).toBe("at");
+      expect(travelDataLeft()).toEqual(EVERYTHING);
+    });
+
+    it("is not one the person signed out of here", async () => {
+      signedInWithTravelData();
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user?.id).toBe("u-1"));
+      await act(async () => {
+        await result.current.logout();
+      });
+      expect(result.current.endedUserId).toBeNull();
+    });
+
+    it("ends in the other tabs too", async () => {
+      signedInWithTravelData();
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user?.id).toBe("u-1"));
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent("storage", { key: "toqui_user", newValue: null, storageArea: localStorage }));
+      });
+      expect(result.current.endedUserId).toBe("u-1");
+    });
+
+    it.each([
+      ["straight after the last person", false],
+      ["after a sign-out", true],
+    ])("is over once someone signs in from another tab %s", async (_, signedOutFirst) => {
+      signedInWithTravelData();
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user?.id).toBe("u-1"));
+      const inAnotherTab = (newValue: string | null) =>
+        act(async () => {
+          window.dispatchEvent(new StorageEvent("storage", { key: "toqui_user", newValue, storageArea: localStorage }));
+        });
+      if (signedOutFirst) await inAnotherTab(null);
+      await inAnotherTab(JSON.stringify({ id: "u-2", email: "c@d", name: "C" }));
+      expect(result.current.user?.id).toBe("u-2");
+      expect(result.current.endedUserId).toBeNull();
+    });
+  });
+
+  describe("tabs renewing at once", () => {
+    // The part of the Web Locks API the app uses: one holder, the rest in line.
+    function fakeLocks() {
+      let last: Promise<unknown> = Promise.resolve();
+      return {
+        request: vi.fn((_: string, { signal }: { signal: AbortSignal }, run: () => Promise<unknown>) => {
+          const aborted = new Promise<never>((_, reject) =>
+            signal.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError"))),
+          );
+          const held = Promise.race([last, aborted]).then(run);
+          last = held.catch(() => undefined);
+          return held;
+        }),
+      };
+    }
+    const renewed = (n: number) => ({
+      accessToken: `at-${n}`,
+      refreshToken: `rt-${n}`,
+      user: { id: "u-1", email: "a@b", name: "A" },
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      Reflect.deleteProperty(navigator, "locks");
+    });
+
+    async function twoTabs(locks: object) {
+      Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+      signedInWithTravelData();
+      const tabs = [renderHook(() => useAuth(), { wrapper }), renderHook(() => useAuth(), { wrapper })];
+      for (const tab of tabs) await waitFor(() => expect(tab.result.current.user?.id).toBe("u-1"));
+      return tabs;
+    }
+
+    it("sends one request, and the tab that waited uses the token it brought", async () => {
+      let calls = 0;
+      mockRefreshToken.mockImplementation(async () => renewed(++calls + 1));
+      const tabs = await twoTabs(fakeLocks());
+      let tokens: (string | null)[] = [];
+      await act(async () => {
+        tokens = await Promise.all(tabs.map((tab) => tab.result.current.refreshTokens()));
+      });
+      expect(mockRefreshToken).toHaveBeenCalledTimes(1);
+      expect(tokens).toEqual(["at-2", "at-2"]);
+      for (const tab of tabs) {
+        expect(tab.result.current.accessToken).toBe("at-2");
+        expect(tab.result.current.refreshToken).toBe("rt-2");
+      }
+    });
+
+    it("lets the tab that waited try for itself when the first one's request failed", async () => {
+      mockRefreshToken
+        .mockRejectedValueOnce(ConnectError.from(new TypeError("Failed to fetch")))
+        .mockResolvedValueOnce(renewed(2));
+      const tabs = await twoTabs(fakeLocks());
+      let tokens: (string | null)[] = [];
+      await act(async () => {
+        tokens = await Promise.all(tabs.map((tab) => tab.result.current.refreshTokens()));
+      });
+      expect(tokens).toEqual([null, "at-2"]);
+    });
+
+    it("does not answer one person's request with the token of the next", async () => {
+      const next = JSON.stringify({ id: "u-2", email: "c@d", name: "C" });
+      const locks = {
+        request: async (_: string, __: object, run: () => Promise<unknown>) => {
+          localStorage.setItem("toqui_user", next);
+          localStorage.setItem("toqui_access_token", "at-other");
+          localStorage.setItem("toqui_refresh_token", "rt-other");
+          // Heard of while waiting, so that what is stored now matches who is signed in.
+          window.dispatchEvent(new StorageEvent("storage", { key: "toqui_user", newValue: next, storageArea: localStorage }));
+          return run();
+        },
+      };
+      const [tab] = await twoTabs(locks);
+      let token: string | null = "unset";
+      await act(async () => {
+        token = await tab.result.current.refreshTokens();
+      });
+      expect(tab.result.current.user?.id).toBe("u-2");
+      expect(token).toBeNull();
+      expect(mockRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it("does not take up a token stored for someone else", async () => {
+      const locks = {
+        request: async (_: string, __: object, run: () => Promise<unknown>) => {
+          localStorage.setItem("toqui_user", JSON.stringify({ id: "u-2", email: "c@d", name: "C" }));
+          localStorage.setItem("toqui_access_token", "at-other");
+          localStorage.setItem("toqui_refresh_token", "rt-other");
+          return run();
+        },
+      };
+      mockRefreshToken.mockResolvedValue({ ...renewed(3), user: { id: "u-2", email: "c@d", name: "C" } });
+      const [tab] = await twoTabs(locks);
+      await act(async () => {
+        await tab.result.current.refreshTokens();
+      });
+      expect(mockRefreshToken).toHaveBeenCalledWith({ refreshToken: "rt-other" });
+      expect(tab.result.current.user?.id).toBe("u-2");
+      expect(travelDataLeft()).toEqual(NOTHING);
+    });
+
+    it("keeps what another tab stored while its own answer was on the way", async () => {
+      let answer: (value: object) => void = () => {};
+      mockRefreshToken.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      const [tab] = await twoTabs(fakeLocks());
+      let token: string | null = null;
+      await act(async () => {
+        const renewal = tab.result.current.refreshTokens();
+        await vi.waitFor(() => expect(mockRefreshToken).toHaveBeenCalled());
+        localStorage.setItem("toqui_access_token", "at-3");
+        localStorage.setItem("toqui_refresh_token", "rt-3");
+        answer(renewed(2));
+        token = await renewal;
+      });
+      expect(token).toBe("at-3");
+      expect(tab.result.current.refreshToken).toBe("rt-3");
+      expect(localStorage.getItem("toqui_refresh_token")).toBe("rt-3");
+      expect(localStorage.getItem("toqui_access_token")).toBe("at-3");
+    });
+
+    it("stops waiting for a tab that never lets go", async () => {
+      mockRefreshToken.mockResolvedValue(renewed(2));
+      const stuck = fakeLocks();
+      const [tab] = await twoTabs(stuck);
+      void stuck.request("", { signal: new AbortController().signal }, () => new Promise(() => {}));
+      vi.useFakeTimers();
+      let token: string | null = null;
+      await act(async () => {
+        const renewal = tab.result.current.refreshTokens();
+        await vi.advanceTimersByTimeAsync(10_000);
+        token = await renewal;
+      });
+      expect(token).toBe("at-2");
+    });
+  });
+
   it("refreshTokens reads refresh token from storage, not from state", async () => {
     // This is important: refreshTokens reads from tokenStorage.get, not
     // from the React state `refreshToken`. This means even if React state
