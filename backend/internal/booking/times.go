@@ -136,9 +136,10 @@ func endTimezone(parsed *ParsedBooking) string {
 // timesFromLegs gives a flight whose start or end the parser left unreadable
 // the departure and arrival of its first journey: the outbound, which is what
 // those two fields hold. The departure is read in its leg's zone, or the
-// booking's. With no zone it stays unset, as an unreadable start does. A start
-// with no time of day gives way to a leg with one, and gives its own to a leg
-// that has only its date. Legs listed out of order say nothing about which is
+// booking's, also for a start that repeats it: the parser may give that the
+// arrival's zone. With no zone it stays unset, as an unreadable start does. A
+// start with no time of day gives way to a leg with one, and gives its own to a
+// leg that has only its date. Legs listed out of order say nothing about which is
 // first.
 func timesFromLegs(p *ParsedBooking) {
 	legs := flightLegs(p.Type, p.Details)
@@ -157,10 +158,10 @@ func timesFromLegs(p *ParsedBooking) {
 			p.Details = withLegs(p.Details, legs, false)
 		}
 	}
-	if _, readable := legTime(leg); !hasStart || (readable && !onlyDate(leg) && onlyDate(p.StartTime)) {
-		if start, hasStart = parseBookingTime(out[0].DepartureTime, zone); hasStart {
-			p.StartTime, p.Timezone = out[0].DepartureTime, zone
-		}
+	repeats := onlyDate(p.StartTime) || sameDeparture(out[0], FlightLeg{DepartureTime: p.StartTime})
+	if at, ok := parseBookingTime(out[0].DepartureTime, zone); ok && (!hasStart || repeats) {
+		start, hasStart = at, true
+		p.StartTime, p.Timezone = out[0].DepartureTime, zone
 	}
 	if _, ok := parseBookingTime(p.EndTime, endTimezone(p)); ok {
 		return

@@ -36,6 +36,8 @@ type Booking struct {
 	Timezone          pgtype.Text        `json:"timezone"`
 	UpdatedAt         time.Time          `json:"updated_at"`
 	ApartKey          string             `json:"apart_key"`
+	EditedByPerson    bool               `json:"edited_by_person"`
+	MailIssuedAt      pgtype.Timestamptz `json:"mail_issued_at"`
 }
 
 type ChatMessage struct {

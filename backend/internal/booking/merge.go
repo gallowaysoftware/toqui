@@ -31,6 +31,10 @@ type flightMerge struct {
 	// name the flight of a booking, and newTimes where the first journey leaves
 	// at another time than it did.
 	replaced, fills, newTimes bool
+	// older is set for a mail issued before the latest one the booking was
+	// taken from, which adds what that has nothing of, and superseded for an
+	// older itinerary altogether, which adds nothing.
+	older, superseded bool
 	// apart is how many days the mail's journeys leave from those they are
 	// about, repeats whether it has their flights on their dates, same whether
 	// it has no others, and all whether it has every journey that is booked.
@@ -66,33 +70,45 @@ func (m flightMerge) closeTo(other flightMerge) int {
 // A journey of the mail is one that is booked when it has its flight numbers
 // or its end airports (journeyFor). Whatever is decided, legs stay in
 // departure order and a journey that is still booked stays a journey of its
-// own, or its plan item would go.
+// own, or its plan item would go. A date with no time of day never moves a
+// flight whose date is known: as often it is the day of a receipt.
 func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flightMerge, bool) {
+	if p.MailKind != mailItinerary {
+		p.keepProvider(existing)
+	}
 	if !bookingNamesFlight(existing) {
-		m := flightMerge{mail: p, became: []int{0}, fills: true, newTimes: true, apart: maxDaysApart}
-		m.mail.Details = overlay(existing.DetailsJson, p.Details, "legs")
-		dateWithoutTime(&m.mail)
+		m := flightMerge{mail: p.asBooked(), became: []int{0}, fills: true, newTimes: true, apart: maxDaysApart}
+		m.mail.Details = overlay(existing.DetailsJson, m.mail.Details, "legs")
+		if p.MailKind != mailItinerary {
+			m.mail.Details = withAirline(m.mail.Details, existing.DetailsJson)
+		}
 		return m, true
 	}
+	older := p.issuedBefore(existing)
 	start, hasStart := parseBookingTime(p.StartTime, p.Timezone)
 	booked, bookedListed, bookedOK := bookedLegs(existing, start.Location())
 	mailed, mailListed, mailOK := flightAsLegs(p.Details, p.DepartureLocation, p.ArrivalLocation)
+	mailed = withKnownCodes(mailed, airportsOf(booked, existing.DepartureLocation.String, existing.ArrivalLocation.String)...)
+	// lent is set where all a list says of when is the mail's start.
+	lent := false
 	if !mailListed {
 		mailed[0].DepartureTime, mailed[0].DepartureTimezone, mailed[0].ArrivalTime = p.StartTime, p.Timezone, p.EndTime
-	} else if _, dated := legTime(mailed[0].DepartureTime); !dated && len(mailed) == 1 {
-		mailed[0].DepartureTime, mailed[0].DepartureTimezone = p.StartTime, cmp.Or(mailed[0].DepartureTimezone, p.Timezone)
+	} else if _, dated := legTime(mailed[0].DepartureTime); !dated {
+		if lent = lendStart(mailed, p.StartTime, cmp.Or(mailed[0].DepartureTimezone, p.Timezone)); !lent && p.StartTime != "" {
+			// Nothing says whose it is.
+			p.StartTime, p.EndTime, p.Timezone = "", "", ""
+		}
 	}
 	if !bookedOK || !mailOK || !inDepartureOrder(booked) || !inDepartureOrder(mailed) {
 		sameStart := hasStart && existing.StartTime.Valid && start.Equal(existing.StartTime.Time)
 		if onlyDate(p.StartTime) {
-			// A new date would have no time, which takes legs to say.
-			sameStart = sameNumber(mailed[0], booked[0]) && daysApart(mailed[0], booked[0]) == 0
-			if !sameStart {
+			// A date the booking lacks takes legs to say.
+			if _, dated := legTime(booked[0].DepartureTime); !dated || !sameNumber(mailed[0], booked[0]) {
 				return flightMerge{}, false
 			}
-			p.StartTime, p.Timezone = "", ""
+			sameStart, p.StartTime, p.EndTime, p.Timezone = true, "", "", ""
 		}
-		return mergeUnreadable(p, booked, mailed, bookedOK, sameStart)
+		return mergeUnreadable(existing, p, booked, mailed, bookedOK, sameStart)
 	}
 
 	was, now := FlightJourneys(booked), FlightJourneys(mailed)
@@ -100,10 +116,16 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 		// One of the two may lack the times that split it.
 		now = splitAs(mailed, was)
 	}
-	m := flightMerge{mail: p, repeats: true, same: true, all: true}
-	spots, ok := journeysFor(was, now)
+	m := flightMerge{mail: p, repeats: true, same: true, all: true, older: older}
+	spots, ok := journeysFor(splitAs(withKnownCodes(booked, airportsOf(mailed, p.DepartureLocation, p.ArrivalLocation)...), was), now)
 	if !ok {
-		if !sameCode || len(now) < len(was) || !otherItinerary(booked, mailed) {
+		switch {
+		case !sameCode || !otherItinerary(booked, mailed):
+			return flightMerge{}, false
+		case older:
+			m.superseded = true
+			return m, len(now) <= len(was)
+		case len(now) < len(was) || !hasTime(mailed[0].DepartureTime):
 			return flightMerge{}, false
 		}
 		return replaceFlight(m, mailed)
@@ -114,6 +136,23 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 		was, fromMail int
 		changed       bool
 	}
+	// moves reports whether a mail says when a flight with another number leaves,
+	// without which it is as likely about the one that this replaced.
+	moves := func(legs, part []FlightLeg) bool {
+		if len(legs) != len(part) {
+			return hasTime(legs[0].DepartureTime) || runIn(legs, part) >= 0
+		}
+		for k, l := range legs {
+			if flightNumber(l) != "" && flightNumber(part[k]) != "" && !sameNumber(l, part[k]) && !hasTime(l.DepartureTime) {
+				return false
+			}
+		}
+		return true
+	}
+	ownCode := sameCode || (p.ConfirmationCode != "" && p.ConfirmationCode == existing.ConfirmationCode.String)
+	// changes is set where the mail is news of a flight, and not a word on what
+	// is booked already.
+	changes := false
 	journeys := make([]journey, 0, len(was)+len(now))
 	for i, legs := range was {
 		journeys = append(journeys, journey{legs, i, -1, false})
@@ -122,32 +161,71 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 		s := spots[i]
 		if s.journey < 0 {
 			journeys = append(journeys, journey{legs, -1, i, true})
-			m.same = false
+			m.same, changes = false, true
 			continue
 		}
 		old := was[s.journey]
+		part := old[s.from:s.to]
 		m.all = m.all && s.whole
+		days := daysApart(legs[0], part[0])
+		sum := s.whole && len(old) > 1 && len(legs) == 1 && sumsUp(legs[0], old)
+		if !sum && !moves(legs, part) {
+			if !ownCode {
+				return flightMerge{}, false
+			}
+			m.apart, m.repeats, m.same = min(m.apart+days, maxDaysApart), false, false
+			continue
+		}
+		if otherDate(legs[0].DepartureTime, part[0].DepartureTime) && (sum || len(legs) == len(part)) {
+			if !ownCode || (!older && !sum && !sameFlights(legs, part)) {
+				return flightMerge{}, false
+			}
+			if i == 0 {
+				m.mail.StartTime, m.mail.EndTime, m.mail.Timezone = "", "", ""
+			}
+		}
+		if sum || len(legs) == len(part) {
+			legs = slices.Clone(legs)
+			for k := range legs {
+				legs[k] = dropOtherDate(legs[k], part[k])
+				if p.MailKind != mailItinerary && sameCarrier(legs[k], part[k]) {
+					legs[k].Airline = cmp.Or(part[k].Airline, legs[k].Airline)
+				}
+			}
+		}
 		_, booked := legTime(old[0].DepartureTime)
 		_, dated := legTime(legs[0].DepartureTime)
+		at := -1
+		if s.whole {
+			at = runIn(legs, old)
+		}
 		switch {
-		case s.whole && len(old) > 1 && len(legs) == 1 && sumsUp(legs[0], old):
+		case older && len(legs) == len(part) && sameFlights(legs, part):
+			legs = fillBlanks(part, legs)
+		case older && at >= 0:
+			legs = slices.Concat(legs[:at], fillBlanks(old, legs[at:at+len(old)]), legs[at+len(old):])
+		case older:
+			legs = part
+		case sum:
 			// It names no flight of its own, so the times of its connection
 			// are known only if it leaves when they do.
-			if dated && !sameDeparture(legs[0], old[0]) && (!onlyDate(legs[0].DepartureTime) || daysApart(legs[0], old[0]) != 0) {
+			if dated && !sameDeparture(legs[0], old[0]) && (!onlyDate(legs[0].DepartureTime) || days != 0) {
 				return flightMerge{}, false
 			}
 			legs = old
-		case len(legs) == s.to-s.from:
-			legs = fillLegs(legs, old[s.from:s.to])
-		case s.whole && runIn(legs, old) >= 0:
-			at := runIn(legs, old)
+		case len(legs) == len(part):
+			legs = fillLegs(legs, part)
+		case at >= 0:
 			legs = slices.Concat(legs[:at], fillLegs(legs[at:at+len(old)], old), legs[at+len(old):])
-		case booked && !dated:
+		case booked && (!dated || otherDate(legs[0].DepartureTime, old[0].DepartureTime)):
 			return flightMerge{}, false
 		}
-		days := daysApart(legs[0], old[s.from])
+		if days == maxDaysApart {
+			days = daysApart(legs[0], part[0])
+		}
+		changes = changes || !sameFlights(legs, part) || !slices.EqualFunc(legs, part, sameTimes)
 		m.apart = min(m.apart+days, maxDaysApart)
-		m.repeats = m.repeats && days == 0 && sameFlights(legs, old[s.from:s.to])
+		m.repeats = m.repeats && days == 0 && sameFlights(legs, part)
 		m.same = m.same && m.repeats
 		legs = slices.Concat(old[:s.from], legs, old[s.to:])
 		journeys[s.journey] = journey{legs, s.journey, -1, true}
@@ -188,35 +266,49 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 	own := journeys[0]
 	m.newTimes = own.legs[0].DepartureTime != was[0][0].DepartureTime && !sameDeparture(own.legs[0], was[0][0])
 	switch {
-	case own.fromMail == 0:
-		if own.was == 0 && !spots[0].whole {
-			// It lands where its connection leaves from.
-			m.mail.ArrivalLocation, m.mail.EndTime = "", ""
+	case older && own.was == 0 && own.fromMail == 0 && sameFlights(now[0], was[0]):
+		m.mail = m.mail.withoutWhatIsBooked(existing)
+	case own.fromMail == 0 && (own.was < 0 || !older):
+		if own.was == 0 {
+			if !spots[0].whole {
+				// It lands where its connection leaves from.
+				m.mail.ArrivalLocation, m.mail.EndTime = "", ""
+			}
+			first, last := was[0][0], was[0][len(was[0])-1]
+			if !otherAirport(own.legs[0].DepartureAirport, first.DepartureAirport) {
+				m.mail.DepartureLocation = clearerAirport(m.mail.DepartureLocation, existing.DepartureLocation.String)
+			}
+			if !otherAirport(own.legs[len(own.legs)-1].ArrivalAirport, last.ArrivalAirport) {
+				m.mail.ArrivalLocation = clearerAirport(m.mail.ArrivalLocation, existing.ArrivalLocation.String)
+			}
 		}
 		if own.was == 0 && sameFlights(own.legs, was[0]) {
-			// The name of a reminder is not the flight's, unless a mail that
-			// gave no date is all there was.
-			if _, dated := legTime(was[0][0].DepartureTime); dated {
-				m.mail.Title = ""
-			}
 			m.mail.Details = overlay(existing.DetailsJson, p.Details)
 		} else {
 			m.mail.Details = overlay(existing.DetailsJson, p.Details, firstFlightOnly...)
 		}
 	case own.was == 0:
 		// What the booking says of itself is its first journey's.
-		m.mail.Title, m.mail.StartTime, m.mail.EndTime, m.mail.Timezone = "", "", "", ""
+		m.mail.StartTime, m.mail.EndTime, m.mail.Timezone = "", "", ""
 		m.mail.Address, m.mail.DepartureLocation, m.mail.ArrivalLocation = "", "", ""
 		m.mail.Details = existing.DetailsJson
 	default:
-		m.mail.Title, m.mail.Address = "", ""
+		m.mail.Address = ""
 		m.mail.StartTime, m.mail.EndTime, m.mail.Timezone = own.legs[0].DepartureTime, "", own.legs[0].DepartureTimezone
 		m.mail.DepartureLocation, m.mail.ArrivalLocation = own.legs[0].DepartureAirport, own.legs[len(own.legs)-1].ArrivalAirport
 		m.mail.Details = overlay(existing.DetailsJson, nil, firstFlightOnly...)
 	}
+	m.mail.Title = flightTitle(legs)
 	if !m.all {
 		// The price of a part, or of the change, is not the booking's.
 		m.mail.PriceCents, m.mail.Currency = 0, ""
+	}
+	if older {
+		m.mail = m.mail.withoutWhoIsBooked(existing)
+	}
+	if !changes {
+		// A change issued before it and not yet seen is still news.
+		m.mail.IssuedAt = ""
 	}
 	if onlyDate(m.mail.StartTime) {
 		m.mail.StartTime = ""
@@ -225,6 +317,7 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 		}
 	}
 	if !bookedListed && !mailListed && len(legs) == 1 && !onlyDate(legs[0].DepartureTime) {
+		m.mail.Details = withFlight(m.mail.Details, legs[0])
 		return m, true
 	}
 	m.mail.Details = withLegs(m.mail.Details, legs, own.changed)
@@ -242,24 +335,80 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 	return m, true
 }
 
+// fillsOnly finds, of the flights booked under a mail's code, the one that it
+// adds to without changing it or being a flight beside it. For a cancellation
+// that is any, and best one whose number it gives. For a mail with neither a time
+// of day nor a booked number it is a dated one, which likely replaced its flight.
+func (p ParsedBooking) fillsOnly(coded []dbgen.Booking) (about dbgen.Booking, ok bool) {
+	mailed, _, _ := flightAsLegs(p.Details, p.DepartureLocation, p.ArrivalLocation)
+	mailed[0].DepartureTime = cmp.Or(mailed[0].DepartureTime, p.StartTime)
+	cancels := p.MailKind == mailCancellation
+	if !cancels && slices.ContainsFunc(mailed, func(l FlightLeg) bool { return hasTime(l.DepartureTime) }) {
+		return about, false
+	}
+	for _, b := range coded {
+		if !bookingNamesFlight(b) {
+			continue
+		}
+		booked, _, _ := bookedLegs(b, time.UTC)
+		numbered := slices.ContainsFunc(mailed, func(l FlightLeg) bool {
+			return slices.ContainsFunc(booked, func(was FlightLeg) bool { return sameNumber(l, was) })
+		})
+		if numbered {
+			return b, cancels
+		}
+		if cancels || onBooked(withKnownCodes(mailed, airportsOf(booked, b.DepartureLocation.String, b.ArrivalLocation.String)...), booked) {
+			about, ok = b, true
+		}
+	}
+	return about, ok
+}
+
+// onBooked reports whether no journey of a mail is dated and on a route that is
+// not booked: that is one more flight, if with no time. booked must be dated.
+func onBooked(mailed, booked []FlightLeg) bool {
+	if _, dated := legTime(booked[0].DepartureTime); !dated {
+		return false
+	}
+	return !slices.ContainsFunc(FlightJourneys(mailed), func(j []FlightLeg) bool {
+		from, to := j[0].DepartureAirport, j[len(j)-1].ArrivalAirport
+		_, dated := legTime(j[0].DepartureTime)
+		return dated && from != "" && to != "" && !slices.ContainsFunc(FlightJourneys(booked), func(was []FlightLeg) bool {
+			return slices.ContainsFunc(was, func(l FlightLeg) bool { return sameAirport(from, l.DepartureAirport) }) &&
+				slices.ContainsFunc(was, func(l FlightLeg) bool { return sameAirport(to, l.ArrivalAirport) })
+		})
+	})
+}
+
 // mergeUnreadable is mergeFlight where the legs of either side cannot be read
 // or put in order. A mail that repeats the booking's start or its first
 // flight is about it, and keeps the legs the booking has unless it lists more
 // than the one flight. With legs that can be read the number is not enough:
 // they would not have the mail's date.
-func mergeUnreadable(p ParsedBooking, booked, mailed []FlightLeg, bookedOK, sameStart bool) (flightMerge, bool) {
+func mergeUnreadable(existing dbgen.Booking, p ParsedBooking, booked, mailed []FlightLeg, bookedOK, sameStart bool) (flightMerge, bool) {
 	if !sameStart && (bookedOK || !sameNumber(mailed[0], booked[0])) {
 		return flightMerge{}, false
 	}
-	m := flightMerge{mail: p, repeats: true, same: true, all: true}
+	m := flightMerge{mail: p, repeats: true, same: true, all: true, older: p.issuedBefore(existing)}
+	if m.older {
+		m.mail = p.withoutWhatIsBooked(existing).withoutWhoIsBooked(existing)
+	}
+	m.mail.Title = ""
+	if len(booked) == 1 {
+		m.mail.Title = flightTitle([]FlightLeg{fillLeg(booked[0], mailed[0])})
+	}
 	was, now := len(FlightJourneys(booked)), len(FlightJourneys(mailed))
-	if len(mailed) < 2 || now < was || !inDepartureOrder(mailed) {
+	if m.older || len(mailed) < 2 || now < was || !inDepartureOrder(mailed) {
 		m.mail.Details, now = nil, was
 	} else {
 		if sameNumber(mailed[0], booked[0]) {
 			mailed[0] = fillLeg(mailed[0], booked[0])
 		}
 		m.mail.Details = withLegs(p.Details, mailed, false)
+		m.mail.Title = flightTitle(mailed)
+		if p.MailKind != mailItinerary {
+			m.mail.Details = withAirline(m.mail.Details, existing.DetailsJson)
+		}
 	}
 	for i := range min(was, now) {
 		m.became = append(m.became, i)
@@ -277,14 +426,11 @@ func replaceFlight(m flightMerge, legs []FlightLeg) (flightMerge, bool) {
 	if m.mail.ArrivalLocation == "" {
 		m.mail.ArrivalLocation = out[len(out)-1].ArrivalAirport
 	}
-	if m.mail.Title == "" {
-		m.mail.Title = JourneyTitle(out)
-	}
+	m.mail.Title = flightTitle(legs)
 	// For a mail that lists none too, or the booking would keep those it had.
 	m.mail.Details = withLegs(m.mail.Details, legs, false)
 	timesFromLegs(&m.mail)
 	_, ok := parseBookingTime(m.mail.StartTime, m.mail.Timezone)
-	dateWithoutTime(&m.mail)
 	return m, ok
 }
 
@@ -496,18 +642,27 @@ func sameNumber(a, b FlightLeg) bool {
 	if n == "" || m == "" || n == m {
 		return n != "" && n == m
 	}
-	split := func(n string) (airline, number string) {
-		if at := airlineNumber.FindStringSubmatch(n); at != nil {
-			return at[1], at[2]
-		}
-		if at := plainNumber.FindStringSubmatch(n); at != nil {
-			return "", at[1]
-		}
-		return n, ""
+	_, n1 := splitNumber(n)
+	_, n2 := splitNumber(m)
+	return n1 == n2 && n1 != "" && sameCarrier(a, b)
+}
+
+// sameCarrier reports whether nothing in the numbers of two flights says that
+// they are of two airlines.
+func sameCarrier(a, b FlightLeg) bool {
+	a1, _ := splitNumber(flightNumber(a))
+	a2, _ := splitNumber(flightNumber(b))
+	return a1 == a2 || a1 == "" || a2 == ""
+}
+
+func splitNumber(n string) (airline, number string) {
+	if at := airlineNumber.FindStringSubmatch(n); at != nil {
+		return at[1], at[2]
 	}
-	a1, n1 := split(n)
-	a2, n2 := split(m)
-	return n1 == n2 && n1 != "" && (a1 == a2 || a1 == "" || a2 == "")
+	if at := plainNumber.FindStringSubmatch(n); at != nil {
+		return "", at[1]
+	}
+	return n, ""
 }
 
 // compareDepartures orders two flights, by date alone where one has no more;
@@ -525,14 +680,14 @@ func compareDepartures(a, b FlightLeg) int {
 }
 
 // namesFlight reports whether anything a mail or a booking says of a flight
-// tells which flight it is: its number, both its ends, or one of them and when.
-// A receipt, a fee or a cancellation may say nothing but the code, and "Your
-// trip to Cancun" little more. A start alone is not enough, as such a mail's is
-// as often the day it was bought.
+// tells which flight it is: its number, both its ends, or one of them and the
+// time it leaves. A receipt, a fee or a cancellation may say nothing but the
+// code, and "Your trip to Cancun begins on 13 March" little more. A start alone
+// is not enough, as such a mail's is as often the day it was bought.
 func namesFlight(details []byte, from, to string, hasStart bool) bool {
 	legs, _, readable := flightAsLegs(details, from, to)
 	return !readable || slices.ContainsFunc(legs, func(l FlightLeg) bool {
-		return l.names() || strings.TrimSpace(l.DepartureTime) != "" || (hasStart && strings.TrimSpace(l.DepartureAirport+l.ArrivalAirport) != "")
+		return l.names() || hasTime(l.DepartureTime) || (hasStart && strings.TrimSpace(l.DepartureAirport+l.ArrivalAirport) != "")
 	})
 }
 
@@ -572,8 +727,13 @@ func bookingNamesFlight(b dbgen.Booking) bool {
 	return namesFlight(b.DetailsJson, b.DepartureLocation.String, b.ArrivalLocation.String, b.StartTime.Valid)
 }
 
+func (p ParsedBooking) numbersFlight() bool {
+	legs, _, _ := flightAsLegs(p.Details, "", "")
+	return slices.ContainsFunc(legs, func(l FlightLeg) bool { return flightNumber(l) != "" })
+}
+
 func (p ParsedBooking) namesFlight() bool {
-	return namesFlight(p.Details, p.DepartureLocation, p.ArrivalLocation, p.StartTime != "")
+	return namesFlight(p.Details, p.DepartureLocation, p.ArrivalLocation, hasTime(p.StartTime))
 }
 
 // sameDeparture reports whether two flights leave at one minute of one day.
@@ -581,6 +741,13 @@ func sameDeparture(a, b FlightLeg) bool {
 	at, ok1 := legTime(a.DepartureTime)
 	bt, ok2 := legTime(b.DepartureTime)
 	return ok1 && ok2 && at.Equal(bt)
+}
+
+// sameTimes reports whether two flights leave and arrive at the same times, or
+// neither says one.
+func sameTimes(a, b FlightLeg) bool {
+	arrival := func(l FlightLeg) FlightLeg { return FlightLeg{DepartureTime: l.ArrivalTime} }
+	return (a.DepartureTime == b.DepartureTime || sameDeparture(a, b)) && (a.ArrivalTime == b.ArrivalTime || sameDeparture(arrival(a), arrival(b)))
 }
 
 func daysApart(a, b FlightLeg) int {
@@ -602,18 +769,36 @@ func splitAs(legs []FlightLeg, like [][]FlightLeg) [][]FlightLeg {
 	return out
 }
 
-// bookedLegs is flightAsLegs for a booking, whose start is when a sole flight
+// lendStart gives the first of the flights a list has the start of the mail or
+// the booking it is in, which is when the first leaves, unless another of the
+// list may leave no later.
+func lendStart(legs []FlightLeg, at, zone string) bool {
+	first := legs[0]
+	first.DepartureTime, first.DepartureTimezone = at, zone
+	if _, ok := legTime(at); !ok || slices.ContainsFunc(legs[1:], func(l FlightLeg) bool {
+		_, dated := legTime(l.DepartureTime)
+		return dated && compareDepartures(first, l) >= 0
+	}) {
+		return false
+	}
+	legs[0] = first
+	return true
+}
+
+// bookedLegs is flightAsLegs for a booking, whose start is when a first flight
 // with no time of its own leaves: on the clock of its zone, or of loc.
 func bookedLegs(b dbgen.Booking, loc *time.Location) (legs []FlightLeg, listed, ok bool) {
 	legs, listed, ok = flightAsLegs(b.DetailsJson, b.DepartureLocation.String, b.ArrivalLocation.String)
-	if !b.StartTime.Valid || (listed && (len(legs) > 1 || hasTime(legs[0].DepartureTime))) {
+	if !b.StartTime.Valid || (listed && hasTime(legs[0].DepartureTime)) {
 		return legs, listed, ok
 	}
 	zone := cmp.Or(legs[0].DepartureTimezone, b.Timezone.String)
 	if own, zoned := LoadZone(zone); zoned {
-		loc, legs[0].DepartureTimezone = own, zone
+		loc = own
+	} else {
+		zone = legs[0].DepartureTimezone
 	}
-	legs[0].DepartureTime = b.StartTime.Time.In(loc).Format("2006-01-02T15:04:05")
+	lendStart(legs, b.StartTime.Time.In(loc).Format("2006-01-02T15:04:05"), zone)
 	return legs, listed, ok
 }
 
@@ -636,6 +821,9 @@ func flightAsLegs(details []byte, from, to string) (legs []FlightLeg, listed, ok
 			sorted := slices.Clone(legs)
 			slices.SortStableFunc(sorted, compareDepartures)
 			legs = sorted
+		}
+		if sameNumber(legs[0], leg) {
+			legs[0].Airline = cmp.Or(legs[0].Airline, leg.Airline)
 		}
 		return legs, true, true
 	}
@@ -671,8 +859,8 @@ func fillLeg(leg, was FlightLeg) FlightLeg {
 	if (leg.DepartureTime == was.DepartureTime || sameDeparture(leg, was)) && repeatsTime(leg.ArrivalTime, was.ArrivalTime) {
 		leg.ArrivalTime = was.ArrivalTime
 	}
-	keep(&leg.DepartureAirport, was.DepartureAirport)
-	keep(&leg.ArrivalAirport, was.ArrivalAirport)
+	leg.DepartureAirport = clearerAirport(leg.DepartureAirport, was.DepartureAirport)
+	leg.ArrivalAirport = clearerAirport(leg.ArrivalAirport, was.ArrivalAirport)
 	if !otherAirport(leg.DepartureAirport, was.DepartureAirport) {
 		keep(&leg.DepartureTimezone, was.DepartureTimezone)
 	}
@@ -686,6 +874,35 @@ func fillLeg(leg, was FlightLeg) FlightLeg {
 		}
 		keep(&leg.Airline, was.Airline)
 		keep(&leg.Cabin, was.Cabin)
+	}
+	return leg
+}
+
+// fillBlanks gives flights as booked what they have nothing of and an older
+// mail says, and changes no name they go by.
+func fillBlanks(booked, older []FlightLeg) []FlightLeg {
+	out := fillLegs(booked, older)
+	for i, b := range booked {
+		out[i].FlightNumber = cmp.Or(b.FlightNumber, out[i].FlightNumber)
+		out[i].DepartureAirport = cmp.Or(b.DepartureAirport, out[i].DepartureAirport)
+		out[i].ArrivalAirport = cmp.Or(b.ArrivalAirport, out[i].ArrivalAirport)
+	}
+	return out
+}
+
+// otherDate reports whether a mail's time is a date with no time of day, and
+// not that of the booked one.
+func otherDate(mailed, booked string) bool {
+	_, known := legTime(booked)
+	return known && onlyDate(mailed) && !repeatsTime(mailed, booked)
+}
+
+func dropOtherDate(leg, was FlightLeg) FlightLeg {
+	if otherDate(leg.DepartureTime, was.DepartureTime) {
+		leg.DepartureTime, leg.ArrivalTime = "", ""
+	}
+	if (repeatsTime(leg.DepartureTime, was.DepartureTime) || sameDeparture(leg, was)) && otherDate(leg.ArrivalTime, was.ArrivalTime) {
+		leg.ArrivalTime = ""
 	}
 	return leg
 }
@@ -740,6 +957,27 @@ func withLegs(details []byte, legs []FlightLeg, first bool) json.RawMessage {
 		return details
 	}
 	return out
+}
+
+// withFlight is the details of a flight that lists no legs, with its number,
+// airline and airports as leg has them.
+func withFlight(details []byte, leg FlightLeg) json.RawMessage {
+	names, err := json.Marshal(FlightLeg{FlightNumber: leg.FlightNumber, Airline: leg.Airline, DepartureAirport: leg.DepartureAirport, ArrivalAirport: leg.ArrivalAirport})
+	if err != nil {
+		return details
+	}
+	return overlay(details, names)
+}
+
+// withAirline is the details of a mail with the airline booked says, if any.
+func withAirline(details, booked []byte) json.RawMessage {
+	var was FlightLeg
+	_ = json.Unmarshal(booked, &was)
+	airline, err := json.Marshal(FlightLeg{Airline: was.Airline})
+	if err != nil {
+		return details
+	}
+	return overlay(details, airline)
 }
 
 // firstKey is the apart_key of a type's first booking under a code that a

@@ -19,8 +19,8 @@ RETURNING *;
 -- AUTHZ PREDICATE: semantic duplicate of the four other
 -- *ForOwnerOrEditor queries across bookings.sql + itinerary.sql.
 -- Keep in lockstep (#353 drift warning).
-INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone, apart_key)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, sqlc.arg(apart_key)
+INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone, apart_key, mail_issued_at)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, sqlc.arg(apart_key), sqlc.arg(mail_issued_at)
 WHERE $2::uuid IS NULL
    OR EXISTS (
      SELECT 1 FROM trips t
@@ -39,6 +39,7 @@ WHERE $2::uuid IS NULL
 RETURNING *;
 
 -- name: UpdateBooking :one
+-- Only for a person's own edit: it closes the booking to later mails.
 UPDATE bookings SET
   title = COALESCE(NULLIF(sqlc.arg(title), ''), title),
   type = COALESCE(NULLIF(sqlc.arg(type), ''), type),
@@ -53,6 +54,7 @@ UPDATE bookings SET
   price_cents = COALESCE(sqlc.arg(price_cents), price_cents),
   currency = COALESCE(NULLIF(sqlc.arg(currency), ''), currency),
   timezone = COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone),
+  edited_by_person = TRUE,
   updated_at = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
@@ -167,22 +169,16 @@ LIMIT 1;
 -- preserved when the new import omits a field (COALESCE pattern). new_times is
 -- for a flight that leaves at another time now: the start and end it had are
 -- not its, even where the import has none. apart_key goes with the code.
--- uncounted is for an import that does not use up the one change a booking
--- takes: it only repeats what is there, or is the first to say what it is.
 --
 -- The WHERE clause locks the merge to five invariants:
 --   id + user_id  — base ownership check;
 --   trip_id       — defense-in-depth so a future caller cannot merge a
 --                   booking from one trip into a booking on another even
 --                   if the SELECT phase is bypassed;
---   updated_at <= created_at + interval '1 second'  — preserves user
---                   edits. If the user has touched the booking via
---                   UpdateBooking after creation, updated_at moves and
---                   this predicate fails, the merge no-ops, the service
---                   returns the existing record unchanged. Stops a
---                   re-imported confirmation from silently clobbering a
---                   user's manual edits to title / address / details_json
---                   / etc.
+--   NOT edited_by_person — a person's edit (UpdateBooking) is never
+--                   overwritten: the merge no-ops and the service returns
+--                   the existing record unchanged. Mails may merge any
+--                   number of times until then;
 --   updated_at = seen  — the import was compared with the booking as it
 --                   was then; one changed since is compared again.
 --
@@ -211,27 +207,27 @@ UPDATE bookings SET
   details_json      = COALESCE(sqlc.arg(details_json), details_json),
   raw_source        = COALESCE(NULLIF(sqlc.arg(raw_source), ''), raw_source),
   apart_key         = CASE WHEN COALESCE(confirmation_code, '') = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code, '') THEN apart_key ELSE sqlc.arg(apart_key) END,
-  updated_at        = CASE WHEN sqlc.arg(uncounted)::boolean THEN updated_at + interval '1 microsecond' ELSE NOW() END
+  mail_issued_at    = GREATEST(mail_issued_at, sqlc.arg(mail_issued_at)),
+  updated_at        = NOW()
 WHERE id = sqlc.arg(id)
   AND user_id = sqlc.arg(user_id)
   AND trip_id = sqlc.arg(trip_id)
-  AND updated_at <= created_at + interval '1 second'
+  AND NOT edited_by_person
   AND updated_at = sqlc.arg(seen)
 RETURNING *;
 
 -- name: FillBooking :one
 -- What a mail that does not say what it is about may add to the booking that
 -- has its code: a price, or who and how many, that the booking does not have.
--- That changes nothing, so it needs no guard for the traveler's edits, and
--- updated_at moves by the least there is: enough for a MergeBooking that has
--- read the booking to look again, and not so much that none is let through.
+-- That changes nothing, so it needs no guard for the traveler's edits.
+-- updated_at moves so that a MergeBooking that has read the booking looks again.
 UPDATE bookings SET
   provider     = COALESCE(NULLIF(provider, ''), NULLIF(sqlc.arg(provider), '')),
   num_guests   = COALESCE(num_guests, sqlc.arg(num_guests)),
   currency     = CASE WHEN price_cents IS NULL AND sqlc.arg(price_cents)::bigint > 0 THEN COALESCE(NULLIF(sqlc.arg(currency), ''), currency) ELSE currency END,
   price_cents  = COALESCE(price_cents, NULLIF(sqlc.arg(price_cents)::bigint, 0)),
   details_json = sqlc.arg(details_json)::jsonb || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
-  updated_at   = updated_at + interval '1 microsecond'
+  updated_at   = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND trip_id = sqlc.arg(trip_id)
 RETURNING *;
 

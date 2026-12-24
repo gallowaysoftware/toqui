@@ -57,13 +57,17 @@ func matchItems(tr dbgen.Trip, b dbgen.Booking, parts []planItem, linked []dbgen
 		from, _, ok := titledRoute(item.Title.String)
 		return ok && part < len(journeys) && otherAirport(from, journeys[part][0].DepartureAirport)
 	}
+	// A title has an airport with its code or, as they are made now, without.
+	named := func(as, airport string) bool {
+		return sameAirport(as, airport) || sameAirport(as, withoutAirportCodes(airport))
+	}
 	pair(len(parts), func(item dbgen.ItineraryItem, part int) bool {
 		from, to, ok := titledRoute(item.Title.String)
-		if !ok || part >= len(journeys) || !sameAirport(from, journeys[part][0].DepartureAirport) {
+		if !ok || part >= len(journeys) || !named(from, journeys[part][0].DepartureAirport) {
 			return false
 		}
 		lands := journeys[part][len(journeys[part])-1].ArrivalAirport
-		return sameAirport(to, lands) || sameAirport(withoutNumbers(to), lands)
+		return named(to, lands) || named(withoutNumbers(to), lands)
 	})
 	pair(len(parts), func(item dbgen.ItineraryItem, part int) bool {
 		return item.StartTime.Valid && parts[part].start.Valid && item.StartTime.Time.Equal(parts[part].start.Time)

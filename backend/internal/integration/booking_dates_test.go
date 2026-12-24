@@ -39,7 +39,7 @@ import (
 // A round trip as one parser returned it: no top-level start time or zone,
 // only the legs carry them.
 const (
-	cancunFlight = `{"type":"flight","confirmation_code":"QX7RTM","provider":"Maple Air",
+	cancunFlight = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"QX7RTM","provider":"Maple Air",
 		"title":"Ottawa to Cancun round-trip flight",
 		"departure_location":"Ottawa (YOW)","arrival_location":"Cancun (CUN)",
 		"details":{"flight_number":"MA 451","legs":[
@@ -47,8 +47,8 @@ const (
 			{"flight_number":"MA 1812","departure_airport":"Toronto (YYZ)","arrival_airport":"Cancun (CUN)","departure_time":"2027-03-13T09:05:00","arrival_time":"2027-03-13T12:40:00","departure_timezone":"America/Toronto"},
 			{"flight_number":"MA 1813","departure_airport":"Cancun (CUN)","arrival_airport":"Toronto (YYZ)","departure_time":"2027-03-21T13:55:00","arrival_time":"2027-03-21T19:20:00","departure_timezone":"America/Cancun"},
 			{"flight_number":"MA 468","departure_airport":"Toronto (YYZ)","arrival_airport":"Ottawa (YOW)","departure_time":"2027-03-21T21:10:00","arrival_time":"2027-03-21T22:14:00","departure_timezone":"America/Toronto"}]}}`
-	cancunOutbound = "Ottawa to Cancun round-trip flight"
-	cancunReturn   = "Flight Cancun (CUN) → Ottawa (YOW) (MA 1813, MA 468)"
+	cancunOutbound = "Flight Ottawa → Cancun (MA 451, MA 1812)"
+	cancunReturn   = "Flight Cancun → Ottawa (MA 1813, MA 468)"
 
 	cancunResort = `{"type":"hotel","confirmation_code":"HTC-88204417","provider":"Hacienda Tres Ceibas",
 		"title":"Hacienda Tres Ceibas","start_time":"2027-03-13T15:00:00","end_time":"2027-03-21T11:00:00","timezone":"America/Cancun"}`
@@ -146,14 +146,10 @@ func deleteBooking(t *testing.T, env *TestEnv, userID uuid.UUID, bookingID strin
 	}
 }
 
-// repaste sends a confirmation again for the booking it merges into. A merge
-// is refused once the booking looks edited, a second after it was made.
+// repaste sends a confirmation again for the booking it merges into.
 func repaste(t *testing.T, env *TestEnv, userID, tripID uuid.UUID, parsedJSON string) {
 	t.Helper()
-	if _, err := env.Pool.Exec(context.Background(), "UPDATE bookings SET updated_at = created_at WHERE trip_id = $1", tripID); err != nil {
-		t.Fatalf("reset booking: %v", err)
-	}
-	if !pasteBooking(t, env, userID, tripID, parsedJSON).WasUpdated {
+	if pasteBooking(t, env, userID, tripID, parsedJSON).PreviousBookingId == "" {
 		t.Fatalf("the confirmation was not merged into the booking")
 	}
 }
@@ -1437,18 +1433,18 @@ func TestBookedItem_IsPlacedByItsBookingsOwnDate(t *testing.T) {
 
 	// 23:30 at -04:00 on 10 June is already the 11th in UTC, and nothing
 	// names a zone to read it in.
-	const lateDeparture = `{"type":"flight","confirmation_code":"OFF-1","provider":"Maple Air","title":"Toronto to Paris",
+	const lateDeparture = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"OFF-1","provider":"Maple Air","title":"Toronto to Paris",
 		"details":{"legs":[{"flight_number":"MA 880","departure_airport":"YYZ","arrival_airport":"CDG",
 			"departure_time":"2027-06-10T23:30:00-04:00","arrival_time":"2027-06-11T12:30:00+02:00"}]}}`
 	t.Run("a flight with an offset and no zone is on the day its ticket says", func(t *testing.T) {
 		tripID := newTrip(t, env, user.ID)
 		pasteBooking(t, env, user.ID, tripID, lateDeparture)
 		wantTripDates(t, env, tripID, "2027-06-10", "2027-06-11")
-		wantDays(t, env, tripID, map[string]int32{"Toronto to Paris": 1})
+		wantDays(t, env, tripID, map[string]int32{"Flight YYZ → CDG (MA 880)": 1})
 	})
 
 	// The return leaves Cancun at 23:30 on the 21st, the 22nd in UTC.
-	const lateReturn = `{"type":"flight","confirmation_code":"OFF-2","provider":"Maple Air","title":"Ottawa to Cancun and back",
+	const lateReturn = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"OFF-2","provider":"Maple Air","title":"Ottawa to Cancun and back",
 		"details":{"legs":[
 			{"flight_number":"MA 451","departure_airport":"YOW","arrival_airport":"CUN","departure_time":"2027-03-13T06:10:00","arrival_time":"2027-03-13T12:40:00","departure_timezone":"America/Toronto"},
 			{"flight_number":"MA 1813","departure_airport":"CUN","arrival_airport":"YOW","departure_time":"2027-03-21T23:30:00-05:00","arrival_time":"2027-03-22T05:14:00-04:00"}]}}`
@@ -1461,7 +1457,7 @@ func TestBookedItem_IsPlacedByItsBookingsOwnDate(t *testing.T) {
 			t.Fatalf("create trip: %v", err)
 		}
 		pasteBooking(t, env, user.ID, tr.ID, lateReturn)
-		const out, back = "Ottawa to Cancun and back", "Flight CUN → YOW (MA 1813)"
+		const out, back = "Flight YOW → CUN (MA 451)", "Flight CUN → YOW (MA 1813)"
 		wantDays(t, env, tr.ID, map[string]int32{out: 1, back: 9})
 
 		if _, err := handlers.NewTripHandler(tripSvc, nil, nil, queries).UpdateTrip(authCtx, connect.NewRequest(&toquiv1.UpdateTripRequest{
@@ -1472,7 +1468,7 @@ func TestBookedItem_IsPlacedByItsBookingsOwnDate(t *testing.T) {
 		wantDays(t, env, tr.ID, map[string]int32{out: 2, back: 10})
 	})
 
-	const oneWay = `{"type":"flight","confirmation_code":"QX7RTM","provider":"Maple Air",
+	const oneWay = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"QX7RTM","provider":"Maple Air",
 		"title":"Ottawa to Cancun round-trip flight",
 		"details":{"legs":[
 			{"flight_number":"MA 451","departure_airport":"Ottawa (YOW)","arrival_airport":"Toronto (YYZ)","departure_time":"2027-03-13T06:10:00","arrival_time":"2027-03-13T07:15:00","departure_timezone":"America/Toronto"},
@@ -1574,7 +1570,7 @@ func TestBookedItem_IsPlacedByItsBookingsOwnDate(t *testing.T) {
 	t.Run("nor does one refused because the person has edited the booking", func(t *testing.T) {
 		tripID := newTrip(t, env, user.ID)
 		pasteBooking(t, env, user.ID, tripID, cancunFlight)
-		if _, err := env.Pool.Exec(ctx, "UPDATE bookings SET updated_at = created_at + INTERVAL '1 hour' WHERE trip_id = $1", tripID); err != nil {
+		if _, err := env.Pool.Exec(ctx, "UPDATE bookings SET edited_by_person = TRUE WHERE trip_id = $1", tripID); err != nil {
 			t.Fatalf("edit booking: %v", err)
 		}
 		if _, err := env.Pool.Exec(ctx, "DELETE FROM itinerary_items WHERE trip_id = $1 AND title = $2", tripID, cancunOutbound); err != nil {
@@ -1597,24 +1593,24 @@ func TestBookedItem_IsPlacedByItsBookingsOwnDate(t *testing.T) {
 // roundTrip is a flight from Ottawa to Cancun and home by the dates of its
 // two directions; its item for the way home is homeward.
 func roundTrip(title, out, back string) string {
-	return fmt.Sprintf(`{"type":"flight","confirmation_code":"RT-1","provider":"Maple Air","title":%q,
+	return fmt.Sprintf(`{"type":"flight","mail_kind":"itinerary","confirmation_code":"RT-1","provider":"Maple Air","title":%q,
 		"start_time":"%[2]sT08:00:00","timezone":"America/Toronto","details":{"flight_number":"MA 1","legs":[
 		{"flight_number":"MA 1","departure_airport":"YOW","arrival_airport":"CUN","departure_time":"%[2]sT08:00:00","arrival_time":"%[2]sT12:00:00","departure_timezone":"America/Toronto"},
 		{"flight_number":"MA 2","departure_airport":"CUN","arrival_airport":"YOW","departure_time":"%[3]sT12:00:00","arrival_time":"%[3]sT17:00:00","departure_timezone":"America/Cancun"}]}}`, title, out, back)
 }
 
 const (
-	outbound = "Spring break flights"
+	outbound = "Flight YOW → CUN (MA 1)"
 	homeward = "Flight CUN → YOW (MA 2)"
 	// Mails about the way home alone, sent under the round trip's code.
-	homeWithLegs = `{"type":"flight","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
+	homeWithLegs = `{"type":"flight","mail_kind":"notice","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
 		"start_time":"2027-03-21T13:00:00","timezone":"America/Cancun","departure_location":"Cancun","details":{"flight_number":"MA 2","legs":[
 		{"flight_number":"MA 2","departure_airport":"Cancun (CUN)","arrival_airport":"YOW - Ottawa","departure_time":"2027-03-21T13:00:00","arrival_time":"2027-03-21T18:00:00","departure_timezone":"America/Cancun"}]}}`
-	homeNoLegs = `{"type":"flight","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
+	homeNoLegs = `{"type":"flight","mail_kind":"notice","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
 		"start_time":"2027-03-21T13:00:00","timezone":"America/Cancun","details":{"flight_number":"MA 2","departure_airport":"CUN","arrival_airport":"YOW"}}`
-	homeBare = `{"type":"flight","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
+	homeBare = `{"type":"flight","mail_kind":"notice","confirmation_code":"RT-1","provider":"Maple Air","title":"Check in for your flight home",
 		"start_time":"2027-03-21T13:00:00","timezone":"America/Cancun"}`
-	outNoLegs = `{"type":"flight","confirmation_code":"RT-1","provider":"Maple Air","title":"Spring break flights",
+	outNoLegs = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"RT-1","provider":"Maple Air","title":"Spring break flights",
 		"start_time":"2027-03-13T08:00:00","end_time":"2027-03-13T12:00:00-05:00","timezone":"America/Toronto",
 		"details":{"flight_number":"MA 1","departure_airport":"YOW","arrival_airport":"CUN"}}`
 )
@@ -1647,7 +1643,7 @@ func TestIngestBooking_AMailForALaterFlightLeavesTheOutbound(t *testing.T) {
 	env.CleanDB(t)
 	user := datesTestUser(t, dbgen.New(env.Pool), "parent")
 	const (
-		out  = "Spring break flights | 0 | 2027-03-13 | 1 | 03-13 13:00 | - | America/Toronto"
+		out  = outbound + " | 0 | 2027-03-13 | 1 | 03-13 13:00 | - | America/Toronto"
 		home = homeward + " | 1 | 2027-03-21 | 9 | 03-21 18:00 | - | America/Cancun"
 	)
 	for _, tc := range []struct {
@@ -1655,7 +1651,7 @@ func TestIngestBooking_AMailForALaterFlightLeavesTheOutbound(t *testing.T) {
 		first, second string
 		want          []string
 	}{
-		{"with legs", roundTrip(outbound, "2027-03-13", "2027-03-20"), homeWithLegs, []string{strings.Replace(home, "CUN → YOW", "Cancun (CUN) → YOW - Ottawa", 1), out}},
+		{"with legs", roundTrip(outbound, "2027-03-13", "2027-03-20"), homeWithLegs, []string{home, out}},
 		{"without legs", roundTrip(outbound, "2027-03-13", "2027-03-20"), homeNoLegs, []string{home, out}},
 		{"with a date and no more", roundTrip(outbound, "2027-03-13", "2027-03-21"), strings.Replace(homeBare, "T13:00", "T12:00", 1), []string{strings.Replace(home, "18:00", "17:00", 1), out}},
 		{"a mail for the way out, without legs", strings.ReplaceAll(roundTrip(outbound, "2027-03-13", "2027-03-21"), "T12:00:00\",\"arrival_time\":\"2027-03-21", "T13:00:00\",\"arrival_time\":\"2027-03-21"), outNoLegs, []string{home, out}},
@@ -2153,7 +2149,7 @@ func TestBookedItems_EveryAnswerShowsThemOnTheirBookingsDate(t *testing.T) {
 	authCtx := auth.ContextWithUserID(ctx, user.ID)
 
 	// No zone and no offset: its item has a day and no time.
-	const hop = `{"type":"flight","confirmation_code":"NZ-1","provider":"Aero Maya","title":"Cancun to Merida",
+	const hop = `{"type":"flight","mail_kind":"itinerary","confirmation_code":"NZ-1","provider":"Aero Maya","title":"Cancun to Merida",
 		"details":{"legs":[{"flight_number":"AM 12","departure_airport":"CUN","arrival_airport":"MID",
 			"departure_time":"2027-03-17T08:00:00","arrival_time":"2027-03-17T09:00:00"}]}}`
 	tripID := newTrip(t, env, user.ID)
@@ -2164,11 +2160,11 @@ func TestBookedItems_EveryAnswerShowsThemOnTheirBookingsDate(t *testing.T) {
 	wantTripDates(t, env, tripID, "2027-03-13", "2027-03-21")
 
 	want := map[string]string{
-		cancunOutbound:     "2027-03-13",
-		hotel:              "2027-03-14",
-		"Dinner cruise":    "2027-03-15",
-		"Cancun to Merida": "2027-03-17",
-		cancunReturn:       "2027-03-21",
+		cancunOutbound:             "2027-03-13",
+		hotel:                      "2027-03-14",
+		"Dinner cruise":            "2027-03-15",
+		"Flight CUN → MID (AM 12)": "2027-03-17",
+		cancunReturn:               "2027-03-21",
 	}
 	stored := map[string]string{}
 	zones := map[string]string{}
@@ -2364,7 +2360,7 @@ func TestMigration_TripDatesFromBookings_DownDropsWhatUpAdds(t *testing.T) {
 		return all
 	}
 	again := "INSERT INTO bookings (user_id, trip_id, type, title, confirmation_code) SELECT user_id, trip_id, type, title, confirmation_code FROM bookings WHERE confirmation_code = 'RT-1' LIMIT 1"
-	down, up := tripDatesMigrator(t)
+	down, up := migratorTo(t, 20261222000001)
 	down()
 	if n := added(); n != 0 {
 		t.Errorf("the down migration left %d of the columns it should drop", n)
@@ -2384,9 +2380,9 @@ func TestMigration_TripDatesFromBookings_DownDropsWhatUpAdds(t *testing.T) {
 	}
 }
 
-// tripDatesMigrator steps the database over the migration this file's columns
-// come from, and leaves it up whatever the test does.
-func tripDatesMigrator(t *testing.T) (down, up func()) {
+// migratorTo steps the database down to a migration and up again, and leaves it
+// up whatever the test does.
+func migratorTo(t *testing.T, before uint) (down, up func()) {
 	t.Helper()
 	m, err := migrate.New("file://../../db/migrations", os.Getenv("DATABASE_URL"))
 	if err != nil {
@@ -2400,7 +2396,6 @@ func tripDatesMigrator(t *testing.T) (down, up func()) {
 	})
 	down = func() {
 		t.Helper()
-		const before = 20261222000001
 		if err := m.Migrate(before); err != nil {
 			t.Fatalf("migrate down to %d: %v", before, err)
 		}
@@ -2442,12 +2437,27 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 		t.Helper()
 		pasteBooking(t, env, user.ID, tripID, mail)
 	}
+	const stored = "Spring break flights"
+	// called gives a flight and its first item the title of its mail, as they had
+	// before a flight was called what it is.
+	called := func(tripID uuid.UUID, mail string) {
+		t.Helper()
+		var m struct{ Type, Title string }
+		if err := json.Unmarshal([]byte(mail), &m); err != nil {
+			t.Fatal(err)
+		}
+		if m.Type == "flight" {
+			exec("UPDATE bookings SET title = $2 WHERE trip_id = $1", tripID, m.Title)
+			exec("UPDATE itinerary_items SET title = $2 WHERE trip_id = $1 AND booking_part = 0", tripID, m.Title)
+		}
+	}
 	// oldMerge merges a mail as it used to be: every field it has over the
 	// booking's, and no item touched.
 	oldMerge := func(tripID uuid.UUID, mail string) {
 		t.Helper()
 		alone := dated()
 		paste(alone, mail)
+		called(alone, mail)
 		exec(`UPDATE bookings b SET title = n.title, start_time = COALESCE(n.start_time, b.start_time), end_time = COALESCE(n.end_time, b.end_time),
 				timezone = COALESCE(n.timezone, b.timezone), details_json = COALESCE(n.details_json, b.details_json), updated_at = NOW() + INTERVAL '1 minute'
 			FROM bookings n WHERE b.trip_id = $1 AND n.trip_id = $2 AND n.confirmation_code = b.confirmation_code`, tripID, alone)
@@ -2463,7 +2473,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	tour := func(starts, zone string) string {
 		return fmt.Sprintf(`{"type":"activity","confirmation_code":"T-1","provider":"Ruins Co","title":"Ruins tour","start_time":%q,"timezone":%q}`, starts, zone)
 	}
-	trip20, trip21 := roundTrip(outbound, "2027-03-13", "2027-03-20"), roundTrip(outbound, "2027-03-13", "2027-03-21")
+	trip20, trip21 := roundTrip(stored, "2027-03-13", "2027-03-20"), roundTrip(stored, "2027-03-13", "2027-03-21")
 	// The start of the mail for the way home is then its item's to the minute.
 	homeOnTime := strings.ReplaceAll(homeWithLegs, "T13:00:00", "T12:00:00")
 	homeOnTimeNoLegs := strings.ReplaceAll(homeNoLegs, "T13:00:00", "T12:00:00")
@@ -2472,16 +2482,16 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	noZones := strings.NewReplacer(`,"departure_timezone":"America/Toronto"`, "", `,"departure_timezone":"America/Cancun"`, "").Replace(trip20)
 	threeCities := strings.Replace(trip20, `{"flight_number":"MA 2"`, `{"flight_number":"MA 7","departure_airport":"CUN","arrival_airport":"MEX","departure_time":"2027-03-16T12:00:00","arrival_time":"2027-03-16T14:00:00","departure_timezone":"America/Cancun"},{"flight_number":"MA 2"`, 1)
 	threeCities = strings.Replace(threeCities, `"MA 2","departure_airport":"CUN"`, `"MA 2","departure_airport":"MEX"`, 1)
-	otherNames := strings.NewReplacer(`"YOW"`, `"YOW - Ottawa"`, `"CUN"`, `"Cancun (CUN)"`).Replace(roundTrip(outbound, "2027-03-14", "2027-03-21"))
+	otherNames := strings.NewReplacer(`"YOW"`, `"YOW - Ottawa"`, `"CUN"`, `"Cancun (CUN)"`).Replace(roundTrip(stored, "2027-03-14", "2027-03-21"))
 	train := `{"type":"train","confirmation_code":"TR-1","provider":"Rail","title":"Night train","start_time":"2027-03-13T21:10:00-05:00"}`
 
 	const (
 		out    = outbound + " | 0 | 2027-03-13 | 1 | 03-13 13:00 | - | America/Toronto"
 		home20 = homeward + " | 1 | 2027-03-20 | 8 | 03-20 17:00 | - | America/Cancun"
 		home21 = homeward + " | 1 | 2027-03-21 | 9 | 03-21 17:00 | - | America/Cancun"
-		outOld = outbound + " | - | - | 1 | 03-13 13:00 | - | America/Toronto"
+		outOld = stored + " | - | - | 1 | 03-13 13:00 | - | America/Toronto"
 	)
-	onlyOut := []string{outbound + " 2027-03-13"}
+	onlyOut := []string{stored + " 2027-03-13"}
 	cases := []struct {
 		name string
 		// mail made the booking and its items; then is what happened since.
@@ -2494,6 +2504,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	}{
 		{"a round trip once", trip20, nil, onlyOut, trip20, []string{home20, out}},
 		{"an evening flight with an offset and no zone, moved to its day", evening, []func(uuid.UUID){
+			sql("UPDATE bookings SET timezone = NULL WHERE trip_id = $1"),
 			sql("UPDATE itinerary_items SET day_number = 1, timezone = NULL WHERE trip_id = $1 AND title = 'Spring break flights'"),
 		}, nil, evening, []string{home20, outbound + " | 0 | 2027-03-13 | 1 | 03-14 02:10 | - | America/Toronto"}},
 		{"the same with its item's zone known", evening, []func(uuid.UUID){
@@ -2512,7 +2523,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 			nil, homeOnTimeNoLegs, []string{home21, out}},
 		{"then a mail for the way home that took the legs away", trip21, []func(uuid.UUID){merged(homeOnTimeNoLegs)}, nil, homeOnTimeNoLegs,
 			[]string{homeward + " | 0 | 2027-03-21 | 9 | 03-21 17:00 | - | America/Cancun", outOld}},
-		{"both flights a day later", trip20, []func(uuid.UUID){merged(roundTrip(outbound, "2027-03-14", "2027-03-21"))}, nil, roundTrip(outbound, "2027-03-14", "2027-03-21"),
+		{"both flights a day later", trip20, []func(uuid.UUID){merged(roundTrip(stored, "2027-03-14", "2027-03-21"))}, nil, roundTrip(stored, "2027-03-14", "2027-03-21"),
 			[]string{home21, outbound + " | 0 | 2027-03-14 | 2 | 03-14 12:00 | - | America/Toronto"}},
 		{"flight numbers as numbers", strings.NewReplacer(`"MA 1"`, "1", `"MA 2"`, "2").Replace(trip20), nil, onlyOut,
 			strings.NewReplacer(`"MA 1"`, "1", `"MA 2"`, "2").Replace(trip20), []string{out}},
@@ -2520,7 +2531,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 			[]string{hotel + " | 0 | 2027-03-13 | 1 | 03-13 20:00 | 03-21 16:00 | America/Cancun"}},
 		{"legs with no zones", noZones, nil, onlyOut, noZones, []string{homeward + " | 1 | 2027-03-20 | 8 | - | - | -", out}},
 		{"a booking titled as a journey is", roundTrip("Flight YOW → CUN (MA 1)", "2027-03-13", "2027-03-20"), nil, nil, trip20,
-			[]string{home20, "Flight YOW → CUN (MA 1) | 0 | 2027-03-13 | 1 | 03-13 13:00 | - | America/Toronto"}},
+			[]string{home20, out}},
 		{"three cities", threeCities, nil, onlyOut, threeCities, []string{"Flight CUN → MEX (MA 7) | 1 | 2027-03-16 | 4 | 03-16 17:00 | - | America/Cancun",
 			"Flight MEX → YOW (MA 2) | 2 | 2027-03-20 | 8 | 03-20 17:00 | - | America/Cancun", out}},
 		{"airports named another way, a day later", trip20, []func(uuid.UUID){merged(otherNames)}, nil, otherNames,
@@ -2546,7 +2557,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 			[]string{homeward + " | - | - | 8 | 03-20 17:00 | - | America/Cancun", outbound + " | 0 | 2027-03-13 | 1 | 03-13 13:00 | 03-13 17:00 | America/Toronto"}},
 		{"a deleted outbound, both flights a day later", trip20, []func(uuid.UUID){
 			sql("DELETE FROM itinerary_items WHERE trip_id = $1 AND title = 'Spring break flights'"),
-			merged(roundTrip(outbound, "2027-03-14", "2027-03-21"))}, nil, roundTrip(outbound, "2027-03-14", "2027-03-21"), []string{home21}},
+			merged(roundTrip(stored, "2027-03-14", "2027-03-21"))}, nil, roundTrip(stored, "2027-03-14", "2027-03-21"), []string{home21}},
 		{"a tour corrected, and put on its day by hand", tour("2027-03-14T09:00:00", "America/Cancun"), []func(uuid.UUID){
 			merged(tour("2027-03-17T09:00:00", "America/Cancun")), sql("UPDATE itinerary_items SET day_number = 5 WHERE trip_id = $1"),
 		}, nil, tour("2027-03-17T09:00:00", "America/Cancun"), []string{"Ruins tour | 0 | 2027-03-17 | 5 | 03-17 14:00 | - | America/Cancun"}},
@@ -2581,6 +2592,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	for i, tc := range cases {
 		trips[i] = dated()
 		paste(trips[i], tc.mail)
+		called(trips[i], tc.mail)
 		for _, then := range tc.then {
 			then(trips[i])
 		}
@@ -2595,7 +2607,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 		var all []string
 		for _, table := range []string{"trips", "bookings", "itinerary_items"} {
 			var some []string
-			if err := env.Pool.QueryRow(ctx, `SELECT array_agg((to_jsonb(x) - 'dates_from_bookings' - 'booking_part' - 'booking_date')::text ORDER BY x.id) FROM `+table+` x`).Scan(&some); err != nil {
+			if err := env.Pool.QueryRow(ctx, `SELECT array_agg((to_jsonb(x) - 'dates_from_bookings' - 'booking_part' - 'booking_date' - 'edited_by_person')::text ORDER BY x.id) FROM `+table+` x`).Scan(&some); err != nil {
 				t.Fatalf("read %s: %v", table, err)
 			}
 			all = append(all, some...)
@@ -2614,7 +2626,7 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	// One step down and up for them all: Postgres never gives back the slot of
 	// a dropped column, and a table has 1600.
 	before := rows()
-	down, up := tripDatesMigrator(t)
+	down, up := migratorTo(t, 20261222000001)
 	down()
 	up()
 	if after := rows(); !slices.Equal(before, after) {
@@ -2635,15 +2647,31 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 	if got := filled(left); got != nil {
 		t.Errorf("an item of a booking on another trip was given %v", got)
 	}
+	// The way out has the title it was stored with until a mail changes it.
+	alike := func(lines []string) []string {
+		out := slices.Clone(lines)
+		for i := range out {
+			out[i] = strings.NewReplacer(stored, outbound, "Flight YOW - Ottawa → Cancun (MA 1)", outbound).Replace(out[i])
+		}
+		slices.Sort(out)
+		return out
+	}
 	for i, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := filled(trips[i]); !slices.Equal(got, tc.filled) {
 				t.Errorf("filled in %q, want %q", got, tc.filled)
 			}
+			check := func() {
+				t.Helper()
+				if got := alike(planLines(t, env, trips[i])); !slices.Equal(got, alike(tc.want)) {
+					t.Errorf("plan:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(tc.want, "\n  "))
+				}
+			}
 			pasteBooking(t, env, user.ID, trips[i], tc.again)
-			wantPlanLines(t, env, trips[i], tc.want...)
+			check()
+			exec("UPDATE bookings SET edited_by_person = FALSE WHERE trip_id = $1", trips[i])
 			repaste(t, env, user.ID, trips[i], tc.again)
-			wantPlanLines(t, env, trips[i], tc.want...)
+			check()
 		})
 	}
 }

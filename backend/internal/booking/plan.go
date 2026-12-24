@@ -44,6 +44,9 @@ func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 		end, ok := flightEndWithin(start.Time, b.EndTime.Time, start.Valid && b.EndTime.Valid && len(later) == 0)
 		first.end = pgtype.Timestamptz{Time: end, Valid: ok}
 	}
+	if len(later) > 0 && b.Title == flightTitle(FlightLegs(b)) {
+		first.title = flightTitle(FlightJourneys(FlightLegs(b))[0])
+	}
 	items := []planItem{first}
 	for _, j := range later {
 		// A split needs a readable departure, so departs is always set here.
@@ -152,7 +155,7 @@ func (w planBefore) became(part int) int {
 // the traveler gave it.
 func (w planBefore) titled(title string, part int) bool {
 	for old, was := range w.titles {
-		if w.became(old) == part && title == was {
+		if w.became(old) == part && (title == was || withoutAirportCodes(title) == was) {
 			return true
 		}
 	}

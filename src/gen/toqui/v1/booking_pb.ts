@@ -929,17 +929,17 @@ export type IngestBookingResponse = Message<"toqui.v1.IngestBookingResponse"> & 
   booking?: Booking | undefined;
 
   /**
-   * was_updated is true when an existing booking was merged rather than a
-   * new booking created. Clients can use this to show a "Booking updated"
-   * toast instead of "Booking added".
+   * was_updated is true when an existing booking says something else than it
+   * did. It is false for a new booking, and for one that the text changed
+   * nothing of. Clients can use this to show a "Booking updated" toast.
    *
    * @generated from field: bool was_updated = 3;
    */
   wasUpdated: boolean;
 
   /**
-   * previous_booking_id is the ID of the booking that was merged into.
-   * Equal to booking.id after a merge. Empty when was_updated is false.
+   * previous_booking_id is the ID of the existing booking that the text is
+   * about, changed or not. Equal to booking.id. Empty for a new booking.
    *
    * @generated from field: string previous_booking_id = 4;
    */

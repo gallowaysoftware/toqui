@@ -93,7 +93,7 @@ func Candidates(item Item) []Query {
 func departureAirport(item Item, b dbgen.Booking) string {
 	legs := booking.FlightLegs(b)
 	for _, journey := range booking.FlightJourneys(legs) {
-		if booking.JourneyTitle(journey) == item.Title {
+		if booking.IsJourneyTitle(item.Title, journey) {
 			return journey[0].DepartureAirport
 		}
 	}

@@ -53,6 +53,7 @@ func TestMatchItems(t *testing.T) {
 		{"one that has its part, the other deleted", round, 2, []dbgen.ItineraryItem{item("Beach flights", 0, 13)}, map[int]int{0: 0}, false},
 		{"a route before a start", round, 2, []dbgen.ItineraryItem{item("Flight CUN → YOW (MA 2)", none, 13), item("x", none, 20)}, map[int]int{0: 1, 1: 0}, false},
 		{"a route with a code in brackets and no numbers", round, 1, []dbgen.ItineraryItem{item("Flight Cancun (CUN) → Ottawa (YOW)", none, 0)}, map[int]int{1: 0}, false},
+		{"a route by its cities", flight(13, leg("Ottawa (YOW)", "Cancun (CUN)", 13)+","+leg("Cancun (CUN)", "Ottawa (YOW)", 20)), 1, []dbgen.ItineraryItem{item("Flight Cancun → Ottawa (MA 2)", none, 13)}, map[int]int{1: 0}, false},
 		{"a start", round, 2, []dbgen.ItineraryItem{item("Home", none, 20)}, map[int]int{1: 0}, false},
 		// The way home was given part 0 when the booking had nothing else.
 		{"a route over a part", round, 1, []dbgen.ItineraryItem{item("Flight CUN → YOW", 0, 20), item("Old name", none, 11)}, map[int]int{0: 1, 1: 0}, false},

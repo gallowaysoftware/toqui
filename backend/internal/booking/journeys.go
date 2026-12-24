@@ -3,6 +3,7 @@ package booking
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -130,20 +131,74 @@ func flightLegs(bookingType string, details []byte) []FlightLeg {
 	return d.Legs
 }
 
-// JourneyTitle names a journey by its end airports and flight numbers, e.g.
-// "Flight CUN → YYG (AC 1373, AC 632)".
+// JourneyTitle names a journey by its end airports, by their city alone where
+// that is given beside the code, and flight numbers, e.g. "Flight CUN → YYG
+// (AC 1373, AC 632)".
 func JourneyTitle(j []FlightLeg) string {
-	numbers := make([]string, 0, len(j))
-	for _, l := range j {
+	return routeTitle(j[0].DepartureAirport, j[len(j)-1].ArrivalAirport, j)
+}
+
+// IsJourneyTitle reports whether JourneyTitle gave a journey its title, now or
+// when it still left the codes in.
+func IsJourneyTitle(title string, j []FlightLeg) bool {
+	return withoutAirportCodes(title) == JourneyTitle(j)
+}
+
+func routeTitle(from, to string, legs []FlightLeg) string {
+	numbers := make([]string, 0, len(legs))
+	for _, l := range legs {
 		if l.FlightNumber != "" {
 			numbers = append(numbers, l.FlightNumber)
 		}
 	}
-	title := "Flight " + j[0].DepartureAirport + " → " + j[len(j)-1].ArrivalAirport
+	title := "Flight " + withoutAirportCodes(from) + " → " + withoutAirportCodes(to)
 	if len(numbers) > 0 {
 		title += " (" + strings.Join(numbers, ", ") + ")"
 	}
 	return title
+}
+
+// flightTitle names a booking after its flights: "Flight YOW → CUN and back
+// (AC 1, AC 2)", with every stop where it comes back through a third place, or
+// after its first journey where it does not end where it began. It is "" for a
+// flight with neither both airports nor a number.
+func flightTitle(legs []FlightLeg) string {
+	loops := func(legs []FlightLeg) bool {
+		return len(legs) > 1 && sameAirport(legs[0].DepartureAirport, legs[len(legs)-1].ArrivalAirport)
+	}
+	if !loops(legs) {
+		legs = FlightJourneys(legs)[0]
+	}
+	journeys := FlightJourneys(legs)
+	if loops(journeys[0]) {
+		// Nothing says where the way back begins.
+		journeys = journeys[:0]
+		for i := range legs {
+			journeys = append(journeys, legs[i:i+1])
+		}
+	}
+	from, to := journeys[0][0].DepartureAirport, journeys[0][len(journeys[0])-1].ArrivalAirport
+	if strings.TrimSpace(from) == "" || strings.TrimSpace(to) == "" {
+		if n := strings.TrimSpace(legs[0].FlightNumber); n != "" {
+			return "Flight " + n
+		}
+		return ""
+	}
+	stops := []string{from}
+	for _, j := range journeys {
+		for _, stop := range []string{j[0].DepartureAirport, j[len(j)-1].ArrivalAirport} {
+			if strings.TrimSpace(stop) != "" && !sameAirport(stop, stops[len(stops)-1]) {
+				stops = append(stops, stop)
+			}
+		}
+	}
+	third := func(stop string) bool { return !sameAirport(stop, from) && !sameAirport(stop, to) }
+	if slices.ContainsFunc(stops, third) {
+		to = strings.Join(stops[1:], " → ")
+	} else if loops(legs) {
+		to += " and back"
+	}
+	return routeTitle(from, to, legs)
 }
 
 // JourneyDeparture returns when a journey's first leg departs: the instant,
