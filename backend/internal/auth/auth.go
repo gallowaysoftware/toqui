@@ -153,12 +153,16 @@ type RefreshTokenResult struct {
 // If family is uuid.Nil, a new token family is started (initial login).
 // Otherwise, the token belongs to the given family (rotation).
 func (s *Service) GenerateRefreshToken(userID uuid.UUID, family uuid.UUID) (*RefreshTokenResult, error) {
-	jti := uuid.New().String()
 	if family == uuid.Nil {
 		family = uuid.New()
 	}
-	expiresAt := time.Now().Add(30 * 24 * time.Hour)
+	return s.SignRefreshToken(userID, family, uuid.New().String(), time.Now().Add(30*24*time.Hour))
+}
 
+// SignRefreshToken signs a refresh token with a given JTI. Called again for a
+// token already issued it yields that same token, which can be spent once
+// however many copies were signed.
+func (s *Service) SignRefreshToken(userID, family uuid.UUID, jti string, expiresAt time.Time) (*RefreshTokenResult, error) {
 	claims := jwt.MapClaims{
 		"sub":    userID.String(),
 		"exp":    expiresAt.Unix(),

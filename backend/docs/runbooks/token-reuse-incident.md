@@ -9,6 +9,8 @@ A refresh token from a previously-rotated family was presented again, triggering
 > whatever log aggregator you run (Loki / journalctl / `docker logs` /
 > CloudWatch). Substitute the obvious equivalents.
 
+A token presented again within 30 seconds of its rotation does not trip this path at once. It is answered with the family's one live token and logged as `auth.token_reuse_in_window` (a page reloaded mid-refresh, or tabs refreshing together). If that was a stolen copy, the thief and the owner now hold the same token, and the second of them to refresh with it trips this path, unless it comes within 30 seconds of the first. So look for an `auth.token_reuse_in_window` event in the same family before the reuse: it dates the theft better than the reuse does. On its own the event means little: ordinary use of several tabs produces these warnings.
+
 ## Symptoms
 
 - User report: "I got logged out on all my devices at the same time" or "I have to keep logging in."
@@ -25,7 +27,7 @@ A refresh token from a previously-rotated family was presented again, triggering
      'resource.type="cloud_run_revision" AND resource.labels.service_name="toqui-backend" AND jsonPayload.event="auth.token_reuse_detected"' \
      --project=toqui-prod --limit=50 --format=json --freshness=24h
    ```
-   Capture the `user_id`, `family_id`, `jti`, and `ip` fields from each event.
+   Capture the `user_id`, `family`, `jti`, and `ip` fields from each event.
 
 2. **Pull the user's recent refresh-token activity from Postgres.**
    ```bash
@@ -33,15 +35,17 @@ A refresh token from a previously-rotated family was presented again, triggering
    ```
    Then in psql:
    ```sql
-   SELECT jti, family_id, issued_at, revoked_at, last_used_at, last_used_ip, user_agent
+   SELECT jti, family, created_at, revoked, rotated_at, expires_at
    FROM refresh_tokens
    WHERE user_id = '<uuid>'
-   ORDER BY issued_at DESC
+   ORDER BY created_at DESC
    LIMIT 50;
    ```
+   `rotated_at` is when a token was exchanged; revoking a family clears it on every row. IPs are not in the table: take them from the family's `auth.token_reuse_detected` and `auth.token_reuse_in_window` events, and from the user's `auth.token_refresh` events, which carry `user_id` and `ip`. User agents are not recorded.
+
    What you're looking for:
-   - **Real attack signal**: tokens in the same `family_id` with `last_used_ip` from two different ASNs / countries within a short window. Two distinct user-agents on the family is also a real signal.
-   - **Benign signal**: same IP, same user-agent, two refresh attempts within a couple of seconds of each other (race between the app and a browser tab both refreshing on resume).
+   - **Real attack signal**: events for the same `family` with an `ip` from two different ASNs / countries within a short window.
+   - **Benign signal**: same IP, two refresh attempts within a couple of seconds of each other (race between the app and a browser tab both refreshing on resume).
 
 3. **Cross-reference with `auth.lockout` events.** If the same IP hit the AuthLimiter (5 failures / 15 min), an attacker is more likely than a benign race:
    ```bash
@@ -54,23 +58,29 @@ A refresh token from a previously-rotated family was presented again, triggering
 
 ## Mitigations
 
-1. **If benign (single IP, single UA, simultaneous refreshes — most common case)**:
+1. **If benign (single IP, simultaneous refreshes — most common case)**:
    - Reassure the user: their account is safe, the family revocation is the breach-response path doing its job.
    - Have them log back in via OAuth — a new family is issued and they're back to normal.
    - No further action needed unless this is recurring (in which case file a follow-up: the client likely has a refresh-token race condition worth fixing in `toqui/lib/auth.ts`).
 
-2. **If real attack suspected (multi-IP / multi-UA on the family, OAuth provider shows an unfamiliar device)**:
+2. **If real attack suspected (multi-IP on the family, OAuth provider shows an unfamiliar device)**:
    - Force a full re-auth: revoke ALL of the user's refresh tokens (not just the one family):
      ```sql
+     BEGIN;
+     -- The lock a refresh takes, so that none in progress adds a token after the update.
+     SELECT pg_advisory_xact_lock(hashtextextended(family::text, 0))
+     FROM (SELECT DISTINCT family FROM refresh_tokens WHERE user_id = '<uuid>') f;
      UPDATE refresh_tokens
-     SET revoked_at = now(), revoked_reason = 'incident-response'
-     WHERE user_id = '<uuid>' AND revoked_at IS NULL;
+     SET revoked = true, rotated_at = NULL
+     WHERE user_id = '<uuid>';
+     COMMIT;
      ```
+     Access tokens already issued keep working for up to an hour.
    - Tell the user (via `privacy@toqui.travel`) to:
      - Review their Google / Facebook / Apple account security and revoke any unfamiliar sessions.
      - Change their OAuth provider password.
      - Enable 2FA on the OAuth provider if not already on.
-   - Audit the user's account for unauthorized actions in the last 24h: trips created, bookings added, sharing toggled on, profile changes. Use `auth_audit_log` plus the relevant per-entity audit events (`trip.share`, `admin.*` if the user happened to be an admin).
+   - Audit the user's account for unauthorized actions in the last 24h: trips created, bookings added, sharing toggled on, profile changes. Use the `auth.*` audit events in the log plus the relevant per-entity audit events (`trip.share`, `admin.*` if the user happened to be an admin).
    - If there is evidence the attacker exfiltrated data via the in-app data export (`POST /auth/export-data`), file a personal-data-breach assessment per `dpa.astro` §7 (72-hour notification clock starts now).
 
 3. **If unsure**: treat as real until proven benign — the cost of a forced re-auth on a benign event is one extra OAuth click; the cost of dismissing a real attack is account takeover.
@@ -78,9 +88,8 @@ A refresh token from a previously-rotated family was presented again, triggering
 ## Reference
 
 - `internal/auth/` — refresh-token rotation, JTI/family logic, reuse-detection breach response.
-- `refresh_tokens` table — `jti`, `family_id`, `revoked_at`, `last_used_ip`, `last_used_ua`. Migrations in `db/migrations/`.
-- `internal/audit/` — emits `auth.token_reuse_detected`, `auth.token_refresh_denied`, `auth.lockout`.
-- `auth_audit_log` table — broader auth event history (login, refresh, logout, account_delete) for cross-referencing.
+- `refresh_tokens` table — `jti`, `family`, `created_at`, `revoked`, `rotated_at`, `expires_at`. Migrations in `db/migrations/`.
+- `internal/audit/` — emits `auth.token_reuse_detected`, `auth.token_reuse_in_window`, `auth.token_refresh_denied`, and the login, refresh, logout and account deletion events for cross-referencing. They go to the log only, not to a table.
 
 ## Postmortem
 
@@ -88,7 +97,7 @@ Capture in the incident issue (or in `docs/compliance/dsar-log.md` if it crosses
 
 - **User ID** (pseudonymized in any public writeup — use first 8 chars of the UUID).
 - **Verdict**: real attack vs. benign race vs. unknown.
-- **Evidence summary**: IPs / ASNs / UAs observed on the family, with timestamps.
+- **Evidence summary**: IPs / ASNs observed on the family, with timestamps.
 - **Containment actions**: which tokens revoked, when the user was notified, what they were asked to do.
 - **Outcome**: did the user confirm OAuth-side compromise? did 2FA get enabled?
 - **Pattern check**: how many `auth.token_reuse_detected` events have we seen in the last 30 days? Is this part of a wave?

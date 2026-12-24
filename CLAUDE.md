@@ -85,6 +85,7 @@ components/                   Shared UI components
   auth/
     AIDisclaimerGate.tsx      One-time AI disclaimer acknowledgement modal
     AuthShell.tsx             Frame of the sign-in, create-account, first-run and server-setup screens (dark name panel beside the form on wide screens), plus its error box, divider and switch line
+    SessionReturn.tsx         Takes a signed-out person from a page that needs a sign-in to `/`, and back afterwards
     OIDCSignInButton.tsx      "Sign in with {provider}" SSO button (mounted only when OIDC enabled)
   bookings/
     bookingKind.ts            The name and icon for a kind of booking
@@ -164,6 +165,7 @@ lib/                          Shared utilities
   authFetch.ts                Bearer-auth fetch wrapper for REST endpoints (checkout, referral)
   toolNames.ts                toolLetters() — a tool's name by its letters alone, since the server passes on the model's spelling
   chatSession.ts              The stored id of each chat session, kept per person and trip so a remount resumes it
+  sessionReturn.ts            The page to go to after signing in; also the list of pages that need a sign-in
   config.ts                   Runtime config (EXPO_PUBLIC_* env vars)
   hooks/
     useTrips.ts               Trip CRUD via ConnectRPC TripService
@@ -313,8 +315,9 @@ Generic OpenID Connect for self-hosters who front toqui with their own IdP (Auth
 **Shared (all flows):**
 
 - `TransportProvider` interceptor attaches `Authorization: Bearer <token>` to every ConnectRPC request.
-- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries. Only the server refusing the refresh token (`Unauthenticated`) ends the session; a network failure or a server fault leaves it as it was (though if the server did rotate the token and only its answer was lost, the next attempt presents a spent token and is refused). `refreshTokens()` shares one request among callers that ask at the same moment (the server takes a refresh token once), and drops an answer that arrives after a sign-out or another sign-in; one asked for while a sign-in or sign-out is still writing to the device waits for it, and they wait for a renewal's tokens still being stored.
+- On 401, interceptor calls `AuthService.RefreshToken`, stores new tokens, retries. Only the server refusing the refresh token (`Unauthenticated`) ends the session; a network failure or a server fault leaves it as it was. If the server rotated the token and only its answer was lost (a reload mid-renewal), the next attempt presents a spent token, which the server still answers for 30 seconds, with the same new token. `refreshTokens()` shares one request among callers that ask at the same moment, and on web takes a Web Lock so that tabs renew one at a time and a tab that waited usually uses the token another stored; it can still read the old one, as localStorage may lag between tabs, and then the server answers it with the same new token (skipped over plain http, where the API is absent, and after a 10 second wait). A tab that did not wait keeps a token another stored while its own answer was on the way. It drops an answer that arrives after a sign-out or another sign-in; one asked for while a sign-in or sign-out is still writing to the device waits for it, and they wait for a renewal's tokens still being stored.
 - Logout clears stored tokens, the TanStack Query cache and every saved offline trip copy. So does every other way the person signed in can change: a refused refresh, a sign-in or a refresh that comes back as someone else, and on web a sign-out or sign-in in another tab (a `storage` listener in `AuthProvider`). Per-person data read through TanStack Query needs no user in its key for that reason.
+- `SessionReturn` (root layout) sends someone signed out to `/` to sign in, and on to the page afterwards. It acts when a session ends without this tab asking for it (a refused refresh, or a sign-out in another tab: `useAuth().endedUserId`, which also makes `/` say so), and whenever a `/trips/` page is opened signed out. The page is kept for the person whose session ended, or for anyone if nobody was signed in, and not at all after someone signs out here themselves. `lib/sessionReturn.ts` lists the pages that need a sign-in and follows a stored path only if it is one of them: add new signed-in routes there. Invitations are not among them; they have a signed-out view.
 - State a screen keeps for itself is not covered by that: a tab screen stays mounted through a sign-out. `useChat` drops its conversation when the person signed in changes or signs out; anything else holding one person's data in component state must do the same.
 - `TransportProvider` updates the token its interceptor reads in a layout effect, so it is current before any screen's effect starts a request.
 - The offline bundle's JSON is pinned by `backend/internal/handlers/testdata/bundle.json`: the Go test checks the server still writes it, and `lib/offline/__tests__/savedTrip.test.ts` checks the app still reads it. Change the bundle with `go test ./internal/handlers -run Bundle -update`, then bring `savedTrip.ts` along.

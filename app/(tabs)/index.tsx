@@ -18,6 +18,7 @@ import { StartTripCard } from "@/components/trips/StartTripCard";
 import { TemplateBrowser } from "@/components/trips/TemplateBrowser";
 import { TripCard } from "@/components/trips/TripCard";
 import { Button } from "@/components/ui/Button";
+import { Notice } from "@/components/ui/Notice";
 import { Text } from "@/components/ui/Text";
 import { useAuth } from "@/lib/auth";
 import { needsServerSetup } from "@/lib/config";
@@ -32,7 +33,7 @@ import { localToday, nextTrip, orderTrips } from "@/lib/tripDates";
 
 export default function TripsScreen() {
   const { t } = useTranslation();
-  const { accessToken, user, isLoading: authLoading } = useAuth();
+  const { accessToken, user, endedUserId, isLoading: authLoading } = useAuth();
   const router = useRouter();
   const { signIn, isReady: authReady } = useGoogleAuth();
   const queryClient = useQueryClient();
@@ -92,6 +93,13 @@ export default function TripsScreen() {
           { paddingTop: insets.top + space.xl },
         ]}
       >
+        {endedUserId !== null ? (
+          <Notice
+            tone="warning"
+            message={t("home.signedOut")}
+            testID="signed-out-notice"
+          />
+        ) : null}
         <Plane color={colors.accent} size={48} style={styles.signInIcon} />
         <Text style={[styles.signInTitle, { color: colors.accent }]}>
           {t("common.appName")}
