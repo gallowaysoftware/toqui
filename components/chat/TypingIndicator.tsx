@@ -4,16 +4,16 @@ import { useTranslation } from "react-i18next";
 import { Text } from "@/components/ui/Text";
 import { fonts, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
+import { toolLetters } from "@/lib/toolNames";
 
 interface TypingIndicatorProps {
   toolName?: string | null;
 }
 
 // What the assistant is doing, by the name of the tool the server reports.
-// The server passes on the model's spelling (createItineraryItems, web-search), so names are matched by their letters.
 const WORK: Record<string, string> = {
   create_itinerary_items: "plan",
-  reorder_itinerary_items: "plan",
+  move_itinerary_items: "plan",
   delete_itinerary_items: "plan",
   create_trip: "trip",
   update_trip: "trip",
@@ -26,9 +26,8 @@ const WORK: Record<string, string> = {
   suggest_expert: "expert",
 };
 
-const letters = (name: string) => name.toLowerCase().replace(/[^a-z]/g, "");
 const WORK_BY_LETTERS = new Map(
-  Object.entries(WORK).map(([tool, work]) => [letters(tool), work]),
+  Object.entries(WORK).map(([tool, work]) => [toolLetters(tool), work]),
 );
 
 function PulsingDot({ color, delay }: { color: string; delay: number }) {
@@ -63,7 +62,7 @@ export function TypingIndicator({ toolName }: TypingIndicatorProps) {
   const { t } = useTranslation();
   const { colors } = useTheme();
   const label = toolName
-    ? t(`chat.working.${WORK_BY_LETTERS.get(letters(toolName)) ?? "other"}`)
+    ? t(`chat.working.${WORK_BY_LETTERS.get(toolLetters(toolName)) ?? "other"}`)
     : t("chat.working.thinking");
 
   return (

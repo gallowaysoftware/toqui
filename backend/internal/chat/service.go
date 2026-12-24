@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -499,6 +500,30 @@ func itinerarySettled(calls []ai.ToolCall, results []ai.ToolResult) bool {
 	return false
 }
 
+// planEdited reports whether a move or a delete in this turn changed the plan
+// or found every item it named already in place. One that was refused, or had
+// nothing to act on, did not.
+func planEdited(calls []ai.ToolCall, results []ai.ToolResult) bool {
+	for i, tc := range calls {
+		if i >= len(results) {
+			break
+		}
+		canon := tools.CanonicalToolName(tc.Name)
+		if !strings.Contains(canon, "moveitinerary") && !strings.Contains(canon, "deleteitinerary") {
+			continue
+		}
+		var out struct {
+			Moved     int               `json:"moved_count"`
+			Removed   int               `json:"removed_count"`
+			Unchanged []json.RawMessage `json:"unchanged"`
+		}
+		if json.Unmarshal([]byte(results[i].Content), &out) == nil && (out.Moved > 0 || out.Removed > 0 || len(out.Unchanged) > 0) {
+			return true
+		}
+	}
+	return false
+}
+
 // processEventsWithToolLoop handles the AI stream and implements the tool call
 // continuation loop. When the AI stops for tool use, tool results are sent back
 // and the AI continues generating. This loops until the AI produces a final
@@ -530,6 +555,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var expertRetried bool      // suggest_expert claimed but not called
 	var emptyStreamRetried bool // provider returned no events
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
+	var planChanged bool        // likewise a move or a delete that changed the plan (planEdited)
 
 	complete := func(passages []string, modelCalls int) string {
 		text := replyText(passages)
@@ -627,6 +653,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			if itinerarySettled(toolCalls, toolResults) {
 				itineraryDone = true
 			}
+			if planEdited(toolCalls, toolResults) {
+				planChanged = true
+			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
 			// and rebuild the system prompt so the expert answers in the same
@@ -723,6 +752,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		if itinerarySettled(toolCalls, toolResults) {
 			itineraryDone = true
 		}
+		if planEdited(toolCalls, toolResults) {
+			planChanged = true
+		}
 		calledSuggestExpert := calledTool(toolCalls, "expert")
 
 		// Find the most recent user message in the request so we can detect
@@ -771,12 +803,22 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// Either trigger fires a retry (up to 2 per turn with escalating
 		// tone). The retry message names the tool explicitly so the AI
 		// can't talk its way out of calling it.
+		//
+		// After a move or a delete that changed the plan, a reply rightly says
+		// what the plan now has, and the request need not have been for new
+		// items: re-prompted, the model saved copies of what it had moved. Only
+		// a claim to have added or saved something is still held against it.
+		//
 		// A viewer is offered no create tool: re-prompting for it could only
 		// get the call written out as text.
 		_, canCreateItems := extraTools["create_itinerary_items"]
 		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone {
 			triggered := ""
 			switch {
+			case planChanged:
+				if impliesItemsAdded(responseText) {
+					triggered = "added_after_plan_change"
+				}
 			case impliesItineraryCreation(responseText):
 				triggered = "past_tense_claim"
 			case userRequestsItineraryCreation(latestUserMsg):
@@ -804,6 +846,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				nudge := "(Automated follow-up: you described an itinerary but did not actually call create_itinerary_items. Please call it now — pass the exact items you just described as a structured list. Do not reply with text; just call the tool.)"
 				if fabricationRetries >= 2 {
 					nudge = "(Automated follow-up: IMPORTANT — please call create_itinerary_items now with all the items you described. Output ONLY the tool call, no text.)"
+				}
+				if planChanged {
+					nudge = "(Automated follow-up: you said you added or saved something, but create_itinerary_items was not called, so nothing new is on the plan. If you meant new items, call it now with those items only. What you moved is already on the plan: do not add it again. If there was nothing new, call no tool and say again what you changed, without saying you added or saved anything.)"
 				}
 				// Only append the user nudge — NOT the assistant response.
 				// Gemini 3 enforces strict turn ordering (user → model → user)
@@ -977,47 +1022,54 @@ type toolRun struct {
 	result string
 }
 
+// itemCount is a result field that holds how many items a call changed, and
+// the word for what it did to them.
+type itemCount struct{ key, verb string }
+
 // toolWorkKinds says how each tool's work reads in a closing note. fragment is
-// matched against tools.CanonicalToolName; countKey names the result field
-// that holds how many items a call changed.
+// matched against tools.CanonicalToolName. The count keys are the plan tools'
+// own (internal/handlers): a move that replaces what a day held reports both.
 var toolWorkKinds = []struct {
-	fragment, label, countKey, verb string
+	fragment, label string
+	counts          []itemCount
 }{
-	{"createitinerary", "Adding plan items", "newly_created_count", "added"},
-	{"deleteitinerary", "Removing plan items", "deleted_count", "removed"},
-	{"reorderitinerary", "Moving plan items", "moved_count", "moved"},
-	{"createtrip", "Creating the trip", "", ""},
-	{"updatetrip", "Updating the trip details", "", ""},
-	{"selecttrip", "Opening the trip", "", ""},
-	{"expert", "Bringing in a specialist", "", ""},
-	{"websearch", "Searching the web", "", ""},
-	{"placelookup", "Looking up places", "", ""},
-	{"nearbyplaces", "Finding places nearby", "", ""},
-	{"weather", "Checking the weather", "", ""},
-	{"currency", "Converting currency", "", ""},
+	{"createitinerary", "Adding plan items", []itemCount{{"newly_created_count", "added"}}},
+	{"deleteitinerary", "Removing plan items", []itemCount{{"removed_count", "removed"}}},
+	{"moveitinerary", "Moving plan items", []itemCount{{"moved_count", "moved"}, {"removed_count", "removed"}}},
+	{"createtrip", "Creating the trip", nil},
+	{"updatetrip", "Updating the trip details", nil},
+	{"selecttrip", "Opening the trip", nil},
+	{"expert", "Bringing in a specialist", nil},
+	{"websearch", "Searching the web", nil},
+	{"placelookup", "Looking up places", nil},
+	{"nearbyplaces", "Finding places nearby", nil},
+	{"weather", "Checking the weather", nil},
+	{"currency", "Converting currency", nil},
 }
 
 // closingNote lists, per tool in the order first used, how often it ran and
 // how many items its results say were added, removed or moved.
 func closingNote(lead string, work []toolRun) string {
 	type tally struct {
-		label, verb          string
-		calls, failed, items int
+		label         string
+		counts        []itemCount
+		items         map[string]int
+		calls, failed int
 	}
 	var order []string
 	tallies := make(map[string]*tally)
 	for _, run := range work {
-		label, countKey, verb := strings.ReplaceAll(run.name, "_", " "), "", ""
+		label, counts := strings.ReplaceAll(run.name, "_", " "), []itemCount(nil)
 		canon := tools.CanonicalToolName(run.name)
 		for _, kind := range toolWorkKinds {
 			if strings.Contains(canon, kind.fragment) {
-				label, countKey, verb = kind.label, kind.countKey, kind.verb
+				label, counts = kind.label, kind.counts
 				break
 			}
 		}
 		t, ok := tallies[label]
 		if !ok {
-			t = &tally{label: label, verb: verb}
+			t = &tally{label: label, counts: counts, items: make(map[string]int)}
 			tallies[label] = t
 			order = append(order, label)
 		}
@@ -1029,9 +1081,11 @@ func closingNote(lead string, work []toolRun) string {
 		if e, ok := result["error"]; ok && string(e) != "null" {
 			t.failed++
 		}
-		var n int
-		if countKey != "" && json.Unmarshal(result[countKey], &n) == nil {
-			t.items += n
+		for _, c := range counts {
+			var n int
+			if json.Unmarshal(result[c.key], &n) == nil {
+				t.items[c.verb] += n
+			}
 		}
 	}
 
@@ -1045,11 +1099,17 @@ func closingNote(lead string, work []toolRun) string {
 	for _, label := range order {
 		t := tallies[label]
 		b.WriteString("\n- " + t.label + ": ")
+		var did []string
+		for _, c := range t.counts {
+			if n := t.items[c.verb]; n > 0 {
+				did = append(did, fmt.Sprintf("%d %s", n, c.verb))
+			}
+		}
 		switch {
-		case t.verb != "" && t.items > 0:
-			fmt.Fprintf(&b, "%d %s", t.items, t.verb)
-		case t.verb != "":
-			b.WriteString("none " + t.verb)
+		case len(did) > 0:
+			b.WriteString(strings.Join(did, ", "))
+		case len(t.counts) > 0:
+			b.WriteString("none " + t.counts[0].verb)
 		case t.failed == t.calls:
 			b.WriteString("did not go through")
 		default:
@@ -1058,7 +1118,7 @@ func closingNote(lead string, work []toolRun) string {
 		if t.calls > 1 {
 			fmt.Fprintf(&b, ", in %d calls", t.calls)
 		}
-		if t.failed > 0 && (t.verb != "" || t.failed < t.calls) {
+		if t.failed > 0 && (len(t.counts) > 0 || t.failed < t.calls) {
 			fmt.Fprintf(&b, " (%d failed)", t.failed)
 		}
 	}
@@ -1361,8 +1421,38 @@ func (s *Service) processOneTurn(ctx context.Context, eventCh <-chan ai.Event, e
 // positives (which harmlessly nudge the AI to actually call the tool) over
 // false negatives (which leak "hallucinated success" to the user).
 func impliesItineraryCreation(text string) bool {
-	lower := strings.ToLower(text)
-	for _, phrase := range []string{
+	return impliesItemsAdded(text) || holdsAny(text, []string{
+		// "updated" claims
+		"updated your itinerary",
+		"updated the itinerary with",
+
+		// Generic "your itinerary now has/includes" assertions
+		"your itinerary now has",
+		"your itinerary now includes",
+		"your itinerary now contains",
+		"your trip plan now has",
+		"your trip plan now includes",
+
+		// Where the items are now (Run 5 R-02/R-11 phrasings)
+		"now in your itinerary",
+		"now on your itinerary",
+		"officially in your itinerary",
+		"officially on your itinerary",
+		"officially part of your",
+		"properly in your itinerary",
+		"locked in for your trip",
+		"locked into your itinerary",
+		"locked into your trip",
+	})
+}
+
+var addedNothing = regexp.MustCompile(`(?i)\b(?:added|saved) nothing\b|\bnothing (?:\w+ )?(?:was|were|is|has been) (?:added|saved)\b`)
+
+// impliesItemsAdded is the part of impliesItineraryCreation that says items
+// were added, saved or built. The rest says what the itinerary holds or that
+// it was updated, which a move or a delete makes true as well.
+func impliesItemsAdded(text string) bool {
+	return holdsAny(addedNothing.ReplaceAllString(text, ""), []string{
 		// Explicit past-tense "added" claims
 		"added to your itinerary",
 		"added to the itinerary",
@@ -1375,8 +1465,6 @@ func impliesItineraryCreation(text string) bool {
 		"has been added to your itinerary",
 		"already been added to your itinerary",
 		"now added to your itinerary",
-		"now in your itinerary",
-		"now on your itinerary",
 
 		// "saved" variants
 		"saved to your itinerary",
@@ -1386,16 +1474,8 @@ func impliesItineraryCreation(text string) bool {
 		"saved these to your itinerary",
 		"saved it to your itinerary",
 
-		// "officially" / "properly" framing (Run 5 R-02/R-11 phrasings)
 		"officially added to your",
-		"officially in your itinerary",
-		"officially on your itinerary",
-		"officially part of your",
 		"properly added to your",
-		"properly in your itinerary",
-		"locked in for your trip",
-		"locked into your itinerary",
-		"locked into your trip",
 
 		// "created" / "built" claims
 		"created your itinerary",
@@ -1408,23 +1488,12 @@ func impliesItineraryCreation(text string) bool {
 		"i've added them",
 		"i've added these",
 		"i've added those",
+	})
+}
 
-		// "updated" claims
-		"updated your itinerary",
-		"updated the itinerary with",
-
-		// Generic "your itinerary now has/includes" assertions
-		"your itinerary now has",
-		"your itinerary now includes",
-		"your itinerary now contains",
-		"your trip plan now has",
-		"your trip plan now includes",
-	} {
-		if strings.Contains(lower, phrase) {
-			return true
-		}
-	}
-	return false
+func holdsAny(text string, phrases []string) bool {
+	lower := strings.ReplaceAll(strings.ToLower(text), "’", "'")
+	return slices.ContainsFunc(phrases, func(phrase string) bool { return strings.Contains(lower, phrase) })
 }
 
 // userRequestsItineraryCreation returns true when the user's most recent

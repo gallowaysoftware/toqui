@@ -696,12 +696,13 @@ func (h *ChatHandler) ItineraryUpdate(ctx context.Context, userID, tripID uuid.U
 }
 
 // BuildPlanningAndCompanionTools returns the write tools available in
-// planning and companion mode: create/delete/reorder itinerary items and
-// the owner-only update_trip tool.
+// planning and companion mode: the plan tools (create_itinerary_items,
+// delete_itinerary_items and move_itinerary_items) and the owner-only
+// update_trip tool.
 //
 // Gating rules (#263):
-//   - Owners get create, delete, reorder, AND update_trip.
-//   - Editor collaborators (isEditor=true) get create, delete, reorder.
+//   - Owners get the plan tools AND update_trip.
+//   - Editor collaborators (isEditor=true) get the plan tools.
 //     update_trip is owner-only — editors cannot change title, description,
 //     status, or destinations.
 //   - Viewers and outsiders (isEditor=false, non-owner) get nothing.
@@ -712,11 +713,7 @@ func (h *ChatHandler) ItineraryUpdate(ctx context.Context, userID, tripID uuid.U
 // version of this code accepted a caller-computed isOwner bool; #263
 // showed that any caller which conflated "can edit" (owner OR editor)
 // with "is owner" silently granted editors update_trip, so the decision
-// is now centralised here. Owner status wins over editor status — if a
-// caller ever passes isEditor=true for a row the user also owns, we
-// clear it defensively to avoid routing the delete tool through the
-// editor-authz path (which is a no-op for owners but is not the intended
-// execution path).
+// is now centralised here.
 //
 // In companion mode, the write tools are wrapped in CompanionGate so they
 // only fire when the user explicitly asks to modify the itinerary (Run
@@ -734,34 +731,32 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 	onTripUpdated func(tripID, title, description string, countries []string),
 ) []tools.Tool {
 	isOwner := tripOwnerID == userID
-	if isOwner {
-		isEditor = false
-	}
 
 	var out []tools.Tool
 
-	var createTool tools.Tool = NewCreateItineraryTool(h.tripSvc, tripID, userID, onItineraryCreated).
-		WithLocator(h.locator)
+	turn := &planTurn{}
+	createTool := NewCreateItineraryTool(h.tripSvc, tripID, userID, func(items []dbgen.ItineraryItem) {
+		turn.created(items)
+		if onItineraryCreated != nil {
+			onItineraryCreated(items)
+		}
+	}).WithLocator(h.locator)
 
-	deleteToolBase := NewDeleteItineraryTool(h.tripSvc, tripID, userID, func(deletedIDs []string) {
-		slog.Info("itinerary items deleted via chat", "count", len(deletedIDs), "trip_id", tripID)
-	})
-	if isEditor {
-		deleteToolBase = deleteToolBase.WithCollaboratorEdit()
-	}
-	var deleteTool tools.Tool = deleteToolBase
+	deleteTool := NewDeleteItineraryTool(h.tripSvc, tripID, userID)
+	moveTool := NewMoveItineraryTool(h.tripSvc, tripID, userID)
+	deleteTool.turn, moveTool.turn = turn, turn
 
-	var reorderTool tools.Tool = NewReorderItineraryTool(h.tripSvc, tripID, userID)
+	planTools := []tools.Tool{createTool, deleteTool, moveTool}
 
 	if mode == "companion" && h.aiProvider != nil {
 		getUserMsg := func() string { return userMessage }
-		createTool = NewCompanionGate(createTool, h.aiProvider, getUserMsg)
-		deleteTool = NewCompanionGate(deleteTool, h.aiProvider, getUserMsg)
-		reorderTool = NewCompanionGate(reorderTool, h.aiProvider, getUserMsg)
+		for i, tool := range planTools {
+			planTools[i] = NewCompanionGate(tool, h.aiProvider, getUserMsg)
+		}
 	}
 
 	if isOwner || isEditor {
-		out = append(out, createTool, deleteTool, reorderTool)
+		out = append(out, planTools...)
 	}
 
 	if isOwner {
@@ -934,6 +929,71 @@ func bookingLegs(b dbgen.Booking) string {
 
 const viewOnlyContext = "\n\nVIEW-ONLY ACCESS: The person you are talking to is a viewer on this trip. They can read the plan but cannot change it — only the trip's owner or an editor can. You have NO tools for adding, removing, moving, or editing itinerary items or trip details in this conversation, so NEVER attempt such a tool call and NEVER write one out as text. If they ask you to change the plan, tell them in one sentence that they have view-only access and that the trip's owner or an editor can make the change, then help in text: answer questions about the plan and offer suggestions they can pass on."
 
+// planEditingHead and planEditingContext name the tools that change what is
+// already on the plan. A viewer is given none of them, so a viewer's context
+// leaves them out. A plan with nothing on it has no listing to point at.
+func planEditingHead(listed bool) string {
+	if listed {
+		return "\n\nCHANGING WHAT IS ON THE PLAN: every item in the existing itinerary above starts with its ref in square brackets."
+	}
+	return "\n\nCHANGING WHAT IS ON THE PLAN: nothing is on the plan yet. Every item you add gets a ref, which the tool's answer shows in square brackets in front of it."
+}
+
+const planEditingContext = " To remove items call delete_itinerary_items with their refs, or with days to clear whole days. To move anything call move_itinerary_items: with items for single items, or with from_day for everything on a day or a run of days, in one call however many items that is. Its existing argument says what happens to what the destination day already holds: it stays unless the traveler asks otherwise, it swaps back when they ask to swap or flip days (one call does both ways), and it is removed when they ask to drop or replace what was there. NEVER delete and re-create an item to move it. Each of these tools answers with plan_now, the days it touched as they are stored afterwards: when you tell the traveler what changed, say what plan_now shows and nothing else. Refs are for tool calls only; never show a ref to the traveler."
+
+// planCurrent heads the itinerary listing. A long conversation holds older
+// states of the plan, in its replies and tool results, and the plan is also
+// edited outside the chat.
+const planCurrent = "This is the plan as it is stored right now. It overrides anything said about the plan earlier in this conversation, including earlier tool results: if they differ, this list is right."
+
+// maxContextItems is how many items the listing shows: enough for a 12-day
+// trip at 5 a day.
+const maxContextItems = 60
+
+// withRefs puts each item's ref in front of it, for someone who is given the
+// tools that take one.
+func planListing(items []dbgen.ItineraryItem, start *time.Time, withRefs bool) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\nExisting itinerary (%d items). %s", len(items), planCurrent)
+	if withRefs {
+		sb.WriteString(" Each item starts with its ref in square brackets.")
+	}
+	sb.WriteString("\n")
+
+	var refs map[uuid.UUID]string
+	if withRefs {
+		refs = planRefs(items)
+	}
+	shown, day, position := 0, -1, 0
+	for _, item := range items {
+		if shown == maxContextItems {
+			fmt.Fprintf(&sb, "  ... (%d more items not shown)\n", len(items)-shown)
+			break
+		}
+		if d := planItemDay(item); d != day || shown == 0 {
+			day, position = d, 0
+			switch {
+			case day > 0 && start != nil:
+				fmt.Fprintf(&sb, "  Day %d (%s):\n", day, tripDayLabel(*start, day))
+			default:
+				fmt.Fprintf(&sb, "  %s:\n", planDayName(day))
+			}
+		}
+		position++
+		shown++
+		label := planItemLabel(item, refs[item.ID])
+		if item.EstimatedCostCents.Valid {
+			cur := "USD"
+			if item.CostCurrency.Valid && item.CostCurrency.String != "" {
+				cur = item.CostCurrency.String
+			}
+			label += fmt.Sprintf(" (%s%.2f)", currencySymbol(cur), float64(item.EstimatedCostCents.Int64)/100)
+		}
+		fmt.Fprintf(&sb, "    %d. %s\n", position, label)
+	}
+	return sb.String()
+}
+
 // buildTripContext returns system prompt context for planning/companion mode:
 // the trip's metadata so the AI knows what it's helping with.
 func buildTripContext(today, title, description, destinationCountry string, destinationCountries []string, startDate, endDate pgtype.Date, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string, role trip.Role) string {
@@ -1012,61 +1072,8 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 		fmt.Fprintf(&sb, "- Collaborators: %d people on this trip\n", collaboratorCount+1) // +1 for the owner
 	}
 
-	// Itinerary summary (capped at 20 items)
 	if len(itineraryItems) > 0 {
-		sb.WriteString("\nExisting itinerary")
-		// Group items by day number
-		dayItems := make(map[int32][]dbgen.ItineraryItem)
-		var dayNums []int32
-		for _, item := range itineraryItems {
-			day := int32(0)
-			if item.DayNumber.Valid {
-				day = item.DayNumber.Int32
-			}
-			if _, exists := dayItems[day]; !exists {
-				dayNums = append(dayNums, day)
-			}
-			dayItems[day] = append(dayItems[day], item)
-		}
-		fmt.Fprintf(&sb, " (%d items):\n", len(itineraryItems))
-		// Show up to 60 items (enough for a 12-day trip at 5 items/day).
-		// Uses a compact one-line-per-day format to minimize token usage
-		// while giving the AI full visibility of the itinerary.
-		const maxContextItems = 60
-		itemCount := 0
-		for _, day := range dayNums {
-			items := dayItems[day]
-			if day > 0 && start != nil {
-				fmt.Fprintf(&sb, "  Day %d (%s):", day, tripDayLabel(*start, int(day)))
-			} else if day > 0 {
-				fmt.Fprintf(&sb, "  Day %d:", day)
-			} else {
-				sb.WriteString("  Unscheduled:")
-			}
-			titles := make([]string, 0, len(items))
-			for _, item := range items {
-				if itemCount >= maxContextItems {
-					break
-				}
-				if item.Title.Valid && item.Title.String != "" {
-					label := sanitizeForPrompt(item.Title.String, 80)
-					if item.EstimatedCostCents.Valid {
-						cur := "USD"
-						if item.CostCurrency.Valid && item.CostCurrency.String != "" {
-							cur = item.CostCurrency.String
-						}
-						label += fmt.Sprintf(" (%s%.2f)", currencySymbol(cur), float64(item.EstimatedCostCents.Int64)/100)
-					}
-					titles = append(titles, label)
-				}
-				itemCount++
-			}
-			fmt.Fprintf(&sb, " %s\n", strings.Join(titles, ", "))
-			if itemCount >= maxContextItems {
-				sb.WriteString("  ... (more items not shown)\n")
-				break
-			}
-		}
+		sb.WriteString(planListing(itineraryItems, start, !readOnly))
 	}
 
 	// Bookings summary (rich detail so AI can answer questions about bookings)
@@ -1162,10 +1169,14 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	if readOnly {
 		sb.WriteString(viewOnlyContext)
 	} else if strings.EqualFold(status, "active") {
-		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items or delete_itinerary_items when the user EXPLICITLY asks to add or remove something from their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
+		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items, delete_itinerary_items or move_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap or reorder something on their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\", \"move the hike to day 7\", \"swap day 2 and day 7\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
 	} else {
 		sb.WriteString("\n\nITINERARY TOOL USAGE: ALWAYS use the create_itinerary_items tool when you suggest specific activities, meals, sightseeing, or experiences for the trip. If you mention a concrete place or activity the traveler should do, save it to the itinerary — don't just describe it in prose. The user expects items to appear in their itinerary view. Only skip the tool for abstract questions about transport logistics, safety, budgets, or general destination info where no specific activity is being recommended.")
 		sb.WriteString("\nCRITICAL: NEVER describe an itinerary plan in text without also calling create_itinerary_items to save it. If you mention specific activities, restaurants, or attractions for specific days, you MUST create itinerary items for them. The user's itinerary is only useful if it's saved — text descriptions alone are not visible in their trip plan.")
+	}
+	if !readOnly {
+		sb.WriteString(planEditingHead(len(itineraryItems) > 0))
+		sb.WriteString(planEditingContext)
 	}
 	return sb.String()
 }

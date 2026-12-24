@@ -162,6 +162,7 @@ lib/                          Shared utilities
   oidc-auth.ts                useOIDCAuth() hook — generic OIDC/SSO (Authelia et al.) via issuer discovery
   passkeys.ts                 Browser half of the WebAuthn ceremonies (web only)
   authFetch.ts                Bearer-auth fetch wrapper for REST endpoints (checkout, referral)
+  toolNames.ts                toolLetters() — a tool's name by its letters alone, since the server passes on the model's spelling
   chatSession.ts              The stored id of each chat session, kept per person and trip so a remount resumes it
   config.ts                   Runtime config (EXPO_PUBLIC_* env vars)
   hooks/

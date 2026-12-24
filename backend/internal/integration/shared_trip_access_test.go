@@ -495,7 +495,7 @@ func TestChat_AnotherMembersSessionIsNotFound(t *testing.T) {
 	}
 }
 
-var tripWriteTools = []string{"create_itinerary_items", "delete_itinerary_items", "reorder_itinerary_items", "update_trip"}
+var tripWriteTools = []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "update_trip"}
 
 // A viewer who asks for a change gets one plain reply. Nothing in their
 // prompt names a tool that changes the trip, under the default persona or an
@@ -585,7 +585,7 @@ func TestChat_EditorKeepsTheWriteToolsAndTheirRules(t *testing.T) {
 			t.Errorf("the editor's system prompt lacks %q", want)
 		}
 	}
-	for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "reorder_itinerary_items"} {
+	for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items"} {
 		if !slices.Contains(offered, tool) {
 			t.Errorf("an editor was not offered %s", tool)
 		}
@@ -637,9 +637,9 @@ func TestChat_StoresTheSessionUnderTheTripsOwnID(t *testing.T) {
 	}
 }
 
-func reorderTurn(id, args string) []ai.Event {
+func moveTurn(id, args string) []ai.Event {
 	return []ai.Event{
-		{Type: ai.EventToolCall, Tool: &ai.ToolCall{ID: id, Name: "reorder_itinerary_items", Arguments: args}},
+		{Type: ai.EventToolCall, Tool: &ai.ToolCall{ID: id, Name: "move_itinerary_items", Arguments: args}},
 		{Type: ai.EventDone, StopReason: "tool_use"},
 	}
 }
@@ -650,13 +650,13 @@ func (e *accessEnv) dayOf(itemID uuid.UUID) int {
 }
 
 // An editor's chat moves an item, as the ReorderItineraryItem RPC does for
-// them; an id the trip does not have is named as not found.
+// them; a ref the trip does not have is named as no such item.
 func TestChat_EditorMovesAnItemThroughTheTool(t *testing.T) {
 	e := newAccessEnv(t)
-	elsewhere := uuid.New()
+	ref := e.colosseum.ID.String()[:8]
 	provider := &recordingAIProvider{turns: [][]ai.Event{
-		reorderTurn("call_move", fmt.Sprintf(`{"moves":[{"item_id":%q,"target_day":2,"target_position":1}]}`, e.colosseum.ID)),
-		reorderTurn("call_unknown", fmt.Sprintf(`{"moves":[{"item_id":%q,"target_day":3,"target_position":1}]}`, elsewhere)),
+		moveTurn("call_move", fmt.Sprintf(`{"items":[%q],"to_day":2}`, ref)),
+		moveTurn("call_unknown", `{"items":["0badc0de"],"to_day":3}`),
 		textTurn("The Colosseum is on day 2 now."),
 	}}
 	client := e.chatClient(provider)
@@ -673,16 +673,19 @@ func TestChat_EditorMovesAnItemThroughTheTool(t *testing.T) {
 		t.Errorf("the Colosseum is on day %d, want 2", day)
 	}
 	env := &TestEnv{Pool: e.pool}
-	if moved := toolResultOf(t, env, "call_move"); !strings.Contains(moved, `\"moved_count\":1`) || strings.Contains(moved, "no rows") {
-		t.Errorf("the editor's move answered %s", moved)
+	moved := toolResultOf(t, env, "call_move")
+	for _, want := range []string{`\"moved_count\":1`, `\"from\":\"Day 1\"`, `\"to\":\"Day 2\"`, "[" + ref + "] Colosseum"} {
+		if !strings.Contains(moved, want) {
+			t.Errorf("the editor's move answered %s, want %s in it", moved, want)
+		}
 	}
 	unknown := toolResultOf(t, env, "call_unknown")
-	if !strings.Contains(unknown, "item not found") || !strings.Contains(unknown, elsewhere.String()) {
-		t.Errorf("an unknown item answered %s, want \"item not found\" naming %s", unknown, elsewhere)
+	if !strings.Contains(unknown, "no such item") || !strings.Contains(unknown, "0badc0de") || !strings.Contains(unknown, "NOTHING WAS MOVED") {
+		t.Errorf("an unknown ref answered %s, want \"no such item\" naming 0badc0de", unknown)
 	}
 	for _, leak := range []string{"no rows", "result set", "failed to move item"} {
-		if strings.Contains(unknown, leak) {
-			t.Errorf("an unknown item's answer carries %q: %s", leak, unknown)
+		if strings.Contains(moved+unknown, leak) {
+			t.Errorf("a move's answer carries %q: %s %s", leak, moved, unknown)
 		}
 	}
 }

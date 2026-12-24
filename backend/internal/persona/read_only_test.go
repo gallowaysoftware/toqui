@@ -24,11 +24,11 @@ func TestSystemPrompt_ForOwnersAndEditorsIsPinned(t *testing.T) {
 	want := map[string]string{
 		"toqui/":           "ccd3ede984cae81f201fa8fa2af757298728a8a6b0f0af2b5c5e9e45e710734a",
 		"toqui/selection":  "e3755fd3f19a17f6d3d14c1697bad9d4258ab000eea5fd06dba996b74ea419a9",
-		"toqui/planning":   "14ce0d064cc477538d78bc0b7bbb7423497391636e0c32e872a9d48bade773d3",
+		"toqui/planning":   "97be05bd7f2e96ebec0aa8d602877d318821a6c9d70aea16bc149a5c88b7b450",
 		"toqui/companion":  "0dac1fa2dc7e49c5efd5000949a8b2c928e2cd09e32a19843fbdd5e0081fbc0d",
 		"expert/":          "35d1215334ab07a36deb982c74637dada42216f9df6490d36571e3650e595183",
 		"expert/selection": "89e52ef8677aba056a1af96784dfc3f135cbefc586261648c51e952b542215e0",
-		"expert/planning":  "dcb89dbafbdd4f37e21a84dd3960aa8f0f332eef3d54ae36f15d6e93e00058ab",
+		"expert/planning":  "19a91cc153ecf708432399bf1f954454e751b433d0666cca38b08e43f20aeff1",
 		"expert/companion": "2178f9d27ee87d5d1c6320eb885f8913058b8f3bdb43e1ae8b350770d75438d7",
 	}
 	for name, p := range toquiAndExpert(t) {
@@ -45,7 +45,7 @@ func TestSystemPrompt_ForAViewerNamesNoToolThatChangesTheTrip(t *testing.T) {
 	for name, p := range toquiAndExpert(t) {
 		for _, mode := range []string{"planning", "companion"} {
 			got := p.SystemPrompt(mode, true)
-			for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "reorder_itinerary_items", "update_trip"} {
+			for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "update_trip"} {
 				if strings.Contains(got, tool) {
 					t.Errorf("%s/%s: a viewer's prompt names %s", name, mode, tool)
 				}

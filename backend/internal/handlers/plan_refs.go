@@ -1,0 +1,413 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
+	"github.com/gallowaysoftware/toqui/backend/internal/trip"
+)
+
+// planRefLen is how many hex digits of an item's id the model is shown, and
+// the fewest it may send back. Eight is the id's first group: short enough to
+// copy, and two items of one trip share it in about one trip of 60 items in
+// two million.
+const planRefLen = 8
+
+const planNowTouched = `plan_now in this result is how the days this call touched are stored now: for the rest of this turn it replaces what the "Existing itinerary" list in your instructions shows for those days, which is the plan as it was before. Tell the traveler only what plan_now shows.`
+
+const planNowWhole = `plan_now in this result is the whole plan as it is stored now: for the rest of this turn it replaces the "Existing itinerary" list in your instructions. Take refs from plan_now.`
+
+const bookedStay = `A whole-day change does not take an item that belongs to a booking; to move or remove one, name it by its ref.`
+
+const placedStay = `Clearing a day does not take what was put on it earlier in this same turn; to remove one of those as well, name it by its ref.`
+
+// planTurn is what the plan tools of one chat turn have put on a day so far:
+// the items created, and the items moved from another day. A day cleared
+// later in the turn keeps them, because "put X on day 7 and drop what was
+// there" reaches the tools in either order.
+type planTurn struct {
+	mu     sync.Mutex
+	placed []uuid.UUID
+}
+
+func (p *planTurn) created(items []dbgen.ItineraryItem) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, it := range items {
+		p.placed = append(p.placed, it.ID)
+	}
+}
+
+func (p *planTurn) moved(moved []trip.MovedItem) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range moved {
+		if m.FromDay != planItemDay(m.Item) {
+			p.placed = append(p.placed, m.Item.ID)
+		}
+	}
+}
+
+func (p *planTurn) placedSoFar() []uuid.UUID {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.placed)
+}
+
+// Every method answers trip.ErrNotOwnerOrEditor to a caller who is not the
+// trip's owner or an accepted editor at the moment of the call: the tools are
+// built when a turn starts, and access can end before they run.
+type planEditor interface {
+	GetItineraryForOwnerOrEditor(ctx context.Context, callerID, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
+	MoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, targetDay, targetPos int, displaced trip.Displaced) (*trip.PlanEdit, error)
+	MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced trip.Displaced) (*trip.PlanEdit, error)
+	RemoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, days []int, keep []uuid.UUID) (*trip.PlanEdit, error)
+}
+
+func planItemHex(id uuid.UUID) string {
+	return hex.EncodeToString(id[:])
+}
+
+// planRefs gives each item its ref: the first planRefLen hex digits of its
+// id, or as many more as tell it from every other item given.
+func planRefs(items []dbgen.ItineraryItem) map[uuid.UUID]string {
+	refs := make(map[uuid.UUID]string, len(items))
+	for n := planRefLen; n <= 2*len(uuid.UUID{}) && len(refs) < len(items); n++ {
+		shared := make(map[string]int)
+		for _, it := range items {
+			if _, done := refs[it.ID]; !done {
+				shared[planItemHex(it.ID)[:n]]++
+			}
+		}
+		for _, it := range items {
+			if _, done := refs[it.ID]; done {
+				continue
+			}
+			if prefix := planItemHex(it.ID)[:n]; shared[prefix] == 1 {
+				refs[it.ID] = prefix
+			}
+		}
+	}
+	return refs
+}
+
+// refDigits is token as the hex digits an id is matched by, or "" when it
+// cannot be a ref. Fewer than planRefLen digits name nothing, so that a word
+// that happens to be hex ("cafe") is never an item.
+func refDigits(token string) string {
+	digits := strings.ToLower(strings.ReplaceAll(token, "-", ""))
+	if len(digits) < planRefLen {
+		return ""
+	}
+	if _, err := hex.DecodeString(digits + strings.Repeat("0", len(digits)%2)); err != nil {
+		return ""
+	}
+	return digits
+}
+
+func itemsWithRef(items []dbgen.ItineraryItem, digits string) []dbgen.ItineraryItem {
+	if digits == "" {
+		return nil
+	}
+	var matched []dbgen.ItineraryItem
+	for _, it := range items {
+		if strings.HasPrefix(planItemHex(it.ID), digits) {
+			matched = append(matched, it)
+		}
+	}
+	return matched
+}
+
+var refToken = regexp.MustCompile(`[0-9A-Za-z]+`)
+
+// holdsRef reports whether any word of text is the ref of an item. A dash
+// ends a word: two refs can be joined by one.
+func holdsRef(items []dbgen.ItineraryItem, text string) bool {
+	return slices.ContainsFunc(refToken.FindAllString(text, -1), func(token string) bool {
+		return len(itemsWithRef(items, refDigits(token))) > 0
+	})
+}
+
+var refEntry = regexp.MustCompile(`(?s)^(?:\[\s*([0-9A-Za-z-]+)\s*\]|([0-9A-Za-z-]+))(.*)$`)
+
+// resolvePlanRef returns the items whose id starts with the ref in entry. An
+// entry is the ref, with or without its brackets, and after it nothing or the
+// item's own title. Whatever else follows may name another item, and acting
+// on the first alone could delete that one, in a move that removes what a day
+// holds; so the entry resolves to nothing, and crowded reports that it did
+// hold a ref.
+func resolvePlanRef(items []dbgen.ItineraryItem, entry string) (matched []dbgen.ItineraryItem, crowded bool) {
+	entry = strings.TrimSpace(entry)
+	if parts := refEntry.FindStringSubmatch(entry); parts != nil {
+		rest := sanitizeForPrompt(parts[3], 0)
+		for _, it := range itemsWithRef(items, refDigits(parts[1]+parts[2])) {
+			if rest == "" || rest == strings.TrimSpace(planTitle(it)) || rest == sanitizeForPrompt(it.Title.String, 0) {
+				matched = append(matched, it)
+			}
+		}
+	}
+	return matched, len(matched) == 0 && holdsRef(items, entry)
+}
+
+// A ref that names no item, or more than one, is left out and explained in
+// problems.
+func resolvePlanRefs(items []dbgen.ItineraryItem, refs []string) (ids []uuid.UUID, problems []string) {
+	shown := planRefs(items)
+	for _, ref := range refs {
+		matched, crowded := resolvePlanRef(items, ref)
+		switch {
+		case crowded:
+			problems = append(problems, fmt.Sprintf("%q holds more than a ref, so nothing was done with it: send the refs alone in items, as a list with one ref in each entry", sanitizeForPrompt(ref, 80)))
+		case len(matched) == 0:
+			problems = append(problems, fmt.Sprintf("no such item: nothing on this trip has the ref %q", sanitizeForPrompt(ref, 80)))
+		case len(matched) == 1:
+			ids = append(ids, matched[0].ID)
+		default:
+			candidates := make([]string, len(matched))
+			for i, it := range matched {
+				candidates[i] = fmt.Sprintf("%s on %s", planItemLabel(it, shown[it.ID]), planDayName(planItemDay(it)))
+			}
+			problems = append(problems, fmt.Sprintf("the ref %q matches %d items, so nothing was done with it: %s. Send the full ref of the one you mean", sanitizeForPrompt(ref, 80), len(matched), strings.Join(candidates, "; ")))
+		}
+	}
+	return ids, problems
+}
+
+func planItemDay(it dbgen.ItineraryItem) int {
+	if !it.DayNumber.Valid {
+		return 0
+	}
+	return int(it.DayNumber.Int32)
+}
+
+func planDayName(day int) string {
+	if day < 1 {
+		return "Unscheduled"
+	}
+	return fmt.Sprintf("Day %d", day)
+}
+
+// planTitleLen caps a stored title shown to the model: it is the traveler's
+// text, up to 512 characters with line breaks.
+const planTitleLen = 80
+
+func planTitle(it dbgen.ItineraryItem) string {
+	if title := sanitizeForPrompt(it.Title.String, planTitleLen); title != "" {
+		return title
+	}
+	return "(untitled)"
+}
+
+// planItemLabel is an item as the model is shown it, in its instructions and
+// in tool results alike. An empty ref leaves the ref out, for a viewer.
+func planItemLabel(it dbgen.ItineraryItem, ref string) string {
+	label := planTitle(it)
+	if ref != "" {
+		label = "[" + ref + "] " + label
+	}
+	if it.BookingID.Valid {
+		label += " (booked)"
+	}
+	return label
+}
+
+// planDay is one day of the plan as a tool result shows it. An item's
+// position in the day is its place in Items. Day 0 holds the items with no
+// day.
+type planDay struct {
+	Day         int      `json:"day"`
+	Unscheduled bool     `json:"unscheduled,omitempty"`
+	Date        string   `json:"date,omitempty"`
+	Items       []string `json:"items"`
+}
+
+// A day with nothing on it is listed empty.
+func planDaysNow(plan []dbgen.ItineraryItem, start pgtype.Date, days []int) []planDay {
+	refs := planRefs(plan)
+	out := make([]planDay, 0, len(days))
+	for _, day := range days {
+		d := planDay{Day: day, Unscheduled: day < 1, Items: []string{}}
+		if start.Valid && day >= 1 {
+			d.Date = tripDayLabel(start.Time, day)
+		}
+		for _, it := range plan {
+			if planItemDay(it) == day {
+				d.Items = append(d.Items, planItemLabel(it, refs[it.ID]))
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func planWholeNow(plan []dbgen.ItineraryItem, start pgtype.Date, also ...int) []planDay {
+	days := slices.Clone(also)
+	for _, it := range plan {
+		if day := planItemDay(it); !slices.Contains(days, day) {
+			days = append(days, day)
+		}
+	}
+	slices.Sort(days)
+	return planDaysNow(plan, start, days)
+}
+
+func planItemEntry(it dbgen.ItineraryItem, ref string) map[string]any {
+	entry := map[string]any{"ref": ref, "title": planTitle(it)}
+	if it.BookingID.Valid {
+		entry["booked"] = true
+	}
+	return entry
+}
+
+func planNowNote(whole bool) string {
+	if whole {
+		return planNowWhole
+	}
+	return planNowTouched
+}
+
+// plan_now is the days the change touched or, with whole, every day.
+func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
+	refs := planRefs(edit.Plan)
+	// A removed item is named by the ref it had while it was on the plan.
+	refsBefore := planRefs(append(slices.Clone(edit.Plan), edit.Removed...))
+	result := map[string]any{"plan_now": planDaysNow(edit.Plan, edit.Trip.StartDate, edit.Days)}
+	if whole {
+		result["plan_now"] = planWholeNow(edit.Plan, edit.Trip.StartDate, edit.Days...)
+	}
+	if len(edit.Moved) > 0 {
+		moved := make([]map[string]any, len(edit.Moved))
+		for i, m := range edit.Moved {
+			moved[i] = planItemEntry(m.Item, refs[m.Item.ID])
+			moved[i]["from"] = planDayName(m.FromDay)
+			moved[i]["to"] = planDayName(planItemDay(m.Item))
+			moved[i]["position"] = m.Item.OrderInDay.Int32
+		}
+		result["moved"] = moved
+	}
+	if len(edit.Unchanged) > 0 {
+		unchanged := make([]map[string]any, len(edit.Unchanged))
+		for i, it := range edit.Unchanged {
+			unchanged[i] = planItemEntry(it, refs[it.ID])
+			unchanged[i]["day"] = planDayName(planItemDay(it))
+		}
+		result["unchanged"] = unchanged
+	}
+	if len(edit.Removed) > 0 {
+		removed := make([]map[string]any, len(edit.Removed))
+		for i, it := range edit.Removed {
+			removed[i] = planItemEntry(it, refsBefore[it.ID])
+			removed[i]["day"] = planDayName(planItemDay(it))
+		}
+		result["removed"] = removed
+	}
+	var stayed []map[string]any
+	for _, it := range edit.Booked {
+		entry := planItemEntry(it, refs[it.ID])
+		entry["day"] = planDayName(planItemDay(it))
+		stayed = append(stayed, entry)
+	}
+	for _, it := range edit.Kept {
+		entry := planItemEntry(it, refs[it.ID])
+		entry["day"] = planDayName(planItemDay(it))
+		entry["put_there_this_turn"] = true
+		stayed = append(stayed, entry)
+	}
+	if len(stayed) > 0 {
+		result["left_in_place"] = stayed
+	}
+	return result
+}
+
+func planEditProblem(err error, verb string) map[string]any {
+	var outside *trip.DayOutOfRangeError
+	var empty *trip.NothingToMoveError
+	switch {
+	case errors.As(err, &empty):
+		from := daySpan(empty.FromDay, empty.FromDay+empty.Count-1)
+		why := fmt.Sprintf("There is nothing on %s to move, so nothing was changed; what to_day holds is still there.", from)
+		if len(empty.Booked) > 0 {
+			refs := planRefs(empty.Plan)
+			held := make([]string, len(empty.Booked))
+			for i, it := range empty.Booked {
+				held[i] = planItemLabel(it, refs[it.ID])
+			}
+			why = fmt.Sprintf("All that %s holds is booked: %s. %s Nothing was changed; what to_day holds is still there.", from, strings.Join(held, "; "), bookedStay)
+		}
+		return map[string]any{
+			"error":   "nothing_on_from_day",
+			"message": "NOTHING WAS MOVED OR REMOVED. " + why,
+		}
+	case errors.As(err, &outside) && outside.SentBack && outside.LastDay > 0:
+		return map[string]any{
+			"error":   "day_outside_trip",
+			"message": fmt.Sprintf("NOTHING WAS %s. A swap would put what to_day holds on Day %d, which is outside the trip: it has days 1 to %d. To bring what from_day holds into the trip and leave the rest where it is, call again with existing \"keep\".", verb, outside.Day, outside.LastDay),
+		}
+	case errors.As(err, &outside) && outside.LastDay > 0:
+		return map[string]any{
+			"error":   "day_outside_trip",
+			"message": fmt.Sprintf("NOTHING WAS %s. Day %d is outside the trip, which has days 1 to %d. Use a day in that range, or tell the traveler the trip has no such day.", verb, outside.Day, outside.LastDay),
+		}
+	case errors.As(err, &outside):
+		return map[string]any{
+			"error":   "invalid_day",
+			"message": fmt.Sprintf("NOTHING WAS %s. %d is not a day number: days are numbered from 1.", verb, outside.Day),
+		}
+	case errors.Is(err, trip.ErrNotOwnerOrEditor):
+		return map[string]any{
+			"error":   "forbidden",
+			"message": fmt.Sprintf("NOTHING WAS %s. The person you are talking to can no longer edit this trip. Tell them so. Do NOT retry.", verb),
+		}
+	case errors.Is(err, trip.ErrItineraryItemNotFound):
+		return map[string]any{
+			"error":   "no_such_item",
+			"message": fmt.Sprintf("NOTHING WAS %s. One of the items is no longer on the trip. Do NOT tell the traveler anything changed.", verb),
+		}
+	default:
+		return map[string]any{
+			"error":   "temporary_problem",
+			"message": fmt.Sprintf("NOTHING WAS %s because of a temporary problem. Tell the traveler it did not go through and they can ask again.", verb),
+		}
+	}
+}
+
+// planResultJSON writes a tool result with &, < and > as they are. The
+// default encoding turns them into \u0026 and the like, and a title has to
+// reach the model the way the traveler wrote it.
+func planResultJSON(result map[string]any) (json.RawMessage, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(result); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSpace(buf.Bytes()), nil
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}

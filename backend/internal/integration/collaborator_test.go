@@ -268,81 +268,6 @@ func TestCollaboratorEditing(t *testing.T) {
 		}
 	})
 
-	t.Run("EditorCanCreateAndDeleteItineraryItems", func(t *testing.T) {
-		// Editor creates an itinerary item (no ownership check in CreateItineraryItem SQL)
-		item, err := tripSvc.CreateItineraryItem(ctx, tr.ID, 1, 1, "activity", "Editor's Activity", "Added by editor")
-		if err != nil {
-			t.Fatalf("editor create itinerary item: %v", err)
-		}
-
-		// Editor deletes using owner-or-editor query
-		deleted, err := tripSvc.DeleteItineraryItemsForOwnerOrEditor(ctx, editor.ID, []uuid.UUID{item.ID})
-		if err != nil {
-			t.Fatalf("editor delete itinerary item: %v", err)
-		}
-		if len(deleted) != 1 {
-			t.Errorf("expected 1 deleted, got %d", len(deleted))
-		}
-	})
-
-	t.Run("ViewerCannotDeleteItineraryItems", func(t *testing.T) {
-		// Owner creates an item
-		item, err := tripSvc.CreateItineraryItem(ctx, tr.ID, 2, 1, "activity", "Owner's Item", "For viewer test")
-		if err != nil {
-			t.Fatalf("create itinerary item: %v", err)
-		}
-
-		// Viewer tries to delete using owner-or-editor query. The SQL
-		// filters on trip owner OR editor-role collaborator, so a
-		// viewer matches nothing and zero rows are affected. Pre-#343
-		// the service annotated the query :exec and reported a bogus
-		// success for every ID; now it checks RowsAffected and returns
-		// an empty "deleted" slice when authz denies the delete.
-		deleted, err := tripSvc.DeleteItineraryItemsForOwnerOrEditor(ctx, viewer.ID, []uuid.UUID{item.ID})
-		if err != nil {
-			t.Fatalf("viewer delete should return nil error (zero rows is not an error): %v", err)
-		}
-		if len(deleted) != 0 {
-			t.Errorf("viewer should not be able to delete items, got %d deleted", len(deleted))
-		}
-
-		// Sanity: the item should still be in the DB — handler/tool
-		// success responses must never report deletion of rows that
-		// Postgres refused to delete.
-		itinerary, err := tripSvc.GetItinerary(ctx, tr.ID)
-		if err != nil {
-			t.Fatalf("get itinerary after viewer delete attempt: %v", err)
-		}
-		stillPresent := false
-		for _, it := range itinerary {
-			if it.ID == item.ID {
-				stillPresent = true
-				break
-			}
-		}
-		if !stillPresent {
-			t.Error("owner's item was deleted by viewer — authz bypass")
-		}
-
-		// Clean up: owner deletes
-		_, _ = tripSvc.DeleteItineraryItems(ctx, owner.ID, []uuid.UUID{item.ID})
-	})
-
-	t.Run("OwnerCanDeleteItineraryItems", func(t *testing.T) {
-		item, err := tripSvc.CreateItineraryItem(ctx, tr.ID, 3, 1, "activity", "Owner Delete Test", "")
-		if err != nil {
-			t.Fatalf("create itinerary item: %v", err)
-		}
-
-		deleted, err := tripSvc.DeleteItineraryItemsForOwnerOrEditor(ctx, owner.ID, []uuid.UUID{item.ID})
-		if err != nil {
-			t.Fatalf("owner delete: %v", err)
-		}
-		if len(deleted) != 1 {
-			t.Errorf("expected 1 deleted, got %d", len(deleted))
-		}
-	})
-
 	t.Run("EditorCanReplaceItinerary", func(t *testing.T) {
 		// Editor replaces the entire itinerary
 		items := []trip.ReplaceItineraryItem{
@@ -466,73 +391,6 @@ func TestCollaboratorEditing(t *testing.T) {
 		}
 	})
 
-	t.Run("BatchDeleteMixedAuthz", func(t *testing.T) {
-		// W3 from the #343 adversarial review: the service loops
-		// per-ID, so a batch mixing items the caller CAN delete
-		// with items they CAN'T (e.g. a different trip they don't
-		// collaborate on) must return exactly the IDs actually
-		// removed — not the whole input. Guards against a future
-		// regression where the return slice drifts back to "any
-		// nil error counts as success".
-
-		// Set up: owner creates an item on tr (editor has access)
-		// and a second owner creates a separate trip with its own
-		// item (editor has NO access).
-		itemA, err := tripSvc.CreateItineraryItem(ctx, tr.ID, 8, 1, "activity", "Editor-accessible item", "")
-		if err != nil {
-			t.Fatalf("create itemA: %v", err)
-		}
-
-		otherOwner, err := queries.UpsertUserByGoogleID(ctx, dbgen.UpsertUserByGoogleIDParams{
-			GoogleID: pgtype.Text{String: "other-owner-google-555", Valid: true},
-			Email:    "other-owner@example.com",
-			Name:     pgtype.Text{String: "Other Owner", Valid: true},
-		})
-		if err != nil {
-			t.Fatalf("create other owner: %v", err)
-		}
-		otherTrip, err := tripSvc.Create(ctx, otherOwner.ID, "Other Trip", "Not shared with editor", nil, nil)
-		if err != nil {
-			t.Fatalf("create other trip: %v", err)
-		}
-		itemB, err := tripSvc.CreateItineraryItem(ctx, otherTrip.ID, 1, 1, "activity", "Editor-inaccessible item", "")
-		if err != nil {
-			t.Fatalf("create itemB: %v", err)
-		}
-
-		// Editor tries to delete both in one call.
-		deleted, err := tripSvc.DeleteItineraryItemsForOwnerOrEditor(ctx, editor.ID, []uuid.UUID{itemA.ID, itemB.ID})
-		if err != nil {
-			t.Fatalf("mixed-authz delete: %v", err)
-		}
-		if len(deleted) != 1 {
-			t.Fatalf("expected exactly 1 deleted (the accessible item), got %d: %v", len(deleted), deleted)
-		}
-		if deleted[0] != itemA.ID {
-			t.Errorf("expected itemA (%s) in deleted, got %s", itemA.ID, deleted[0])
-		}
-
-		// Sanity: itemB must still exist on otherTrip.
-		otherItin, err := tripSvc.GetItinerary(ctx, otherTrip.ID)
-		if err != nil {
-			t.Fatalf("get other itinerary: %v", err)
-		}
-		stillPresent := false
-		for _, it := range otherItin {
-			if it.ID == itemB.ID {
-				stillPresent = true
-				break
-			}
-		}
-		if !stillPresent {
-			t.Error("itemB on the unrelated trip was deleted — cross-trip authz bypass")
-		}
-
-		// Cleanup the leftover on otherTrip so later tests see a
-		// deterministic global state.
-		_, _ = tripSvc.DeleteItineraryItems(ctx, otherOwner.ID, []uuid.UUID{itemB.ID})
-	})
-
 	t.Run("CreateItineraryItemForOwnerOrEditor_AuthzGate", func(t *testing.T) {
 		// #346: the insert used by ReplaceItineraryForOwnerOrEditor
 		// filters authz in SQL so the TOCTOU window between the
@@ -558,14 +416,14 @@ func TestCollaboratorEditing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("owner insert: %v", err)
 		}
-		t.Cleanup(func() { _, _ = tripSvc.DeleteItineraryItems(ctx, owner.ID, []uuid.UUID{row.ID}) })
+		t.Cleanup(func() { _, _ = env.Pool.Exec(ctx, `DELETE FROM itinerary_items WHERE id = $1`, row.ID) })
 
 		// Editor insert lands.
 		row2, err := queries.CreateItineraryItemForOwnerOrEditor(ctx, params(editor.ID))
 		if err != nil {
 			t.Fatalf("editor insert: %v", err)
 		}
-		t.Cleanup(func() { _, _ = tripSvc.DeleteItineraryItems(ctx, owner.ID, []uuid.UUID{row2.ID}) })
+		t.Cleanup(func() { _, _ = env.Pool.Exec(ctx, `DELETE FROM itinerary_items WHERE id = $1`, row2.ID) })
 
 		// Viewer insert is blocked — the predicate misses and pgx
 		// returns ErrNoRows. This is the exact signal the service
@@ -649,7 +507,7 @@ func TestCollaboratorEditing(t *testing.T) {
 		if err != nil {
 			t.Fatalf("seed item: %v", err)
 		}
-		t.Cleanup(func() { _, _ = tripSvc.DeleteItineraryItems(ctx, owner.ID, []uuid.UUID{seeded.ID}) })
+		t.Cleanup(func() { _, _ = env.Pool.Exec(ctx, `DELETE FROM itinerary_items WHERE id = $1`, seeded.ID) })
 
 		// Owner and editor both see the seeded item.
 		for _, uc := range []struct {
@@ -731,16 +589,13 @@ func TestCollaboratorEditing(t *testing.T) {
 
 	t.Run("EditorCanReorderItineraryItem", func(t *testing.T) {
 		// #361 P2: the handler's CanEditTrip pre-check lets editors
-		// through, but the old MoveItineraryItem SQL filtered only on
-		// trips.user_id, so editors' reorders silently hit ErrNoRows
-		// and got rewritten as CodeNotFound by the handler. Pin the
-		// new ForOwnerOrEditor variant: an editor can move an item
-		// on a trip they don't own.
+		// through, so the move itself must too: an editor can move an
+		// item on a trip they don't own.
 		item, err := tripSvc.CreateItineraryItem(ctx, tr.ID, 1, 5, "activity", "Reorder Probe", "")
 		if err != nil {
 			t.Fatalf("create probe item: %v", err)
 		}
-		t.Cleanup(func() { _, _ = tripSvc.DeleteItineraryItems(ctx, owner.ID, []uuid.UUID{item.ID}) })
+		t.Cleanup(func() { _, _ = env.Pool.Exec(ctx, `DELETE FROM itinerary_items WHERE id = $1`, item.ID) })
 
 		moved, err := tripSvc.MoveItineraryItem(ctx, editor.ID, tr.ID, item.ID, 3, 1)
 		if err != nil {
@@ -754,13 +609,13 @@ func TestCollaboratorEditing(t *testing.T) {
 		}
 
 		// Viewer reorder is still rejected.
-		if _, err := tripSvc.MoveItineraryItem(ctx, viewer.ID, tr.ID, item.ID, 4, 1); err == nil {
-			t.Errorf("viewer reorder should be rejected, got nil error")
+		if _, err := tripSvc.MoveItineraryItem(ctx, viewer.ID, tr.ID, item.ID, 4, 1); !errors.Is(err, trip.ErrNotOwnerOrEditor) {
+			t.Errorf("viewer reorder: err = %v, want ErrNotOwnerOrEditor", err)
 		}
 
 		// Outsider reorder is still rejected.
-		if _, err := tripSvc.MoveItineraryItem(ctx, outsider.ID, tr.ID, item.ID, 4, 1); err == nil {
-			t.Errorf("outsider reorder should be rejected, got nil error")
+		if _, err := tripSvc.MoveItineraryItem(ctx, outsider.ID, tr.ID, item.ID, 4, 1); !errors.Is(err, trip.ErrNotOwnerOrEditor) {
+			t.Errorf("outsider reorder: err = %v, want ErrNotOwnerOrEditor", err)
 		}
 	})
 }

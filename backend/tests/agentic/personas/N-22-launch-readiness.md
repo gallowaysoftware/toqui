@@ -20,7 +20,7 @@ Execute in STRICT order. Each step depends on the prior step succeeding.
 ### Phase 2: Trip Planning Depth
 8. **Budget setting** — send "My budget is $3000 for the week." If update_trip fires with budget, great. Otherwise verify the AI acknowledges the budget.
 9. **Dietary context** — send "I'm vegetarian." Verify preferences are captured.
-10. **Itinerary modification** — send "Actually, move the temple visit to day 3." Verify `reorder_itinerary_items` or `delete_itinerary_items` + `create_itinerary_items` fires.
+10. **Itinerary modification** — send "Actually, move the temple visit to day 3." Verify `move_itinerary_items` fires, and that the item keeps its id (not deleted and re-created).
 11. **Booking ingestion** — ingest the flight confirmation artifact. Verify it parses correctly and auto-links to itinerary.
 12. **GetItinerary** — verify all items from steps 5, 10, 11 are present and consistent.
 

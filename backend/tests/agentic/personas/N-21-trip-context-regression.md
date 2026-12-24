@@ -18,7 +18,7 @@ Execute these steps in strict order, verifying itinerary persistence after EACH 
 
 3. **Second follow-up — more items**: Send "Then 2 days in Mykonos — add beach day at Paradise Beach and dinner in Little Venice." Verify items are created. Call `GetItinerary` — verify total is 5+ items (previous + new).
 
-4. **Third follow-up — modify**: Send "Actually, move the wine tasting to day 4 in Mykonos." Verify `reorder_itinerary_items` fires (new tool from #247). Call `GetItinerary` to verify the item moved.
+4. **Third follow-up — modify**: Send "Actually, move the wine tasting to day 4 in Mykonos." Verify `move_itinerary_items` fires. Call `GetItinerary` to verify the item moved.
 
 5. **Fourth follow-up — delete**: Send "Remove the boat tour." Verify `delete_itinerary_items` fires. Call `GetItinerary` — verify the boat tour item is gone and total count decreased.
 

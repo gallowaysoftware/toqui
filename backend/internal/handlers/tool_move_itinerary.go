@@ -1,0 +1,281 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/trip"
+)
+
+// MoveItineraryTool moves items of the chat's own trip to a day: the ones
+// named by ref, or everything on a run of days, so that a rearranged week is
+// one call and never a plan deleted and typed out again. Its moves are
+// trip.Service's, the ones the ReorderItineraryItem RPC makes, so it lets
+// through whoever the RPC does.
+type MoveItineraryTool struct {
+	tripSvc planEditor
+	tripID  uuid.UUID
+	userID  uuid.UUID
+	turn    *planTurn
+}
+
+type moveItineraryArgs struct {
+	Items    []string
+	FromDay  int
+	DayCount int
+	ToDay    int
+	Position int
+	Existing string
+	// hasToDay and hasFromDay tell an argument that was sent as 0 from one
+	// that was left out.
+	hasToDay, hasFromDay bool
+}
+
+func readMoveArgs(args json.RawMessage) (moveItineraryArgs, error) {
+	var params moveItineraryArgs
+	fields, err := readPlanArgs(args)
+	if err != nil {
+		return params, err
+	}
+	_, params.hasToDay = fields["to_day"]
+	_, params.hasFromDay = fields["from_day"]
+	if params.Items, err = refListArg("items", fields["items"]); err != nil {
+		return params, err
+	}
+	for name, into := range map[string]*int{
+		"from_day": &params.FromDay, "day_count": &params.DayCount, "to_day": &params.ToDay, "position": &params.Position,
+	} {
+		if *into, err = wholeArg(name, fields[name]); err != nil {
+			return params, err
+		}
+	}
+	params.Existing, err = textArg("existing", fields["existing"])
+	return params, err
+}
+
+var displacedByName = map[string]trip.Displaced{
+	"":       trip.DisplacedStay,
+	"keep":   trip.DisplacedStay,
+	"swap":   trip.DisplacedSwap,
+	"remove": trip.DisplacedRemove,
+}
+
+func NewMoveItineraryTool(tripSvc planEditor, tripID, userID uuid.UUID) *MoveItineraryTool {
+	return &MoveItineraryTool{tripSvc: tripSvc, tripID: tripID, userID: userID}
+}
+
+func (t *MoveItineraryTool) Definition() ai.ToolDefinition {
+	return ai.ToolDefinition{
+		Name:        "move_itinerary_items",
+		Description: "Move items of the current trip's plan to another day, swap days, or put a day's items in a new order. What moves is either items, the refs of single items (the codes in square brackets in front of them in the itinerary), or from_day, everything on that day (with day_count, a run of consecutive days: from_day 1, to_day 5, day_count 4 is Days 1-4 onto Days 5-8). When the traveler names one thing (\"move the hike\"), move that item by its ref and leave the rest of its day where it is; from_day is for when they mean the whole day. It lands on to_day in order, after what that day already holds unless position says otherwise. existing is what happens to what to_day already holds. \"keep\", the default: it stays and the day then holds both, which is what \"move day 2 to day 5\" means; a day can hold any number of items, so never swap or remove just to make room. \"swap\": the traveler asked to swap, flip or trade days (\"swap day 2 and day 7\", \"Kyoto first, then Tokyo\"); ONE call with from_day swaps both ways, so never make a second call for the way back, and when the two parts are not the same length give the part that should come first: from_day 4, to_day 1, day_count 5 puts Days 4-8 on Days 1-5 and Days 1-3 after them. \"remove\": the traveler asked to drop or replace what was there (\"move the hike to day 7 and drop whatever was there\"); it is deleted. To reorder a day, send all of its items in the new order with to_day set to that day. A whole-day move leaves booked items where they are. Never delete and re-create an item to move it.",
+		Parameters: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"items": {
+					"type": "array",
+					"description": "Refs of the items to move, in the order they should appear, e.g. [\"3a20af00\", \"88c9dee7\"]. Titles are not accepted. Leave it out when moving whole days with from_day.",
+					"items": {"type": "string"}
+				},
+				"from_day": {
+					"type": "integer",
+					"description": "Move everything on this day, instead of naming items."
+				},
+				"day_count": {
+					"type": "integer",
+					"description": "With from_day: how many consecutive days to move. Leave it out for one day."
+				},
+				"to_day": {
+					"type": "integer",
+					"description": "Day number to move to (1 is the first day of the trip). With day_count, the day the first day of the run moves to."
+				},
+				"position": {
+					"type": "integer",
+					"description": "With items: where on to_day the first of them goes, 1 being first. Leave it out to put them after what the day already holds."
+				},
+				"existing": {
+					"type": "string",
+					"enum": ["keep", "swap", "remove"],
+					"description": "What happens to the items to_day already holds. keep (the default): they stay, and the day holds both. swap: only when the traveler's own words ask to swap, flip or trade days; they move to from_day in this same call, and nothing is removed. remove: only when the traveler's own words ask to drop, clear or replace what is there; they are deleted."
+				}
+			},
+			"required": ["to_day"]
+		}`),
+	}
+}
+
+func (t *MoveItineraryTool) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
+	params, err := readMoveArgs(args)
+	if err != nil {
+		return moveRefused("invalid_arguments", argsProblem(err)+".")
+	}
+	displaced, known := displacedByName[strings.ToLower(strings.TrimSpace(params.Existing))]
+	switch {
+	case !params.hasToDay:
+		return moveRefused("missing_to_day", "to_day is required: the day number to move to, where 1 is the first day of the trip.")
+	case !known:
+		return moveRefused("invalid_existing", `existing must be "keep", "swap" or "remove".`)
+	}
+	if len(params.Items) == 0 {
+		return t.moveDays(ctx, params, displaced)
+	}
+	return t.moveItems(ctx, params, displaced)
+}
+
+func moveRefused(code, why string) (json.RawMessage, error) {
+	return planResultJSON(map[string]any{
+		"error":       code,
+		"moved_count": 0,
+		"message":     "NOTHING WAS MOVED. " + why,
+	})
+}
+
+func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
+	if displaced == trip.DisplacedSwap {
+		return moveRefused("swap_needs_from_day", `existing "swap" trades whole days: give from_day in place of items, or move the items with existing "keep".`)
+	}
+	items, err := t.tripSvc.GetItineraryForOwnerOrEditor(ctx, t.userID, t.tripID)
+	if err != nil {
+		slog.Warn("move_itinerary_items: failed to load itinerary", "error", err, "trip_id", t.tripID)
+		return planResultJSON(planEditProblem(err, "MOVED"))
+	}
+	ids, problems := resolvePlanRefs(items, params.Items)
+	if len(ids) == 0 {
+		return planResultJSON(map[string]any{
+			"error":       "no_such_item",
+			"moved_count": 0,
+			"plan_now":    planWholeNow(items, pgtype.Date{}),
+			"message":     "NOTHING WAS MOVED. " + strings.Join(problems, ". ") + ". " + planNowWhole,
+		})
+	}
+	// With a ref that names nothing the call is not what the model meant, and
+	// what it would delete is not either.
+	if len(problems) > 0 && displaced == trip.DisplacedRemove {
+		return planResultJSON(map[string]any{
+			"error":       "no_such_item",
+			"moved_count": 0,
+			"plan_now":    planWholeNow(items, pgtype.Date{}),
+			"message":     "NOTHING WAS MOVED OR REMOVED. " + strings.Join(problems, ". ") + ". " + planNowWhole,
+		})
+	}
+
+	edit, err := t.tripSvc.MoveItineraryItems(ctx, t.userID, t.tripID, ids, params.ToDay, params.Position, displaced)
+	if err != nil {
+		slog.Warn("move_itinerary_items: move failed", "error", err, "trip_id", t.tripID)
+		return planResultJSON(planEditProblem(err, "MOVED"))
+	}
+	t.turn.moved(edit.Moved)
+
+	result := planEditResult(edit, len(problems) > 0)
+	result["moved_count"] = len(edit.Moved)
+
+	var message []string
+	if len(edit.Moved) == 0 {
+		message = append(message, "NOTHING WAS MOVED.")
+	} else {
+		message = append(message, fmt.Sprintf("Moved %s to Day %d; moved lists each one.", plural(len(edit.Moved), "item", "items"), params.ToDay))
+	}
+	if len(edit.Unchanged) > 0 {
+		message = append(message, fmt.Sprintf("%s already there and did not move (unchanged).", plural(len(edit.Unchanged), "item was", "items were")))
+	}
+	message = append(message, displacedNote(result, edit, displaced, fmt.Sprintf("Day %d", params.ToDay))...)
+	if len(problems) > 0 {
+		result["not_found"] = problems
+		message = append(message, "NOT DONE: "+strings.Join(problems, ". ")+".")
+	}
+	if params.hasFromDay {
+		message = append(message, "from_day was ignored because items were given: only the items named were moved.")
+	}
+	message = append(message, planNowNote(len(problems) > 0))
+	result["message"] = strings.Join(message, " ")
+	return planResultJSON(result)
+}
+
+func (t *MoveItineraryTool) moveDays(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
+	count := min(max(params.DayCount, 1), math.MaxInt32)
+	switch {
+	case !params.hasFromDay:
+		return moveRefused("nothing_to_move", "Give items (the refs of the items to move) or from_day (to move everything on a day). Titles are not accepted.")
+	case params.FromDay == params.ToDay:
+		return moveRefused("same_day", "from_day and to_day are the same day.")
+	}
+
+	from, to := daySpan(params.FromDay, params.FromDay+count-1), daySpan(params.ToDay, params.ToDay+count-1)
+	edit, err := t.tripSvc.MoveItineraryDays(ctx, t.userID, t.tripID, params.FromDay, params.ToDay, count, displaced)
+	if err != nil {
+		slog.Warn("move_itinerary_items: day move failed", "error", err, "trip_id", t.tripID)
+		problem := planEditProblem(err, "MOVED")
+		var empty *trip.NothingToMoveError
+		if errors.As(err, &empty) && displaced == trip.DisplacedSwap {
+			again := fmt.Sprintf("from_day %d and to_day %d", params.ToDay, params.FromDay)
+			if count > 1 {
+				again = fmt.Sprintf("from_day %d, to_day %d and day_count %d", params.ToDay, params.FromDay, count)
+			}
+			problem["message"] = fmt.Sprintf("%s If the traveler wants %s moved to %s, call again with %s.", problem["message"], to, from, again)
+		}
+		return planResultJSON(problem)
+	}
+	t.turn.moved(edit.Moved)
+
+	result := planEditResult(edit, false)
+	result["moved_count"] = len(edit.Moved)
+
+	var message []string
+	switch {
+	case len(edit.Moved) == 0:
+		message = append(message, fmt.Sprintf("NOTHING WAS MOVED: there was nothing to move on %s.", from))
+	case displaced == trip.DisplacedSwap && cameBack(edit.Moved, params.FromDay, count):
+		first, last, shift := trip.SwappedDays(params.FromDay, params.ToDay, count)
+		message = append(message, fmt.Sprintf("Moved %s: %s went to %s and %s went to %s, and nothing was removed; moved lists each one.",
+			plural(len(edit.Moved), "item", "items"), from, to, daySpan(first, last), daySpan(first+shift, last+shift)))
+	case displaced == trip.DisplacedSwap:
+		message = append(message, fmt.Sprintf("Moved %s from %s to %s; %s held nothing to move back, and nothing was removed; moved lists each one.",
+			plural(len(edit.Moved), "item", "items"), from, to, to))
+	default:
+		message = append(message, fmt.Sprintf("Moved %s from %s to %s; moved lists each one.", plural(len(edit.Moved), "item", "items"), from, to))
+	}
+	message = append(message, displacedNote(result, edit, displaced, to)...)
+	message = append(message, planNowTouched)
+	result["message"] = strings.Join(message, " ")
+	return planResultJSON(result)
+}
+
+// cameBack reports whether a swap moved anything the other way: an item that
+// was not on the run of days the call named.
+func cameBack(moved []trip.MovedItem, fromDay, count int) bool {
+	return slices.ContainsFunc(moved, func(m trip.MovedItem) bool {
+		return m.FromDay < fromDay || m.FromDay > fromDay+count-1
+	})
+}
+
+func displacedNote(result map[string]any, edit *trip.PlanEdit, displaced trip.Displaced, to string) []string {
+	var notes []string
+	if displaced == trip.DisplacedRemove {
+		result["removed_count"] = len(edit.Removed)
+		if len(edit.Removed) == 0 {
+			notes = append(notes, fmt.Sprintf("NOTHING WAS REMOVED: %s held nothing else that could be.", to))
+		} else {
+			notes = append(notes, fmt.Sprintf("Removed %s that %s held; removed lists each one.", plural(len(edit.Removed), "item", "items"), to))
+		}
+	}
+	if len(edit.Booked) > 0 {
+		notes = append(notes, fmt.Sprintf("%s stayed (left_in_place). %s", plural(len(edit.Booked), "booked item", "booked items"), bookedStay))
+	}
+	return notes
+}
+
+func daySpan(first, last int) string {
+	if first == last {
+		return fmt.Sprintf("Day %d", first)
+	}
+	return fmt.Sprintf("Days %d-%d", first, last)
+}

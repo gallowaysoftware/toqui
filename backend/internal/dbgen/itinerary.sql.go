@@ -310,52 +310,6 @@ func (q *Queries) CreateItineraryItemFromBookingForOwnerOrEditor(ctx context.Con
 	return i, err
 }
 
-const deleteItineraryItem = `-- name: DeleteItineraryItem :execrows
-DELETE FROM itinerary_items
-WHERE itinerary_items.id = $1
-  AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $2)
-`
-
-type DeleteItineraryItemParams struct {
-	ID     uuid.UUID `json:"id"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
-func (q *Queries) DeleteItineraryItem(ctx context.Context, arg DeleteItineraryItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteItineraryItem, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
-const deleteItineraryItemByOwnerOrEditor = `-- name: DeleteItineraryItemByOwnerOrEditor :execrows
-DELETE FROM itinerary_items ii
-WHERE ii.id = $1
-  AND ii.trip_id IN (
-    SELECT t.id FROM trips t WHERE t.id = ii.trip_id AND (
-      t.user_id = $2
-      OR EXISTS (
-        SELECT 1 FROM trip_collaborators tc
-        WHERE tc.trip_id = t.id AND tc.user_id = $2 AND tc.accepted_at IS NOT NULL AND tc.role = 'editor'
-      )
-    )
-  )
-`
-
-type DeleteItineraryItemByOwnerOrEditorParams struct {
-	ID     uuid.UUID `json:"id"`
-	UserID uuid.UUID `json:"user_id"`
-}
-
-func (q *Queries) DeleteItineraryItemByOwnerOrEditor(ctx context.Context, arg DeleteItineraryItemByOwnerOrEditorParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteItineraryItemByOwnerOrEditor, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteItineraryItemsByTrip = `-- name: DeleteItineraryItemsByTrip :execrows
 DELETE FROM itinerary_items
 WHERE trip_id = $1
@@ -519,66 +473,6 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 		return nil, err
 	}
 	return items, nil
-}
-
-const moveItineraryItemForOwnerOrEditor = `-- name: MoveItineraryItemForOwnerOrEditor :one
-UPDATE itinerary_items ii
-SET day_number = $1, order_in_day = $2
-WHERE ii.id = $3
-  AND ii.trip_id IN (
-    SELECT t.id FROM trips t WHERE t.id = ii.trip_id AND (
-      t.user_id = $4
-      OR EXISTS (
-        SELECT 1 FROM trip_collaborators tc
-        WHERE tc.trip_id = t.id
-          AND tc.user_id = $4
-          AND tc.accepted_at IS NOT NULL
-          AND tc.role = 'editor'
-      )
-    )
-  )
-RETURNING ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at
-`
-
-type MoveItineraryItemForOwnerOrEditorParams struct {
-	DayNumber  pgtype.Int4 `json:"day_number"`
-	OrderInDay pgtype.Int4 `json:"order_in_day"`
-	ID         uuid.UUID   `json:"id"`
-	UserID     uuid.UUID   `json:"user_id"`
-}
-
-// The one move query, for the ReorderItineraryItem RPC and the chat tool
-// alike: an owner-only variant made an editor's move match zero rows.
-// Same owner-or-accepted-editor pattern as DeleteItineraryItemByOwnerOrEditor (#263).
-func (q *Queries) MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg MoveItineraryItemForOwnerOrEditorParams) (ItineraryItem, error) {
-	row := q.db.QueryRow(ctx, moveItineraryItemForOwnerOrEditor,
-		arg.DayNumber,
-		arg.OrderInDay,
-		arg.ID,
-		arg.UserID,
-	)
-	var i ItineraryItem
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.DayNumber,
-		&i.OrderInDay,
-		&i.Type,
-		&i.Title,
-		&i.Description,
-		&i.Location,
-		&i.StartTime,
-		&i.EndTime,
-		&i.Metadata,
-		&i.CreatedAt,
-		&i.EstimatedCostCents,
-		&i.CostCurrency,
-		&i.BookingID,
-		&i.Timezone,
-		&i.LocationName,
-		&i.LocationCheckedAt,
-	)
-	return i, err
 }
 
 const searchItineraryItems = `-- name: SearchItineraryItems :many

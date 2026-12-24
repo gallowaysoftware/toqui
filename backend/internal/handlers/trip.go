@@ -459,10 +459,16 @@ func (h *TripHandler) ReorderItineraryItem(ctx context.Context, req *connect.Req
 
 	moved, err := h.tripSvc.MoveItineraryItem(ctx, userID, tripID, itemID, int(req.Msg.TargetDay), int(req.Msg.TargetPosition))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		var outside *trip.DayOutOfRangeError
+		switch {
+		case errors.Is(err, trip.ErrItineraryItemNotFound):
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("itinerary item not found"))
+		case errors.As(err, &outside):
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("target_day: %s", outside.Error()))
+		case errors.Is(err, trip.ErrPlanChangedUnderneath):
+			return nil, connect.NewError(connect.CodeAborted, fmt.Errorf("the plan was changed at the same moment; send the request again"))
 		}
-		return nil, internalError(ctx, "reorder itinerary item", err)
+		return nil, mapTripErr(ctx, "reorder itinerary item", err)
 	}
 
 	protoItem := &toquiv1.ItineraryItem{

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"math/big"
 	"time"
 
@@ -57,9 +56,6 @@ type tripQueries interface {
 	ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
 	CreateItineraryItem(ctx context.Context, arg dbgen.CreateItineraryItemParams) (dbgen.ItineraryItem, error)
 	CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg dbgen.CreateItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error)
-	DeleteItineraryItem(ctx context.Context, arg dbgen.DeleteItineraryItemParams) (int64, error)
-	DeleteItineraryItemByOwnerOrEditor(ctx context.Context, arg dbgen.DeleteItineraryItemByOwnerOrEditorParams) (int64, error)
-	MoveItineraryItemForOwnerOrEditor(ctx context.Context, arg dbgen.MoveItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error)
 	WithTx(tx pgx.Tx) *dbgen.Queries
 }
 
@@ -363,26 +359,6 @@ func (s *Service) ListTemplates(ctx context.Context, limit, offset int32) ([]dbg
 	return templates, count, nil
 }
 
-// MoveItineraryItem moves a single itinerary item to a new day/position.
-// Authz: trip owner OR accepted editor-role collaborator (#263, #361 P2),
-// decided on the item's own trip; anyone else gets pgx.ErrNoRows. tripID
-// takes no part in it, so a caller bound to one trip checks the item is on it.
-func (s *Service) MoveItineraryItem(ctx context.Context, userID, tripID, itemID uuid.UUID, targetDay, targetPos int) (*dbgen.ItineraryItem, error) {
-	if targetPos <= 0 {
-		targetPos = 1
-	}
-	item, err := s.queries.MoveItineraryItemForOwnerOrEditor(ctx, dbgen.MoveItineraryItemForOwnerOrEditorParams{
-		DayNumber:  pgtype.Int4{Int32: int32(targetDay), Valid: true},
-		OrderInDay: pgtype.Int4{Int32: int32(targetPos), Valid: true},
-		ID:         itemID,
-		UserID:     userID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("move itinerary item: %w", err)
-	}
-	return &item, nil
-}
-
 // isValidStatusTransition reports whether moving from `current` to `next`
 // is a legal trip lifecycle step. A same-status "update" is always allowed
 // so that non-status UpdateTrip calls that happen to round-trip the current
@@ -673,80 +649,6 @@ func (s *Service) CreateItineraryItemForOwnerOrEditor(ctx context.Context, calle
 		return dbgen.ItineraryItem{}, fmt.Errorf("create itinerary item (owner/editor): %w", err)
 	}
 	return item, nil
-}
-
-// DeleteItineraryItems removes itinerary items by their IDs. Only items owned
-// by the given user (via the trip's user_id) are deleted. Returns the list of
-// actually-deleted IDs so the caller can report accurately, and an error if
-// ALL deletions failed (partial success returns the successful IDs with nil).
-//
-// The underlying DeleteItineraryItem query filters on trip.user_id, so items
-// owned by a different user are a silent no-op at the SQL layer. The service
-// inspects RowsAffected and only appends to the "deleted" slice when a row
-// was actually removed — matching DB truth instead of pgx's nil-on-zero-row
-// Exec semantics (#345, same defence as #343 applied to the owner-only path).
-func (s *Service) DeleteItineraryItems(ctx context.Context, userID uuid.UUID, itemIDs []uuid.UUID) ([]uuid.UUID, error) {
-	var deleted []uuid.UUID
-	var lastErr error
-	for _, id := range itemIDs {
-		rows, err := s.queries.DeleteItineraryItem(ctx, dbgen.DeleteItineraryItemParams{
-			ID:     id,
-			UserID: userID,
-		})
-		if err != nil {
-			slog.Error("delete itinerary item", "item_id", id, "error", err)
-			lastErr = err
-			continue
-		}
-		// Zero rows means the item doesn't exist or belongs to a
-		// different user. Either way, do not claim to have deleted it
-		// — handler and AI-tool paths use the return slice to build
-		// user-visible confirmations.
-		if rows == 0 {
-			continue
-		}
-		deleted = append(deleted, id)
-	}
-	// Return error only when ALL deletions failed.
-	if len(deleted) == 0 && lastErr != nil {
-		return nil, fmt.Errorf("all %d deletions failed: %w", len(itemIDs), lastErr)
-	}
-	return deleted, nil
-}
-
-// DeleteItineraryItemsForOwnerOrEditor is like DeleteItineraryItems but also
-// allows accepted editor-role collaborators to delete items (#263). The
-// underlying query enforces authz in SQL (trip owner OR editor-role
-// collaborator), so a viewer or non-collaborator sees zero rows affected.
-// Callers receive only the IDs that were actually deleted — matching the
-// DB truth, not the mere absence of a pgx error (#343).
-func (s *Service) DeleteItineraryItemsForOwnerOrEditor(ctx context.Context, userID uuid.UUID, itemIDs []uuid.UUID) ([]uuid.UUID, error) {
-	var deleted []uuid.UUID
-	var lastErr error
-	for _, id := range itemIDs {
-		rows, err := s.queries.DeleteItineraryItemByOwnerOrEditor(ctx, dbgen.DeleteItineraryItemByOwnerOrEditorParams{
-			ID:     id,
-			UserID: userID,
-		})
-		if err != nil {
-			slog.Error("delete itinerary item (owner/editor)", "item_id", id, "error", err)
-			lastErr = err
-			continue
-		}
-		// Zero rows means either the item doesn't exist or the caller is
-		// not owner/editor — both should be reported as "not deleted"
-		// rather than silently succeeding. Previously the query was
-		// annotated :exec (no RowsAffected) and callers saw a bogus
-		// success for every ID regardless of authz (#343).
-		if rows == 0 {
-			continue
-		}
-		deleted = append(deleted, id)
-	}
-	if len(deleted) == 0 && lastErr != nil {
-		return nil, fmt.Errorf("all %d deletions failed: %w", len(itemIDs), lastErr)
-	}
-	return deleted, nil
 }
 
 // IsEditorCollaborator reports whether the given user is an accepted
