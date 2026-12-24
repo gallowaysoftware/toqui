@@ -63,6 +63,37 @@ describe("RouteCard", () => {
     expect(screen.getByText("07:50")).toBeTruthy();
   });
 
+  it("gives the day of a flight whose time is not known, and never midnight", () => {
+    const stops: RouteStop[] = [
+      {
+        ...mexico[0],
+        departs: at("2027-03-20T00:00:00"),
+        departsDateOnly: true,
+      },
+      {
+        ...mexico[1],
+        departs: at("2027-03-23T00:00:00"),
+        departsDateOnly: true,
+      },
+      { ...mexico[2], arrives: null },
+    ];
+    render(createElement(RouteCard, { stops }));
+    expect(screen.queryByText("00:00")).toBeNull();
+    // The first is under its code, and the second beside the nights spent there.
+    expect(screen.getAllByText(/^(20 Mar|Mar 20)$/)).toHaveLength(1);
+    expect(screen.getAllByText(/^(23 Mar|Mar 23)$/)).toHaveLength(1);
+    expect(screen.getByText("3 nights")).toBeTruthy();
+  });
+
+  it("shows a flight that does leave at midnight", () => {
+    const stops = [
+      { ...mexico[0], departs: at("2027-03-20T00:00:00") },
+      ...mexico.slice(1),
+    ];
+    render(createElement(RouteCard, { stops }));
+    expect(screen.getByText("00:00")).toBeTruthy();
+  });
+
   it("keeps to codes and stays on a phone", () => {
     state.wide = false;
     render(createElement(RouteCard, { stops: mexico }));

@@ -28,7 +28,8 @@ import (
 // below catches sqlc method-signature drift.
 //
 // WithTx is included so the existing in-package transaction call sites
-// (CreateWithStatus, CloneTrip, ReplaceItineraryForOwnerOrEditor) keep
+// (CreateWithStatus, CloneTrip, ReplaceItineraryForOwnerOrEditor, Update
+// with a start date, FollowBookings) keep
 // compiling against the wider field type. The returned *dbgen.Queries is the
 // concrete type — tx-using paths require a real *pgxpool.Pool and live in
 // integration tests, not these unit tests.
@@ -323,7 +324,7 @@ func (s *Service) Update(ctx context.Context, userID, tripID uuid.UUID, title, d
 			return nil, fmt.Errorf("%w: %s → %s", ErrInvalidStatusTransition, current.Status, status)
 		}
 	}
-	trip, err := s.queries.UpdateTrip(ctx, dbgen.UpdateTripParams{
+	params := dbgen.UpdateTripParams{
 		ID:            tripID,
 		UserID:        userID,
 		Title:         title,
@@ -336,7 +337,11 @@ func (s *Service) Update(ctx context.Context, userID, tripID uuid.UUID, title, d
 		Notes:         textFromString(notes),
 		CoverImageUrl: coverImageURL,
 		Timezone:      timezone,
-	})
+	}
+	if startDate != nil {
+		return s.updateStartDate(ctx, params)
+	}
+	trip, err := s.queries.UpdateTrip(ctx, params)
 	if err != nil {
 		return nil, fmt.Errorf("update trip: %w", err)
 	}

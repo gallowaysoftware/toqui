@@ -7,6 +7,7 @@ package dbgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -32,7 +33,7 @@ func (q *Queries) CloneItineraryItems(ctx context.Context, arg CloneItineraryIte
 const createItineraryItem = `-- name: CreateItineraryItem :one
 INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, estimated_cost_cents, cost_currency)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date
 `
 
 type CreateItineraryItemParams struct {
@@ -85,6 +86,8 @@ func (q *Queries) CreateItineraryItem(ctx context.Context, arg CreateItineraryIt
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
 }
@@ -104,7 +107,7 @@ WHERE t.id = $1
         AND tc.role = 'editor'
     )
   )
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date
 `
 
 type CreateItineraryItemForOwnerOrEditorParams struct {
@@ -170,6 +173,8 @@ func (q *Queries) CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg C
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
 }
@@ -177,7 +182,7 @@ func (q *Queries) CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg C
 const createItineraryItemFromBooking = `-- name: CreateItineraryItemFromBooking :one
 INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date
 `
 
 type CreateItineraryItemFromBookingParams struct {
@@ -226,13 +231,15 @@ func (q *Queries) CreateItineraryItemFromBooking(ctx context.Context, arg Create
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
 }
 
 const createItineraryItemFromBookingForOwnerOrEditor = `-- name: CreateItineraryItemFromBookingForOwnerOrEditor :one
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, start_time, end_time, booking_id, timezone, booking_part, booking_date)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $11, $12, $13
 FROM trips t
 WHERE t.id = $1
   AND (
@@ -245,7 +252,7 @@ WHERE t.id = $1
         AND tc.role = 'editor'
     )
   )
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date
 `
 
 type CreateItineraryItemFromBookingForOwnerOrEditorParams struct {
@@ -260,10 +267,12 @@ type CreateItineraryItemFromBookingForOwnerOrEditorParams struct {
 	BookingID   pgtype.UUID        `json:"booking_id"`
 	UserID      uuid.UUID          `json:"user_id"`
 	Timezone    pgtype.Text        `json:"timezone"`
+	BookingPart pgtype.Int2        `json:"booking_part"`
+	BookingDate pgtype.Date        `json:"booking_date"`
 }
 
-// Authz-gated auto-link insert used by
-// BookingHandler.autoLinkBookingToItinerary (#361 P1 defence-in-depth).
+// Authz-gated insert of the plan items that stand for a booking
+// (booking.Service.syncPlanItems; #361 P1 defence-in-depth).
 // Even when CreateBookingForOwnerOrEditor has already verified the
 // caller can edit the trip, this re-checks in SQL so any future
 // invocation with a mismatched (caller, trip) pair cannot plant
@@ -271,7 +280,7 @@ type CreateItineraryItemFromBookingForOwnerOrEditorParams struct {
 //
 // Parameters: $1=trip_id $2=day_number $3=order_in_day $4=type
 // $5=title $6=description $7=start_time $8=end_time $9=booking_id
-// $10=caller_user_id $11=timezone
+// $10=caller_user_id $11=timezone $12=booking_part $13=booking_date
 func (q *Queries) CreateItineraryItemFromBookingForOwnerOrEditor(ctx context.Context, arg CreateItineraryItemFromBookingForOwnerOrEditorParams) (ItineraryItem, error) {
 	row := q.db.QueryRow(ctx, createItineraryItemFromBookingForOwnerOrEditor,
 		arg.TripID,
@@ -285,6 +294,8 @@ func (q *Queries) CreateItineraryItemFromBookingForOwnerOrEditor(ctx context.Con
 		arg.BookingID,
 		arg.UserID,
 		arg.Timezone,
+		arg.BookingPart,
+		arg.BookingDate,
 	)
 	var i ItineraryItem
 	err := row.Scan(
@@ -306,8 +317,28 @@ func (q *Queries) CreateItineraryItemFromBookingForOwnerOrEditor(ctx context.Con
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
+}
+
+const deleteBookingItems = `-- name: DeleteBookingItems :exec
+DELETE FROM itinerary_items
+WHERE booking_id = $1
+  AND trip_id = $2
+`
+
+type DeleteBookingItemsParams struct {
+	BookingID pgtype.UUID `json:"booking_id"`
+	TripID    uuid.UUID   `json:"trip_id"`
+}
+
+// Every item that stands for the booking.
+// No access check of its own: for the booking's writer, under a lock on the trip.
+func (q *Queries) DeleteBookingItems(ctx context.Context, arg DeleteBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteBookingItems, arg.BookingID, arg.TripID)
+	return err
 }
 
 const deleteItineraryItemsByTrip = `-- name: DeleteItineraryItemsByTrip :execrows
@@ -356,45 +387,59 @@ func (q *Queries) DeleteItineraryItemsByTripForOwnerOrEditor(ctx context.Context
 	return result.RowsAffected(), nil
 }
 
-const getItineraryItemByBooking = `-- name: GetItineraryItemByBooking :one
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
-WHERE booking_id = $1 AND trip_id = $2
-LIMIT 1
+const deleteLeaverBookingItems = `-- name: DeleteLeaverBookingItems :exec
+DELETE FROM itinerary_items i
+USING bookings b, trips t
+WHERE t.id = $1::uuid
+  AND i.trip_id = t.id
+  AND i.booking_id = b.id
+  AND b.trip_id = t.id
+  AND b.user_id = $2::uuid
+  AND b.user_id <> t.user_id
 `
 
-type GetItineraryItemByBookingParams struct {
-	BookingID pgtype.UUID `json:"booking_id"`
-	TripID    uuid.UUID   `json:"trip_id"`
+type DeleteLeaverBookingItemsParams struct {
+	TripID uuid.UUID `json:"trip_id"`
+	UserID uuid.UUID `json:"user_id"`
 }
 
-func (q *Queries) GetItineraryItemByBooking(ctx context.Context, arg GetItineraryItemByBookingParams) (ItineraryItem, error) {
-	row := q.db.QueryRow(ctx, getItineraryItemByBooking, arg.BookingID, arg.TripID)
-	var i ItineraryItem
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.DayNumber,
-		&i.OrderInDay,
-		&i.Type,
-		&i.Title,
-		&i.Description,
-		&i.Location,
-		&i.StartTime,
-		&i.EndTime,
-		&i.Metadata,
-		&i.CreatedAt,
-		&i.EstimatedCostCents,
-		&i.CostCurrency,
-		&i.BookingID,
-		&i.Timezone,
-		&i.LocationName,
-		&i.LocationCheckedAt,
+// The plan items that stand for the bookings UnlinkLeaverBookings is about to
+// take off the trip, by the same rule.
+// No access check of its own: only in the removal, under LockTrip.
+func (q *Queries) DeleteLeaverBookingItems(ctx context.Context, arg DeleteLeaverBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, deleteLeaverBookingItems, arg.TripID, arg.UserID)
+	return err
+}
+
+const dropLostBookingItems = `-- name: DropLostBookingItems :exec
+DELETE FROM itinerary_items
+WHERE booking_id = $1
+  AND trip_id = $2
+  AND booking_part >= $3::int
+  AND NOT (id = ANY ($4::uuid[]))
+`
+
+type DropLostBookingItemsParams struct {
+	BookingID pgtype.UUID `json:"booking_id"`
+	TripID    uuid.UUID   `json:"trip_id"`
+	Parts     int32       `json:"parts"`
+	Kept      []uuid.UUID `json:"kept"`
+}
+
+// The items for parts the booking, now of so many parts, no longer has.
+// No access check of its own: for the booking's writer, under a lock on the trip.
+func (q *Queries) DropLostBookingItems(ctx context.Context, arg DropLostBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, dropLostBookingItems,
+		arg.BookingID,
+		arg.TripID,
+		arg.Parts,
+		arg.Kept,
 	)
-	return i, err
+	return err
 }
 
 const getItineraryItemByID = `-- name: GetItineraryItemByID :one
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date FROM itinerary_items
 WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $2)
 `
@@ -426,12 +471,91 @@ func (q *Queries) GetItineraryItemByID(ctx context.Context, arg GetItineraryItem
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
 }
 
+const keepUnplacedItems = `-- name: KeepUnplacedItems :exec
+UPDATE itinerary_items
+SET day_number = GREATEST(1, day_number + $1::int),
+    order_in_day = CASE WHEN GREATEST(1, day_number + $1::int) = day_number + $2::int
+                        THEN order_in_day ELSE 0 END
+WHERE trip_id = $3 AND day_number >= 1
+  AND booking_id IS NOT NULL AND booking_part IS NULL AND booking_date IS NULL
+`
+
+type KeepUnplacedItemsParams struct {
+	Days      int32     `json:"days"`
+	PlanShift int32     `json:"plan_shift"`
+	TripID    uuid.UUID `json:"trip_id"`
+}
+
+// An item of a booking from before its part and date were kept: the trip's
+// start moves days earlier and it keeps the calendar date it is shown on, or
+// day 1 if that is now before the start. plan_shift as in RedayBookedItems.
+// No access check of its own: only under a lock on the trip.
+func (q *Queries) KeepUnplacedItems(ctx context.Context, arg KeepUnplacedItemsParams) error {
+	_, err := q.db.Exec(ctx, keepUnplacedItems, arg.Days, arg.PlanShift, arg.TripID)
+	return err
+}
+
+const listBookingItems = `-- name: ListBookingItems :many
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date FROM itinerary_items
+WHERE booking_id = $1 AND trip_id = $2
+ORDER BY created_at, id
+`
+
+type ListBookingItemsParams struct {
+	BookingID pgtype.UUID `json:"booking_id"`
+	TripID    uuid.UUID   `json:"trip_id"`
+}
+
+// No access check of its own: for the booking's writer, under a lock on the trip.
+func (q *Queries) ListBookingItems(ctx context.Context, arg ListBookingItemsParams) ([]ItineraryItem, error) {
+	rows, err := q.db.Query(ctx, listBookingItems, arg.BookingID, arg.TripID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ItineraryItem{}
+	for rows.Next() {
+		var i ItineraryItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.TripID,
+			&i.DayNumber,
+			&i.OrderInDay,
+			&i.Type,
+			&i.Title,
+			&i.Description,
+			&i.Location,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Metadata,
+			&i.CreatedAt,
+			&i.EstimatedCostCents,
+			&i.CostCurrency,
+			&i.BookingID,
+			&i.Timezone,
+			&i.LocationName,
+			&i.LocationCheckedAt,
+			&i.BookingPart,
+			&i.BookingDate,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItineraryItemsByTrip = `-- name: ListItineraryItemsByTrip :many
-SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at FROM itinerary_items
+SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date FROM itinerary_items
 WHERE trip_id = $1
 ORDER BY day_number, order_in_day, start_time, id
 `
@@ -464,6 +588,8 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 			&i.Timezone,
 			&i.LocationName,
 			&i.LocationCheckedAt,
+			&i.BookingPart,
+			&i.BookingDate,
 		); err != nil {
 			return nil, err
 		}
@@ -475,8 +601,86 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 	return items, nil
 }
 
+const planDayBounds = `-- name: PlanDayBounds :one
+SELECT COALESCE(MIN(day_number), 0)::int AS first_day,
+       COALESCE(MAX(day_number), 0)::int AS last_day
+FROM itinerary_items
+WHERE trip_id = $1 AND day_number >= 1
+  AND (booking_id IS NULL OR (booking_part IS NOT NULL AND booking_date IS NULL))
+`
+
+type PlanDayBoundsRow struct {
+	FirstDay int32 `json:"first_day"`
+	LastDay  int32 `json:"last_day"`
+}
+
+// The plan is every item on a day that no booking places there: one that
+// stands for no booking, or for a part of one that gives it no date. An item
+// of a booking that says no part of it is neither (KeepUnplacedItems). 0 and
+// 0 for none.
+// No access check of its own: only under a lock on the trip (trips.sql).
+func (q *Queries) PlanDayBounds(ctx context.Context, tripID uuid.UUID) (PlanDayBoundsRow, error) {
+	row := q.db.QueryRow(ctx, planDayBounds, tripID)
+	var i PlanDayBoundsRow
+	err := row.Scan(&i.FirstDay, &i.LastDay)
+	return i, err
+}
+
+const redayBookedItems = `-- name: RedayBookedItems :exec
+UPDATE itinerary_items
+SET day_number = GREATEST(1, booking_date - $1::date + 1),
+    order_in_day = CASE WHEN GREATEST(1, booking_date - $1::date + 1) = day_number + $2::int
+                        THEN order_in_day ELSE 0 END
+WHERE trip_id = $3
+  AND booking_id IS NOT NULL AND booking_date IS NOT NULL
+`
+
+type RedayBookedItemsParams struct {
+	StartDate *time.Time `json:"start_date"`
+	PlanShift int32      `json:"plan_shift"`
+	TripID    uuid.UUID  `json:"trip_id"`
+}
+
+// A date before the trip starts has no day of its own, nor has any date on a
+// trip with no start (a NULL start_date): day 1, as trip.DayNumber.
+// plan_shift is how far the plan's day numbers moved: an item that moved
+// otherwise joins other items, and position 0 has trip.numberDays place it.
+// No access check of its own: only under a lock on the trip.
+func (q *Queries) RedayBookedItems(ctx context.Context, arg RedayBookedItemsParams) error {
+	_, err := q.db.Exec(ctx, redayBookedItems, arg.StartDate, arg.PlanShift, arg.TripID)
+	return err
+}
+
+const releaseBookingItems = `-- name: ReleaseBookingItems :exec
+UPDATE itinerary_items
+SET booking_part = NULL
+WHERE booking_id = $1
+  AND trip_id = $2
+  AND booking_part < $3::int
+  AND NOT (id = ANY ($4::uuid[]))
+`
+
+type ReleaseBookingItemsParams struct {
+	BookingID pgtype.UUID `json:"booking_id"`
+	TripID    uuid.UUID   `json:"trip_id"`
+	Parts     int32       `json:"parts"`
+	Kept      []uuid.UUID `json:"kept"`
+}
+
+// An item whose part another item was found to be, so says none.
+// No access check of its own: for the booking's writer, under a lock on the trip.
+func (q *Queries) ReleaseBookingItems(ctx context.Context, arg ReleaseBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, releaseBookingItems,
+		arg.BookingID,
+		arg.TripID,
+		arg.Parts,
+		arg.Kept,
+	)
+	return err
+}
+
 const searchItineraryItems = `-- name: SearchItineraryItems :many
-SELECT ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at FROM itinerary_items ii
+SELECT ii.id, ii.trip_id, ii.day_number, ii.order_in_day, ii.type, ii.title, ii.description, ii.location, ii.start_time, ii.end_time, ii.metadata, ii.created_at, ii.estimated_cost_cents, ii.cost_currency, ii.booking_id, ii.timezone, ii.location_name, ii.location_checked_at, ii.booking_part, ii.booking_date FROM itinerary_items ii
 JOIN trips t ON t.id = ii.trip_id
 WHERE (t.user_id = $1 OR EXISTS (
     SELECT 1 FROM trip_collaborators tc
@@ -522,6 +726,8 @@ func (q *Queries) SearchItineraryItems(ctx context.Context, arg SearchItineraryI
 			&i.Timezone,
 			&i.LocationName,
 			&i.LocationCheckedAt,
+			&i.BookingPart,
+			&i.BookingDate,
 		); err != nil {
 			return nil, err
 		}
@@ -533,13 +739,84 @@ func (q *Queries) SearchItineraryItems(ctx context.Context, arg SearchItineraryI
 	return items, nil
 }
 
+const shiftPlanDays = `-- name: ShiftPlanDays :one
+WITH moved AS (
+    UPDATE itinerary_items
+    SET day_number = day_number + $1::int
+    WHERE trip_id = $2 AND day_number >= 1
+      AND (booking_id IS NULL OR (booking_part IS NOT NULL AND booking_date IS NULL))
+    RETURNING day_number
+)
+SELECT COALESCE(MIN(day_number), 1)::int AS lowest_day FROM moved
+`
+
+type ShiftPlanDaysParams struct {
+	Days   int32     `json:"days"`
+	TripID uuid.UUID `json:"trip_id"`
+}
+
+// Returns the lowest day it left an item on, for the caller to refuse a
+// shift that would take one below day 1. The plan as PlanDayBounds has it.
+// No access check of its own: only under a lock on the trip.
+func (q *Queries) ShiftPlanDays(ctx context.Context, arg ShiftPlanDaysParams) (int32, error) {
+	row := q.db.QueryRow(ctx, shiftPlanDays, arg.Days, arg.TripID)
+	var lowest_day int32
+	err := row.Scan(&lowest_day)
+	return lowest_day, err
+}
+
+const updateBookingItem = `-- name: UpdateBookingItem :exec
+UPDATE itinerary_items i
+SET booking_part = $1,
+    title = COALESCE($2, i.title),
+    start_time = $3,
+    end_time = $4,
+    timezone = $5,
+    booking_date = $6,
+    day_number = CASE WHEN i.booking_date IS DISTINCT FROM $6::date
+                      THEN $7::int ELSE i.day_number END,
+    order_in_day = CASE WHEN i.booking_date IS DISTINCT FROM $6::date
+                             AND i.day_number IS DISTINCT FROM $7::int
+                        THEN 0 ELSE i.order_in_day END
+WHERE i.id = $8
+`
+
+type UpdateBookingItemParams struct {
+	BookingPart pgtype.Int2        `json:"booking_part"`
+	Title       pgtype.Text        `json:"title"`
+	StartTime   pgtype.Timestamptz `json:"start_time"`
+	EndTime     pgtype.Timestamptz `json:"end_time"`
+	Timezone    pgtype.Text        `json:"timezone"`
+	BookingDate pgtype.Date        `json:"booking_date"`
+	DayNumber   int32              `json:"day_number"`
+	ID          uuid.UUID          `json:"id"`
+}
+
+// The item moves only when its date does, so one the traveler moved by hand
+// stays through a re-import that changes nothing.
+// No access check of its own: for the booking's writer, under a lock on the
+// trip, for an item ListBookingItems gave.
+func (q *Queries) UpdateBookingItem(ctx context.Context, arg UpdateBookingItemParams) error {
+	_, err := q.db.Exec(ctx, updateBookingItem,
+		arg.BookingPart,
+		arg.Title,
+		arg.StartTime,
+		arg.EndTime,
+		arg.Timezone,
+		arg.BookingDate,
+		arg.DayNumber,
+		arg.ID,
+	)
+	return err
+}
+
 const updateItineraryItem = `-- name: UpdateItineraryItem :one
 UPDATE itinerary_items
 SET day_number = $2, order_in_day = $3, type = $4, title = $5, description = $6,
     location = $7, start_time = $8, end_time = $9, metadata = $10
 WHERE itinerary_items.id = $1
   AND trip_id IN (SELECT trips.id FROM trips WHERE trips.id = itinerary_items.trip_id AND trips.user_id = $11)
-RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at
+RETURNING id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date
 `
 
 type UpdateItineraryItemParams struct {
@@ -590,6 +867,8 @@ func (q *Queries) UpdateItineraryItem(ctx context.Context, arg UpdateItineraryIt
 		&i.Timezone,
 		&i.LocationName,
 		&i.LocationCheckedAt,
+		&i.BookingPart,
+		&i.BookingDate,
 	)
 	return i, err
 }

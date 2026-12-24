@@ -71,6 +71,11 @@ func (s *stubQueries) MergeBooking(ctx context.Context, arg dbgen.MergeBookingPa
 	return dbgen.Booking{}, nil
 }
 
+func (s *stubQueries) FillBooking(_ context.Context, arg dbgen.FillBookingParams) (dbgen.Booking, error) {
+	s.tb.Fatalf("unexpected stubQueries.FillBooking(%+v)", arg)
+	return dbgen.Booking{}, nil
+}
+
 func (s *stubQueries) CreateBookingForOwnerOrEditor(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
 	s.createBookingCalls = append(s.createBookingCalls, arg)
 	if s.createBookingForOwnerOrEditorFn != nil {
@@ -195,8 +200,26 @@ func streamingResponse(text string) func(ctx context.Context, req *ai.ChatReques
 	}
 }
 
+// stubTrips is a tripDater for the trip tr with fixed bookings: it applies
+// datesOf to them as the trip service does under its lock, and records the
+// dates that gives. change needs a database and is not run.
+type stubTrips struct {
+	tr       dbgen.Trip
+	bookings []dbgen.ListBookingTimesOfTripRow
+	calls    [][2]string
+}
+
+func (s *stubTrips) FollowBookings(_ context.Context, _ uuid.UUID,
+	_ func(context.Context, *dbgen.Queries, dbgen.Trip) error,
+	datesOf func(dbgen.Trip, []dbgen.ListBookingTimesOfTripRow) (time.Time, time.Time, bool)) error {
+	if first, last, ok := datesOf(s.tr, s.bookings); ok {
+		s.calls = append(s.calls, [2]string{first.Format(time.DateOnly), last.Format(time.DateOnly)})
+	}
+	return nil
+}
+
 func newTestService(q *stubQueries, p *stubAIProvider) *Service {
-	return &Service{queries: q, aiProvider: p}
+	return &Service{queries: q, trips: &stubTrips{}, aiProvider: p}
 }
 
 // ---------------------------------------------------------------------------
@@ -824,6 +847,9 @@ func TestUpdate_HappyPath(t *testing.T) {
 	userID := uuid.New()
 	bookingID := uuid.New()
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: func(context.Context, dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+			return dbgen.Booking{ID: bookingID}, nil
+		},
 		updateBookingFn: func(_ context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error) {
 			if arg.ID != bookingID || arg.UserID != userID {
 				t.Errorf("Update params mismatch: got %+v, want id=%s user=%s", arg, bookingID, userID)
@@ -845,6 +871,9 @@ func TestUpdate_HappyPath(t *testing.T) {
 func TestUpdate_ErrorWrapped(t *testing.T) {
 	wantErr := errors.New("not found")
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: func(context.Context, dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+			return dbgen.Booking{}, nil
+		},
 		updateBookingFn: func(_ context.Context, _ dbgen.UpdateBookingParams) (dbgen.Booking, error) {
 			return dbgen.Booking{}, wantErr
 		},
@@ -933,6 +962,9 @@ func TestDelete_RowsAffected(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			q := &stubQueries{tb: t,
+				getBookingByIDFn: func(context.Context, dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+					return dbgen.Booking{}, nil
+				},
 				deleteBookingFn: func(_ context.Context, _ dbgen.DeleteBookingParams) (int64, error) {
 					return tc.rows, nil
 				},
@@ -950,9 +982,24 @@ func TestDelete_RowsAffected(t *testing.T) {
 	}
 }
 
+func TestDelete_SomeoneElsesBookingIsANoOp(t *testing.T) {
+	q := &stubQueries{tb: t,
+		getBookingByIDFn: func(context.Context, dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+			return dbgen.Booking{}, pgx.ErrNoRows
+		},
+	}
+	deleted, err := newTestService(q, &stubAIProvider{tb: t}).Delete(context.Background(), uuid.New(), uuid.New())
+	if err != nil || deleted {
+		t.Errorf("Delete = %v, %v; want false, nil", deleted, err)
+	}
+}
+
 func TestDelete_DBErrorPropagates(t *testing.T) {
 	wantErr := errors.New("db down")
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: func(context.Context, dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+			return dbgen.Booking{}, nil
+		},
 		deleteBookingFn: func(_ context.Context, _ dbgen.DeleteBookingParams) (int64, error) {
 			return 0, wantErr
 		},
@@ -969,6 +1016,11 @@ func TestDelete_DBErrorPropagates(t *testing.T) {
 // LinkToTrip — the other #361 P1 authz site
 // ---------------------------------------------------------------------------
 
+// onNoTrip is the booking LinkToTrip reads before it moves it: on no trip.
+func onNoTrip(_ context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error) {
+	return dbgen.Booking{ID: arg.ID, UserID: arg.UserID}, nil
+}
+
 func TestLinkToTrip_AuthzGateMapsErrNoRowsToErrNotOwnerOrEditor(t *testing.T) {
 	// The original LinkBookingToTrip checked booking ownership but
 	// not trip edit rights, so any user could re-associate their own
@@ -976,6 +1028,7 @@ func TestLinkToTrip_AuthzGateMapsErrNoRowsToErrNotOwnerOrEditor(t *testing.T) {
 	// by requiring both — predicate miss → ErrNoRows → service-side
 	// conversion to trip.ErrNotOwnerOrEditor.
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: onNoTrip,
 		linkBookingToTripForOwnerOrEditorFn: func(_ context.Context, _ dbgen.LinkBookingToTripForOwnerOrEditorParams) (dbgen.Booking, error) {
 			return dbgen.Booking{}, pgx.ErrNoRows
 		},
@@ -991,6 +1044,7 @@ func TestLinkToTrip_AuthzGateMapsErrNoRowsToErrNotOwnerOrEditor(t *testing.T) {
 func TestLinkToTrip_OtherErrorWrapped(t *testing.T) {
 	wantErr := errors.New("constraint violation")
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: onNoTrip,
 		linkBookingToTripForOwnerOrEditorFn: func(_ context.Context, _ dbgen.LinkBookingToTripForOwnerOrEditorParams) (dbgen.Booking, error) {
 			return dbgen.Booking{}, wantErr
 		},
@@ -1011,6 +1065,7 @@ func TestLinkToTrip_HappyPath(t *testing.T) {
 	bookingID := uuid.New()
 	tripID := uuid.New()
 	q := &stubQueries{tb: t,
+		getBookingByIDFn: onNoTrip,
 		linkBookingToTripForOwnerOrEditorFn: func(_ context.Context, arg dbgen.LinkBookingToTripForOwnerOrEditorParams) (dbgen.Booking, error) {
 			if arg.ID != bookingID || arg.UserID != userID {
 				t.Errorf("Link params mismatch: %+v", arg)
@@ -1273,8 +1328,10 @@ func TestIngest_UnattachedBookingSkipsAnalysis(t *testing.T) {
 func TestIngest_ListBookingsErrorIsBestEffort(t *testing.T) {
 	// If ListBookingsByTrip fails, the ingest still succeeds — analysis is
 	// best-effort. The result has no conflicts/gap but the booking is
-	// returned successfully.
-	parsedJSON := `{"type": "flight", "confirmation_code": "FX3"}`
+	// returned successfully. Not of a flight or anything with a code, which is
+	// compared with those booked first and must not become a second one for
+	// want of them.
+	parsedJSON := `{"type": "train"}`
 	resultID := uuid.New()
 	tripUUID := uuid.New()
 
@@ -1283,7 +1340,7 @@ func TestIngest_ListBookingsErrorIsBestEffort(t *testing.T) {
 			return dbgen.Booking{}, pgx.ErrNoRows
 		},
 		createBookingForOwnerOrEditorFn: func(_ context.Context, _ dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
-			return dbgen.Booking{ID: resultID, Type: "flight"}, nil
+			return dbgen.Booking{ID: resultID, Type: "train"}, nil
 		},
 		listBookingsByTripFn: func(_ context.Context, _ dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error) {
 			return nil, fmt.Errorf("simulated DB failure")
@@ -1292,7 +1349,7 @@ func TestIngest_ListBookingsErrorIsBestEffort(t *testing.T) {
 	p := &stubAIProvider{tb: t, chatStream: streamingResponse(parsedJSON)}
 	svc := newTestService(q, p)
 
-	got, err := svc.IngestText(context.Background(), uuid.New(), tripUUID.String(), "flight", "raw")
+	got, err := svc.IngestText(context.Background(), uuid.New(), tripUUID.String(), "train", "raw")
 	if err != nil {
 		t.Fatalf("post-ingest analysis errors must not fail the ingest: %v", err)
 	}
@@ -1301,5 +1358,111 @@ func TestIngest_ListBookingsErrorIsBestEffort(t *testing.T) {
 	}
 	if len(got.Conflicts) != 0 || got.CoverageGap != nil {
 		t.Errorf("expected empty analysis on DB failure, got conflicts=%d gap=%+v", len(got.Conflicts), got.CoverageGap)
+	}
+}
+
+// Looking again ends: a booking that keeps changing is left as it is, and a
+// code that keeps being taken is an error.
+func TestStore_LooksAgainAFewTimes(t *testing.T) {
+	merges, creates := 0, 0
+	existing := dbgen.Booking{ID: uuid.New(), Type: "hotel", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	found := true
+	q := &stubQueries{tb: t,
+		findBookingByConfirmationCodeFn: func(context.Context, dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error) {
+			if found {
+				return existing, nil
+			}
+			return dbgen.Booking{}, pgx.ErrNoRows
+		},
+		mergeBookingFn: func(_ context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error) {
+			if !arg.Seen.Equal(existing.UpdatedAt) {
+				t.Errorf("merged into the booking of %s, read at %s", arg.Seen, existing.UpdatedAt)
+			}
+			merges++
+			return dbgen.Booking{}, pgx.ErrNoRows
+		},
+		createBookingForOwnerOrEditorFn: func(context.Context, dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
+			creates++
+			return dbgen.Booking{}, &pgconn.PgError{Code: "23505"}
+		},
+	}
+	svc := newTestService(q, nil)
+	trip := pgtype.UUID{Bytes: uuid.New(), Valid: true}
+	mail := &ParsedBooking{Type: "hotel", ConfirmationCode: "C", Title: "Hotel"}
+	got, err := svc.store(context.Background(), uuid.New(), trip, mail, "raw", "paste")
+	if err != nil || got.WasUpdated || got.Booking.ID != existing.ID || merges != storeTries {
+		t.Errorf("a booking that keeps changing: %+v, %v, after %d merges", got, err, merges)
+	}
+	merges, existing.UpdatedAt = 0, existing.CreatedAt.Add(time.Minute)
+	if _, err := svc.store(context.Background(), uuid.New(), trip, mail, "raw", "paste"); err != nil || merges != 1 {
+		t.Errorf("one the traveler edited: %v, after %d merges, want one", err, merges)
+	}
+	found = false
+	if _, err := svc.store(context.Background(), uuid.New(), trip, mail, "raw", "paste"); err == nil || creates != storeTries {
+		t.Errorf("a code that keeps being taken: %v, after %d inserts", err, creates)
+	}
+	creates, mail.ConfirmationCode = 0, ""
+	if _, err := svc.store(context.Background(), uuid.New(), trip, mail, "raw", "paste"); err == nil || creates != 1 {
+		t.Errorf("no code to be taken: %v, after %d inserts, want one", err, creates)
+	}
+}
+
+func TestSameByAnotherType(t *testing.T) {
+	const at, zone = "2027-03-13T08:00", "America/Toronto"
+	booked := func(kind, title, start string) dbgen.Booking {
+		return dbgen.Booking{Type: kind, Title: title, StartTime: bookingTimestamptz(start, zone)}
+	}
+	for _, tc := range []struct {
+		mail, title, start string
+		b                  dbgen.Booking
+		want               bool
+	}{
+		{"other", "one way ", at, booked("flight", "One way", at), true},
+		{"flight", "Lounge", at, booked("other", "Lounge", at), true},
+		{"other", "Pass", at, booked("flight", "One way", at), false},
+		{"other", "One way", "2027-03-14T08:00", booked("flight", "One way", at), false},
+		{"other", "One way", "", booked("flight", "One way", at), false},
+		{"other", "Pass", "", booked("transfer", "Pass", ""), true},
+		{"train", "Package", at, booked("flight", "Package", at), false},
+		{"vacation_rental", "Entire villa", at, booked("hotel", "Villa", at), true},
+		{"hotel", "Villa", at, booked("vacation_rental", "Entire villa", at), true},
+		{"tour", "Reef", at, booked("activity", "Reef by boat", at), true},
+		{"tour", "Reef", "", booked("activity", "Ruins", ""), false},
+		{"tour", "Reef", at, booked("hotel", "Reef", at), false},
+		{"other", "Parking", at, booked("other", "Insurance", at), false},
+	} {
+		if got := sameByAnotherType(ParsedBooking{Type: tc.mail, Title: tc.title, StartTime: tc.start, Timezone: zone}, tc.b); got != tc.want {
+			t.Errorf("%s %q at %q, and the %s %q: %v, want %v", tc.mail, tc.title, tc.start, tc.b.Type, tc.b.Title, got, tc.want)
+		}
+	}
+}
+
+func TestSameOther(t *testing.T) {
+	b := dbgen.Booking{Type: "other", Title: "Lounge pass", StartTime: bookingTimestamptz("2027-03-13T05:00", "UTC")}
+	insured := dbgen.Booking{Type: "other", Title: "Insurance", StartTime: bookingTimestamptz("2027-03-13", "UTC")}
+	for _, tc := range []struct {
+		title, start string
+		b            dbgen.Booking
+		want         bool
+	}{
+		{"lounge pass", "2027-03-14T05:00", b, true}, {"Your pass", "2027-03-13T05:00", b, true}, {"Your pass", "2027-03-13T06:00", b, false},
+		{"Your pass", "", b, false}, {"Parking", "2027-03-13", insured, false}, {"Parking", "", dbgen.Booking{Type: "other", Title: "Insurance"}, false},
+	} {
+		if got := sameOther(ParsedBooking{Type: "other", Title: tc.title, StartTime: tc.start, Timezone: "UTC"}, tc.b); got != tc.want {
+			t.Errorf("%q at %q, and %q: %v, want %v", tc.title, tc.start, tc.b.Title, got, tc.want)
+		}
+	}
+}
+
+func TestFirstBooked(t *testing.T) {
+	at := func(key string, minute int) dbgen.Booking {
+		return dbgen.Booking{ApartKey: key, CreatedAt: time.Date(2027, 3, 1, 0, minute, 0, 0, time.UTC)}
+	}
+	bookings := []dbgen.Booking{at("0a", 0), at("", 3), at("", 2), at(firstKey("flight"), 4)}
+	firstBooked(bookings)
+	for i, want := range []int{2, 3, 4, 0} {
+		if got := bookings[i].CreatedAt.Minute(); got != want {
+			t.Errorf("%d is the one made at minute %d, want %d", i, got, want)
+		}
 	}
 }

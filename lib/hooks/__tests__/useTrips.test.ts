@@ -215,6 +215,30 @@ describe("useUpdateTrip", () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["trips"] });
   });
 
+  it("puts the saved trip in the cache without waiting for the refetch", async () => {
+    const saved = { id: "t1", title: "Updated", startDate: "2027-03-17", themes: [] };
+    mockUpdateTrip.mockResolvedValue({ trip: saved });
+    const { wrapper, queryClient } = createWrapper();
+    // The write itself, not the cache: nothing here observes the entry, and
+    // this wrapper's gcTime of 0 may drop it before it is read.
+    const setQueryData = vi.spyOn(queryClient, "setQueryData");
+    const { result } = renderHook(() => useUpdateTrip(), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync({ id: "t1", startDate: "2027-03-17" });
+    });
+
+    const [key, write] = setQueryData.mock.calls[0]!;
+    expect(key).toEqual(["trip", "t1"]);
+    const written = write as (cached: unknown) => unknown;
+    expect(written(undefined)).toEqual(saved);
+    // The server leaves the themes out of this answer, so the ones it gave before stand.
+    expect(written({ id: "t1", title: "Old", themes: ["beach"] })).toEqual({
+      ...saved,
+      themes: ["beach"],
+    });
+  });
+
   it("skips individual trip invalidation when response trip is undefined", async () => {
     // If backend returns no trip in the response, the guard `if (trip)` prevents
     // invalidating with undefined id

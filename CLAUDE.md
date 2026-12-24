@@ -356,13 +356,13 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 
 | Hook | Transport | Purpose |
 |------|-----------|---------|
-| `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService |
+| `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService. An update writes the saved trip to the cache at once: trip settings shows a date the person has not edited from it, and sends the dates only once the person has edited one (then both, as shown), since a date a save changes is the person's and the server stops setting that trip's dates from its bookings |
 | `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches. Sends the device's IANA time zone with each message (`deviceTimeZone`), which the server uses only to tell the assistant the traveler's date. Refreshes the trip, its plan and the trip list when the chat changes the trip (`update_trip`, `tripUpdated`) |
-| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text (also refreshes the plan), delete |
+| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text, delete. Adding and deleting also refresh the trip, the trip list and the plan: the server sets a trip's dates from its bookings and puts each on the plan |
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
-| `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status |
+| `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status. Removing also refreshes the trip, the trip list and the plan, since the removed person's bookings and their items leave the trip |
 | `useTripSharing` | REST (`authFetch`) | Whether a trip has a public link (`GET /api/trips/share?trip_id=`, owner only), with `useStartSharing` and `useStopSharing`. `useShareTrip` is the Share button's action: it reads the state afresh, asks before making a link, then opens the share sheet (or copies the link where there is none) |
 | `useCalendarExport` | REST (`authFetch`) | Downloads a trip's calendar from `GET /api/trips/{id}/export/ical` and saves it; reports an event-less calendar or a failed download so the page can say so |
 | `useOnboarding` | Local state | Onboarding flow state (age gate, template selection, first trip) |

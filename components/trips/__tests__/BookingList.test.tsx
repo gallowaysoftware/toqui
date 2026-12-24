@@ -3,7 +3,11 @@ import { render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { create } from "@bufbuild/protobuf";
 import "@/lib/i18n";
-import { BookingSchema, BookingType } from "@gen/toqui/v1/booking_pb";
+import {
+  BookingSchema,
+  BookingType,
+  FlightDetailsSchema,
+} from "@gen/toqui/v1/booking_pb";
 
 vi.mock("lucide-react-native", () => {
   const Icon = () => null;
@@ -55,6 +59,47 @@ describe("BookingList", () => {
       "Air CanadaFlight · Sat, Mar 20",
       "Hyatt Regency Mexico CityHotel · Sat, Mar 2040023B",
       "Untitled bookingOther",
+    ]);
+  });
+
+  it("puts a flight with a date and no time on its day", () => {
+    const dateOnly = (id: string, departureTime: string) =>
+      booking({
+        id,
+        type: BookingType.FLIGHT,
+        title: id,
+        bookingDetails: {
+          case: "flightDetails",
+          value: create(FlightDetailsSchema, { legs: [{ departureTime }] }),
+        },
+      });
+    // Already the 20th in UTC.
+    const eveBefore = booking({
+      id: "d",
+      type: BookingType.RESTAURANT,
+      title: "Dinner",
+      startTime: at("2027-03-20T01:00:00Z"),
+      timezone: "America/Toronto",
+    });
+    render(
+      createElement(BookingList, {
+        bookings: [
+          someday,
+          dateOnly("Unread", "soon"),
+          dateOnly("Home", "2027-03-27"),
+          hotel,
+          dateOnly("Out", "2027-03-20"),
+          eveBefore,
+        ],
+      }),
+    );
+    expect(rows()).toEqual([
+      "DinnerRestaurant · Fri, Mar 19",
+      "OutFlight · Sat, Mar 20",
+      "Hyatt Regency Mexico CityHotel · Sat, Mar 2040023B",
+      "HomeFlight · Sat, Mar 27",
+      "Untitled bookingOther",
+      "UnreadFlight",
     ]);
   });
 

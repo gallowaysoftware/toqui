@@ -44,9 +44,37 @@ SET title = COALESCE(NULLIF(sqlc.arg(title)::text, ''), title),
     notes = COALESCE(sqlc.arg(notes), notes),
     cover_image_url = COALESCE(NULLIF(sqlc.arg(cover_image_url)::text, ''), cover_image_url),
     timezone = COALESCE(NULLIF(sqlc.arg(timezone)::text, ''), timezone),
+    -- A date a person changes is theirs from then on. One sent back as it
+    -- stands is not a change: a client may send both with every save.
+    dates_from_bookings = dates_from_bookings
+        AND COALESCE(sqlc.arg(start_date), start_date) IS NOT DISTINCT FROM start_date
+        AND COALESCE(sqlc.arg(end_date), end_date) IS NOT DISTINCT FROM end_date,
     updated_at = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
+
+-- name: LockTrip :one
+-- The one lock on a trip's plan and dates: held by a plan edit, by a person's
+-- change of the start, and by what follows from a booking or from a change in
+-- who can edit the trip. No access check of its own: each of them makes one.
+-- NO KEY: a plan item being inserted holds a key-share lock on its trip, and
+-- an itinerary replace that has deleted the items this transaction goes on
+-- to move would otherwise deadlock with it.
+SELECT * FROM trips WHERE id = $1 FOR NO KEY UPDATE;
+
+-- name: SetTripDatesFromBookings :one
+-- No access check of its own: only under LockTrip.
+UPDATE trips
+SET start_date = sqlc.arg(start_date), end_date = sqlc.arg(end_date),
+    dates_from_bookings = TRUE, updated_at = NOW()
+WHERE id = sqlc.arg(id)
+RETURNING *;
+
+-- name: ClearTripDatesFromBookings :exec
+-- No access check of its own: only under LockTrip.
+UPDATE trips
+SET start_date = NULL, end_date = NULL, dates_from_bookings = FALSE, updated_at = NOW()
+WHERE id = $1;
 
 -- name: UpdateTripDestination :execresult
 UPDATE trips

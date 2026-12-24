@@ -166,8 +166,16 @@ export function useRemoveCollaborator() {
         throw new Error(`Failed to remove collaborator: ${res.status}`);
       }
     },
-    onSuccess: (_data, variables) => {
-      void queryClient.invalidateQueries({ queryKey: ["collaborators", variables.tripId] });
+    onSuccess: (_data, { tripId }) => {
+      // Their bookings leave the trip and its plan, and the server sets its dates again.
+      for (const queryKey of [
+        ["collaborators", tripId],
+        ["trip", tripId],
+        ["trips"],
+        ["itinerary", tripId],
+      ]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
     },
   });
 }

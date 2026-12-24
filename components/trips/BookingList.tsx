@@ -17,19 +17,34 @@ export type ListedBooking = Pick<
   | "confirmationCode"
   | "startTime"
   | "timezone"
->;
+> &
+  Partial<Pick<Booking, "bookingDetails">>;
 
-const startSeconds = (booking: ListedBooking) =>
-  booking.startTime
-    ? Number(booking.startTime.seconds)
-    : Number.POSITIVE_INFINITY;
+/** The date of a flight's first leg, which is all there is of when it leaves if its mail gave no time. */
+function legDate(booking: Partial<Pick<Booking, "bookingDetails">>) {
+  const details = booking.bookingDetails;
+  if (details?.case !== "flightDetails") return null;
+  const leaves = details.value.legs[0]?.departureTime ?? "";
+  return /^\d{4}-\d{2}-\d{2}/.exec(leaves.trim())?.[0] ?? null;
+}
+
+function startSeconds(booking: ListedBooking): number {
+  if (booking.startTime) return Number(booking.startTime.seconds);
+  // Noon UTC is within the date nearly everywhere, so the day before sorts before it.
+  const noon = Date.parse(`${legDate(booking)}T12:00Z`);
+  return Number.isNaN(noon) ? Number.POSITIVE_INFINITY : noon / 1000;
+}
 
 /** The calendar day a booking starts on, where it happens; the viewer's own day when its zone is unusable. */
 export function bookingDay(
-  booking: Pick<Booking, "startTime" | "timezone">,
+  booking: Pick<Booking, "startTime" | "timezone"> &
+    Partial<Pick<Booking, "bookingDetails">>,
   locale: string | undefined,
 ): string | null {
-  if (!booking.startTime) return null;
+  if (!booking.startTime) {
+    const date = legDate(booking);
+    return date && (formatTripDay(date, locale, { weekday: true }) || null);
+  }
   const start = new Date(Number(booking.startTime.seconds) * 1000);
   const isoIn = (timeZone: string | undefined) => {
     const parts = new Intl.DateTimeFormat("en-US", {

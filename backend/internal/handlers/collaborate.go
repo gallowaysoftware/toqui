@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/audit"
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/email"
 	"github.com/gallowaysoftware/toqui/backend/internal/ratelimit"
@@ -25,10 +28,15 @@ import (
 // maxInvitesPerTrip is the maximum number of collaborators allowed per trip.
 const maxInvitesPerTrip = 10
 
+// memberChangeTimeout bounds a change to who is on a trip, which waits for
+// the trip's lock. Whatever else holds the lock is a few queries long.
+const memberChangeTimeout = 3 * time.Second
+
 // CollaborateHandler handles trip collaboration endpoints.
 type CollaborateHandler struct {
 	authSvc       *auth.Service
 	tripSvc       *trip.Service
+	bookingSvc    *booking.Service
 	queries       *dbgen.Queries
 	emailSvc      *email.Sender
 	appURL        string
@@ -40,6 +48,7 @@ func NewCollaborateHandler(authSvc *auth.Service, pool *pgxpool.Pool, emailSvc *
 	return &CollaborateHandler{
 		authSvc:       authSvc,
 		tripSvc:       trip.NewService(pool),
+		bookingSvc:    booking.NewService(pool, nil),
 		queries:       dbgen.New(pool),
 		emailSvc:      emailSvc,
 		appURL:        appURL,
@@ -240,11 +249,19 @@ func (h *CollaborateHandler) HandleAcceptInvite(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Accept the invite
-	accepted, err := h.queries.AcceptInvite(ctx, dbgen.AcceptInviteParams{
-		InviteToken: pgtype.Text{String: req.Token, Valid: true},
-		UserID:      pgtype.UUID{Bytes: userID, Valid: true},
+	var accepted dbgen.TripCollaborator
+	err = h.changeMembers(ctx, collab.TripID, func(ctx context.Context, q *dbgen.Queries) ([]pgtype.UUID, error) {
+		var err error
+		accepted, err = q.AcceptInvite(ctx, dbgen.AcceptInviteParams{
+			InviteToken: pgtype.Text{String: req.Token, Valid: true},
+			UserID:      pgtype.UUID{Bytes: userID, Valid: true},
+		})
+		return nil, err
 	})
+	if errors.Is(err, context.DeadlineExceeded) {
+		http.Error(w, tripBusy, http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		slog.Error("accept invite failed", "error", err, "trip_id", collab.TripID)
 		http.Error(w, "internal error", http.StatusInternalServerError)
@@ -386,16 +403,25 @@ func (h *CollaborateHandler) HandleRemoveCollaborator(w http.ResponseWriter, r *
 		return
 	}
 
-	removed, err := h.queries.RemoveCollaborator(ctx, dbgen.RemoveCollaboratorParams{
-		TripID: tripID,
-		Email:  emailStr,
+	var removed []pgtype.UUID
+	err = h.changeMembers(ctx, tripID, func(ctx context.Context, q *dbgen.Queries) ([]pgtype.UUID, error) {
+		var err error
+		removed, err = q.RemoveCollaborator(ctx, dbgen.RemoveCollaboratorParams{
+			TripID: tripID,
+			Email:  emailStr,
+		})
+		return removed, err
 	})
+	if errors.Is(err, context.DeadlineExceeded) {
+		http.Error(w, tripBusy, http.StatusServiceUnavailable)
+		return
+	}
 	if err != nil {
 		slog.Error("remove collaborator failed", "error", err, "trip_id", tripID, "email", maskEmail(emailStr))
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
 	}
-	if removed == 0 {
+	if len(removed) == 0 {
 		http.Error(w, "collaborator not found", http.StatusNotFound)
 		return
 	}
@@ -407,6 +433,14 @@ func (h *CollaborateHandler) HandleRemoveCollaborator(w http.ResponseWriter, r *
 	)
 
 	w.WriteHeader(http.StatusNoContent)
+}
+
+const tripBusy = "the trip is being changed, please try again"
+
+func (h *CollaborateHandler) changeMembers(ctx context.Context, tripID uuid.UUID, change func(ctx context.Context, q *dbgen.Queries) ([]pgtype.UUID, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, memberChangeTimeout)
+	defer cancel()
+	return h.bookingSvc.ChangeMembers(ctx, tripID, change)
 }
 
 // normalizeInviteEmail is the form an invited address is stored in. Removal

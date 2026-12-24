@@ -7,6 +7,7 @@ type Leg = {
   departs: number | null;
   arrives: number | null;
   flight: string;
+  dateOnly: boolean;
 };
 /** One booking's legs with its changes of planes folded away: where it leaves from and where it ends up. */
 type Journey = {
@@ -17,6 +18,7 @@ type Journey = {
   timed: boolean;
   /** The first leg's own departure and the last leg's arrival, on the airport's clock. */
   clock: number | null;
+  dateOnly: boolean;
   arrives: number | null;
   flights: string[];
   via: string[];
@@ -58,6 +60,8 @@ function wallClock(text: string): number | null {
   );
 }
 
+const isDateOnly = (text: string) => /^\d{4}-\d{2}-\d{2}$/.test(text.trim());
+
 function legsOf(booking: Booking): Leg[] {
   const details =
     booking.bookingDetails.case === "flightDetails"
@@ -71,6 +75,7 @@ function legsOf(booking: Booking): Leg[] {
           departs: wallClock(leg.departureTime),
           arrives: wallClock(leg.arrivalTime),
           flight: leg.flightNumber || leg.airline || booking.provider,
+          dateOnly: isDateOnly(leg.departureTime),
         }))
       : [
           {
@@ -80,6 +85,7 @@ function legsOf(booking: Booking): Leg[] {
             arrives: null,
             flight:
               details?.flightNumber || details?.airline || booking.provider,
+            dateOnly: false,
           },
         ];
   const legs: Leg[] = [];
@@ -127,6 +133,7 @@ function journeysOf(booking: Booking): Journey[] {
         departs,
         timed: departs !== null,
         clock: leg.departs,
+        dateOnly: leg.dateOnly,
         arrives: null,
         flights: [],
         via: [],
@@ -227,6 +234,8 @@ export type RouteStop = {
   /** Clock times at this airport as UTC milliseconds; null when the booking gave none. */
   arrives: number | null;
   departs: number | null;
+  /** The booking gave the day it departs and no time, so `departs` is midnight. */
+  departsDateOnly?: true;
   /** Nights between arriving and leaving, when both are known. */
   nights: number | null;
   /** The flight on to the next stop; null at the end of the route and before a stretch not flown. */
@@ -250,6 +259,7 @@ export function routeTimeline(bookings: Booking[]): RouteStop[] {
     }
     if (journey.to === journey.from) continue;
     here.departs = journey.clock;
+    if (journey.dateOnly) here.departsDateOnly = true;
     here.onward = { flights: journey.flights, via: journey.via };
     stops.push({
       code: journey.to,

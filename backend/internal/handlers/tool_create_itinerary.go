@@ -513,7 +513,7 @@ func defaultDayFor(tr dbgen.Trip, existing []dbgen.ItineraryItem, now time.Time)
 		if l, ok := booking.LoadZone(tr.Timezone.String); ok {
 			loc = l
 		}
-		today := int(dayNumberForDate(tr, now.In(loc)))
+		today := int(trip.DayNumber(tr, now.In(loc)))
 		if last > 0 && today > last {
 			today = last
 		}

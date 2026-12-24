@@ -694,6 +694,112 @@ func TestPlanEdit_EditsToOneTripTakeTurns(t *testing.T) {
 	}
 }
 
+// A removal from the trip holds the lock a plan edit waits for, so an edit
+// that was already asked for is refused once the removal is through.
+func TestPlanEdit_AnEditorRemovedWhileItWaitsChangesNothing(t *testing.T) {
+	e := newPlanEnv(t, 0, "1: Hike | 2: Lunch")
+	whileHeld(t, &TestEnv{Pool: e.pool}, e.trip.ID, `WITH held AS (SELECT id FROM trips WHERE id = $1 FOR NO KEY UPDATE)
+		DELETE FROM trip_collaborators c USING held WHERE c.trip_id = held.id`, func() error {
+		_, err := e.tripSvc.MoveItineraryItem(context.Background(), e.editor.ID, e.trip.ID, e.id("Hike"), 2, 1)
+		if !errors.Is(err, trip.ErrNotOwnerOrEditor) {
+			return fmt.Errorf("a removed editor's move: %w, want ErrNotOwnerOrEditor", err)
+		}
+		return nil
+	}, func() {})
+	e.wantStored("after the removal", "1: Hike | 2: Lunch")
+}
+
+// The chat's plan edits and what a booking does to its trip work on the same
+// rows under the same lock: each finds the other's days and positions, and
+// leaves every day numbered 1..n.
+func TestPlanEdit_OnATripThatFollowsItsBookings(t *testing.T) {
+	e := newPlanEnv(t, 0, "3: Hike Lunch | 4: Museum")
+	env := &TestEnv{Pool: e.pool}
+	// Unscheduled items are no sequence, and a planned one's 0 is only its place.
+	e.add(e.trip.ID, "0: Idea | 9: Late Early")
+	if _, err := e.pool.Exec(context.Background(), `UPDATE itinerary_items SET order_in_day = CASE title WHEN 'Idea' THEN 7 WHEN 'Late' THEN 0 ELSE 1 END,
+		start_time = CASE title WHEN 'Late' THEN '2027-03-21T20:00:00Z'::timestamptz WHEN 'Early' THEN '2027-03-21T10:00:00Z' END
+		WHERE trip_id = $1 AND title IN ('Idea', 'Late', 'Early')`, e.trip.ID); err != nil {
+		t.Fatalf("place items: %v", err)
+	}
+	book := func(parsedJSON string) {
+		t.Helper()
+		pasteBooking(t, env, e.owner.ID, e.trip.ID, parsedJSON)
+	}
+	activity := func(title, start string) string {
+		return fmt.Sprintf(`{"type":"activity","confirmation_code":%q,"provider":"Marina","title":%q,"start_time":%q,"timezone":"America/Cancun"}`,
+			"C-"+title, title, start)
+	}
+	cruise := activity("Cruise", "2027-03-15T22:00:00")
+
+	book(stay("RS", "Resort", "2027-03-13", "2027-03-21"))
+	book(cruise)
+	wantTripDates(t, env, e.trip.ID, "2027-03-13", "2027-03-21")
+	e.wantStored("two bookings on an undated plan", "0: Idea@7 | 1: Resort | 3: Cruise Hike Lunch | 4: Museum | 9: Late Early")
+
+	items, err := e.tripSvc.GetItinerary(context.Background(), e.trip.ID)
+	if err != nil {
+		t.Fatalf("read the plan: %v", err)
+	}
+	for _, it := range items {
+		e.items[it.Title.String] = it
+	}
+	e.say(&recordingAIProvider{turns: [][]ai.Event{
+		planToolTurn("call_hike", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":4,"position":1}`, e.ref("Hike"))),
+		planToolTurn("call_cruise", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":2}`, e.ref("Cruise"))),
+		textTurn("Moved."),
+	}}, e.owner.ID, planning, "Move the hike to day 4 and the cruise to day 2.")
+	moved := "0: Idea@7 | 1: Resort | 2: Cruise | 3: Lunch | 4: Hike Museum | 9: Late Early"
+	e.wantStored("the chat's moves", moved)
+	if got := e.planResult("call_hike").PlanNow; len(got) != 2 || got[1].Day != 4 || !strings.Contains(got[1].Date, "Mar 16 2027") || len(got[1].Items) != 2 {
+		t.Errorf("plan_now = %+v, want days 3 and 4 as stored, day 4 on Mar 16", got)
+	}
+
+	book(cruise)
+	e.wantStored("the cruise sent again, unchanged", moved)
+
+	book(activity("Show", "2027-03-16T20:00:00"))
+	book(activity("Market", "2027-03-16T09:00:00"))
+	book(activity("Gala", "2027-03-16T22:30:00"))
+	e.wantStored("three bookings onto a planned day, in no order", "0: Idea@7 | 1: Resort | 2: Cruise | 3: Lunch | 4: Market Show Gala Hike Museum | 9: Late Early")
+
+	moveBooked := func(title string, day, pos int) {
+		t.Helper()
+		var id uuid.UUID
+		if err := e.pool.QueryRow(context.Background(), `SELECT id FROM itinerary_items WHERE trip_id = $1 AND title = $2`, e.trip.ID, title).Scan(&id); err != nil {
+			t.Fatalf("find %s: %v", title, err)
+		}
+		if _, err := e.tripSvc.MoveItineraryItems(context.Background(), e.owner.ID, e.trip.ID, []uuid.UUID{id}, day, pos, trip.DisplacedStay); err != nil {
+			t.Fatalf("move %s: %v", title, err)
+		}
+	}
+	moveBooked("Show", 4, 1)
+	moveBooked("Gala", 4, 5)
+	// As an item from before the two columns were.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE itinerary_items SET booking_part = NULL, booking_date = NULL WHERE trip_id = $1 AND title = 'Gala'`, e.trip.ID); err != nil {
+		t.Fatalf("forget the gala's part: %v", err)
+	}
+
+	// The start moves two days earlier and the plan's numbers with it, so a
+	// day that keeps its date keeps its order. The cruise goes back to its own.
+	book(stay("MO", "Motel", "2027-03-11", "2027-03-13"))
+	wantTripDates(t, env, e.trip.ID, "2027-03-11", "2027-03-21")
+	e.wantStored("a booking before the trip", "0: Idea@7 | 1: Motel | 3: Resort | 5: Cruise Lunch | 6: Show Market Hike Museum Gala | 11: Late Early")
+
+	// Moved by a person the plan keeps its numbers, and bookings join other days.
+	start := time.Date(2027, 3, 12, 0, 0, 0, 0, time.UTC)
+	if _, err := e.tripSvc.Update(context.Background(), e.owner.ID, e.trip.ID, "", "", "", &start, nil, nil, "", "", "", ""); err != nil {
+		t.Fatalf("move the start: %v", err)
+	}
+	e.wantStored("a start moved by hand", "0: Idea@7 | 1: Motel | 2: Resort | 4: Cruise | 5: Market Show Gala Lunch | 6: Hike Museum | 11: Late Early")
+
+	book(activity("Show", "2027-03-15T09:00:00"))
+	e.wantStored("a corrected date", "0: Idea@7 | 1: Motel | 2: Resort | 4: Show Cruise | 5: Market Gala Lunch | 6: Hike Museum | 11: Late Early")
+	moveBooked("Market", 6, 3)
+	book(activity("Market", "2027-03-17T09:00:00"))
+	e.wantStored("a date corrected to the day the item was moved to", "0: Idea@7 | 1: Motel | 2: Resort | 4: Show Cruise | 5: Gala Lunch | 6: Hike Museum Market | 11: Late Early")
+}
+
 // A write that reaches fewer rows than the change worked out means the plan
 // is not the one that was read. Nothing of the change is kept: not the rows
 // already removed, not the rows already renumbered.

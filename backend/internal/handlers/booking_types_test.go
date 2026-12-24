@@ -231,53 +231,6 @@ func TestSetBookingDetailsOneof_VacationRental(t *testing.T) {
 	}
 }
 
-func TestItineraryItemTypeForBooking(t *testing.T) {
-	tests := []struct {
-		bookingType string
-		want        string
-	}{
-		// DB-form strings (the canonical case — booking rows store this form).
-		{"flight", "flight"},
-		{"hotel", "hotel"},
-		{"vacation_rental", "vacation_rental"},
-		{"car_rental", "car_rental"},
-		{"tour", "activity"},
-		{"activity", "activity"},
-		{"restaurant", "restaurant"},
-		{"train", "train"},
-		{"ferry", "ferry"},
-		{"bus", "bus"},
-		{"cruise", "cruise"},
-		{"transfer", "transfer"},
-		// Proto enum names (defence-in-depth).
-		{"BOOKING_TYPE_FLIGHT", "flight"},
-		{"BOOKING_TYPE_HOTEL", "hotel"},
-		{"BOOKING_TYPE_VACATION_RENTAL", "vacation_rental"},
-		{"BOOKING_TYPE_CAR_RENTAL", "car_rental"},
-		{"BOOKING_TYPE_TOUR", "activity"},
-		{"BOOKING_TYPE_ACTIVITY", "activity"},
-		{"BOOKING_TYPE_RESTAURANT", "restaurant"},
-		{"BOOKING_TYPE_TRAIN", "train"},
-		{"BOOKING_TYPE_FERRY", "ferry"},
-		{"BOOKING_TYPE_BUS", "bus"},
-		{"BOOKING_TYPE_CRUISE", "cruise"},
-		{"BOOKING_TYPE_TRANSFER", "transfer"},
-		// Unknowns fall back to generic "booking".
-		{"other", "booking"},
-		{"", "booking"},
-		{"made_up_type", "booking"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.bookingType, func(t *testing.T) {
-			got := itineraryItemTypeForBooking(tt.bookingType)
-			if got != tt.want {
-				t.Errorf("itineraryItemTypeForBooking(%q) = %q, want %q", tt.bookingType, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestSetBookingDetailsOneof_Transfer(t *testing.T) {
 	raw := json.RawMessage(`{
 		"operator": "Welcome Pickups",

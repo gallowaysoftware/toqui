@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -58,18 +57,6 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 	}
 
 	b := result.Booking
-
-	// Auto-link: create an itinerary item for the booking so it appears
-	// in the day-by-day view. This is best-effort — failure does not
-	// block the booking response. Skip on merges: the itinerary item
-	// is already linked to the existing booking.
-	// Pass the caller userID so the SQL-gated insert re-checks authz
-	// (defence-in-depth; the service already verified it during
-	// CreateBookingForOwnerOrEditor, but any future code path that reaches
-	// autoLinkBookingToItinerary with a mismatched pair should still be safe).
-	if h.queries != nil && b.TripID.Valid && !result.WasUpdated {
-		h.autoLinkBookingToItinerary(ctx, userID, uuid.UUID(b.TripID.Bytes), b)
-	}
 
 	return connect.NewResponse(&toquiv1.IngestBookingResponse{
 		Booking:           bookingToProto(b),
@@ -143,9 +130,6 @@ func (h *BookingHandler) IngestEmail(ctx context.Context, req *connect.Request[t
 	}
 
 	b := result.Booking
-	if h.queries != nil && b.TripID.Valid && !result.WasUpdated {
-		h.autoLinkBookingToItinerary(ctx, userID, uuid.UUID(b.TripID.Bytes), b)
-	}
 
 	return connect.NewResponse(&toquiv1.IngestEmailResponse{
 		Bookings: []*toquiv1.Booking{bookingToProto(b)},
@@ -423,41 +407,6 @@ func bookingTypeToString(bt toquiv1.BookingType) string {
 	return ""
 }
 
-// itineraryItemTypeForBooking maps a booking's stored type string (DB form or
-// proto enum name) to the itinerary item type used when auto-linking a booking
-// into a trip's day-by-day plan. Unknown types fall back to "booking".
-//
-// The double-form switch (DB string + enum name) is defence-in-depth: the DB
-// stores the short form ("hotel") but tests and older paths occasionally pass
-// the enum name ("BOOKING_TYPE_HOTEL").
-func itineraryItemTypeForBooking(bookingType string) string {
-	switch bookingType {
-	case "BOOKING_TYPE_FLIGHT", "flight":
-		return "flight"
-	case "BOOKING_TYPE_HOTEL", "hotel":
-		return "hotel"
-	case "BOOKING_TYPE_VACATION_RENTAL", "vacation_rental":
-		return "vacation_rental"
-	case "BOOKING_TYPE_CAR_RENTAL", "car_rental":
-		return "car_rental"
-	case "BOOKING_TYPE_TOUR", "BOOKING_TYPE_ACTIVITY", "tour", "activity":
-		return "activity"
-	case "BOOKING_TYPE_RESTAURANT", "restaurant":
-		return "restaurant"
-	case "BOOKING_TYPE_TRAIN", "train":
-		return "train"
-	case "BOOKING_TYPE_FERRY", "ferry":
-		return "ferry"
-	case "BOOKING_TYPE_BUS", "bus":
-		return "bus"
-	case "BOOKING_TYPE_CRUISE", "cruise":
-		return "cruise"
-	case "BOOKING_TYPE_TRANSFER", "transfer":
-		return "transfer"
-	}
-	return "booking"
-}
-
 var bookingSourceMap = map[string]toquiv1.BookingSource{
 	"email":  toquiv1.BookingSource_BOOKING_SOURCE_EMAIL,
 	"manual": toquiv1.BookingSource_BOOKING_SOURCE_MANUAL,
@@ -730,146 +679,4 @@ func setBookingDetailsOneof(proto *toquiv1.Booking, bookingType string, raw json
 			}
 		}
 	}
-}
-
-// autoLinkBookingToItinerary creates an itinerary item linked to a booking
-// so it appears in the day-by-day view. Skips if a linked item already
-// exists. Uses the SQL-gated CreateItineraryItemFromBookingForOwnerOrEditor
-// query so a mismatched (callerID, tripID) pair can't plant items into a
-// foreign trip (#361 defence-in-depth — the service-layer
-// CreateBookingForOwnerOrEditor already verifies this, but we want the
-// insert to be safe regardless of how it's reached).
-func (h *BookingHandler) autoLinkBookingToItinerary(ctx context.Context, callerID, tripID uuid.UUID, b *dbgen.Booking) {
-	// Check if an itinerary item is already linked to this booking.
-	_, err := h.queries.GetItineraryItemByBooking(ctx, dbgen.GetItineraryItemByBookingParams{
-		BookingID: pgtype.UUID{Bytes: b.ID, Valid: true},
-		TripID:    tripID,
-	})
-	if err == nil {
-		// Already linked, nothing to do.
-		return
-	}
-
-	// Map booking type to itinerary item type.
-	itemType := itineraryItemTypeForBooking(b.Type)
-
-	// Map the booking's start time to an itinerary day via the trip's
-	// start date. The user can reorder later.
-	trip, tripErr := h.queries.GetTripByIDOrCollaborator(ctx, dbgen.GetTripByIDOrCollaboratorParams{
-		ID:     tripID,
-		UserID: callerID,
-	})
-	if tripErr != nil {
-		slog.Warn("auto-link: trip fetch failed, day mapping falls back",
-			"error", tripErr, "booking_id", b.ID, "trip_id", tripID)
-		trip = dbgen.Trip{} // zero StartDate → helper fallback paths
-	}
-	dayNumber := dayNumberForBooking(trip, b.StartTime, b.Timezone)
-	laterJourneys := booking.LaterJourneys(*b)
-	endTime := b.EndTime
-	if len(laterJourneys) > 0 {
-		// The booking's end may be its final arrival home, which would
-		// stretch the outbound item across the whole trip.
-		endTime = pgtype.Timestamptz{}
-	}
-	description := pgtype.Text{
-		String: fmt.Sprintf("Booking: %s (confirmation: %s)",
-			b.Provider.String, b.ConfirmationCode.String),
-		Valid: b.Provider.Valid || b.ConfirmationCode.Valid,
-	}
-
-	_, createErr := h.queries.CreateItineraryItemFromBookingForOwnerOrEditor(ctx, dbgen.CreateItineraryItemFromBookingForOwnerOrEditorParams{
-		TripID:      tripID,
-		DayNumber:   pgtype.Int4{Int32: dayNumber, Valid: true},
-		OrderInDay:  pgtype.Int4{Int32: 0, Valid: true}, // top of the day
-		Type:        pgtype.Text{String: itemType, Valid: true},
-		Title:       pgtype.Text{String: b.Title, Valid: true},
-		Description: description,
-		StartTime:   b.StartTime,
-		EndTime:     endTime,
-		BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
-		UserID:      callerID,
-		Timezone:    itemTimezone(b.StartTime.Valid, b.Timezone.String),
-	})
-	if createErr != nil {
-		slog.Warn("auto-link booking to itinerary failed", "error", createErr, "booking_id", b.ID, "trip_id", tripID)
-		return
-	}
-	slog.Info("auto-linked booking to itinerary", "booking_id", b.ID, "trip_id", tripID, "type", itemType, "day", dayNumber)
-
-	for _, j := range laterJourneys {
-		// A split needs a readable departure, so local is always set here.
-		instant, hasInstant, local, _ := booking.JourneyDeparture(j)
-		day := dayNumberForDate(trip, local)
-		_, err := h.queries.CreateItineraryItemFromBookingForOwnerOrEditor(ctx, dbgen.CreateItineraryItemFromBookingForOwnerOrEditorParams{
-			TripID:      tripID,
-			DayNumber:   pgtype.Int4{Int32: day, Valid: true},
-			OrderInDay:  pgtype.Int4{Int32: 0, Valid: true},
-			Type:        pgtype.Text{String: itemType, Valid: true},
-			Title:       pgtype.Text{String: booking.JourneyTitle(j), Valid: true},
-			Description: description,
-			StartTime:   pgtype.Timestamptz{Time: instant, Valid: hasInstant},
-			BookingID:   pgtype.UUID{Bytes: b.ID, Valid: true},
-			UserID:      callerID,
-			Timezone:    itemTimezone(hasInstant, j[0].DepartureTimezone),
-		})
-		if err != nil {
-			slog.Warn("auto-link later flight journey failed", "error", err, "booking_id", b.ID, "trip_id", tripID)
-			continue
-		}
-		slog.Info("auto-linked later flight journey", "booking_id", b.ID, "trip_id", tripID, "day", day)
-	}
-}
-
-// itemTimezone is the zone an itinerary item's start time is shown in: NULL
-// for an item with no time to show, or a zone this server cannot load.
-func itemTimezone(hasTime bool, tz string) pgtype.Text {
-	if _, ok := booking.LoadZone(tz); !hasTime || !ok {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: strings.TrimSpace(tz), Valid: true}
-}
-
-// dayNumberForBooking maps a booking's start time to a 1-based itinerary
-// day number relative to the trip's start date. Calendar dates are compared
-// in the booking's own timezone when the parser extracted one (a flight
-// departs on the day printed on the ticket), then the trip's timezone,
-// then UTC — an evening departure must not slip a day just because the
-// server runs in UTC. Returns 0 ("Unscheduled" bucket) when the booking
-// has no start time, and clamps to day 1 when the trip has no start date
-// or the booking predates it.
-func dayNumberForBooking(trip dbgen.Trip, startTime pgtype.Timestamptz, bookingTZ pgtype.Text) int32 {
-	if !startTime.Valid {
-		return 0
-	}
-	if !trip.StartDate.Valid {
-		return 1
-	}
-	loc := time.UTC
-	for _, tz := range []pgtype.Text{bookingTZ, trip.Timezone} {
-		if l, ok := booking.LoadZone(tz.String); ok {
-			loc = l
-			break
-		}
-	}
-	return dayNumberForDate(trip, startTime.Time.In(loc))
-}
-
-// dayNumberForDate maps the calendar date of local, as read on its own wall
-// clock, to a 1-based day of the trip, clamped to day 1.
-func dayNumberForDate(trip dbgen.Trip, local time.Time) int32 {
-	if !trip.StartDate.Valid {
-		return 1
-	}
-	sy, sm, sd := trip.StartDate.Time.Date()
-	by, bm, bd := local.Date()
-	// Re-anchor both calendar dates in a common location so the
-	// subtraction counts whole days.
-	startDay := time.Date(sy, sm, sd, 0, 0, 0, 0, time.UTC)
-	bookingDay := time.Date(by, bm, bd, 0, 0, 0, 0, time.UTC)
-	day := int32(bookingDay.Sub(startDay)/(24*time.Hour)) + 1
-	if day < 1 {
-		return 1
-	}
-	return day
 }

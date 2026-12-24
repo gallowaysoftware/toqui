@@ -174,12 +174,27 @@ func (s *Service) editPlan(ctx context.Context, userID, tripID uuid.UUID, change
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.queries.WithTx(tx)
 
-	t, err := qtx.LockTripForPlanEdit(ctx, dbgen.LockTripForPlanEditParams{TripID: tripID, UserID: userID})
+	t, err := qtx.LockTrip(ctx, tripID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotOwnerOrEditor
 	}
 	if err != nil {
 		return nil, fmt.Errorf("lock trip: %w", err)
+	}
+	// Under the lock, which a removal from the trip holds too: someone taken
+	// off it while this waited is refused.
+	if t.UserID != userID {
+		editor, err := qtx.IsAcceptedCollaboratorWithRole(ctx, dbgen.IsAcceptedCollaboratorWithRoleParams{
+			TripID: tripID,
+			UserID: pgtype.UUID{Bytes: userID, Valid: true},
+			Role:   "editor",
+		})
+		if err != nil {
+			return nil, fmt.Errorf("check edit access: %w", err)
+		}
+		if !editor {
+			return nil, ErrNotOwnerOrEditor
+		}
 	}
 	items, err := qtx.ListItineraryItemsByTrip(ctx, tripID)
 	if err != nil {
