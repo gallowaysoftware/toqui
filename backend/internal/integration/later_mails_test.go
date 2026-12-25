@@ -192,16 +192,16 @@ func TestIngestBooking_ByWhenAMailWasIssued(t *testing.T) {
 		}
 	}
 
-	// The text kept beside a booking is that of the mail it is as.
+	// The texts of all its mails are kept, the last taken first, one issued before those last, each once.
 	texts := newTrip(t, env, user)
-	for _, m := range [][2]string{{issued(change, "2026-10-02"), "newer"}, {issued(first, "2026-10-01"), "older"}} {
+	for _, m := range [][2]string{{issued(change, "2026-10-02"), "newer"}, {issued(first, "2026-10-01"), "older"}, {issued(change, "2026-10-02"), "newer"}} {
 		if _, err := bookingHandler(env, m[0]).IngestBooking(auth.ContextWithUserID(context.Background(), user), connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: texts.String(), RawText: m[1]})); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var text string
-	if err := env.Pool.QueryRow(context.Background(), "SELECT raw_source FROM bookings WHERE trip_id = $1", texts).Scan(&text); err != nil || text != "newer" {
-		t.Errorf("kept the text of the %s mail, %v", text, err)
+	if err := env.Pool.QueryRow(context.Background(), "SELECT raw_source FROM bookings WHERE trip_id = $1", texts).Scan(&text); err != nil || !slices.Equal(booking.Mails(text), []string{"newer", "older"}) {
+		t.Errorf("kept %q, %v", text, err)
 	}
 
 	// An older mail adds what the newer had nothing of.
@@ -1031,5 +1031,28 @@ func TestIngestBooking_ALongJourneyToldAsOneFlight(t *testing.T) {
 		if got := ends.UTC().Format(time.RFC3339) + " " + last.Format(time.DateOnly); got != "2027-07-11T18:00:00Z 2027-07-12" {
 			t.Errorf("%s: lands, and the trip ends, %s", name, got)
 		}
+	}
+}
+
+// A seat's price is not that of the flights, even where it came first.
+func TestIngestBooking_WhatANoticeCosts(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "price").ID
+	tripID := newTrip(t, env, user)
+	mail := func(kind string, cents int) string {
+		return fmt.Sprintf(`{"type":"flight","mail_kind":%q,"confirmation_code":"PNR1","price_cents":%d,"currency":"CAD","timezone":"America/Toronto","start_time":"2027-03-13T06:10:00","details":{"flight_number":"AC1","departure_airport":"YOW","arrival_airport":"CUN"}}`, kind, cents)
+	}
+	for _, tc := range []struct {
+		kind        string
+		cents, want int64
+	}{
+		{"notice", 2500, 2500}, {"notice", 431855, 431855}, {"notice", 2500, 431855}, {"cancellation", 2500, 431855},
+		{"itinerary", 420000, 420000},
+	} {
+		if got := pasteBooking(t, env, user, tripID, mail(tc.kind, int(tc.cents))).Booking.GetPriceCents(); got != tc.want {
+			t.Errorf("after the %s of %d: %d, want %d", tc.kind, tc.cents, got, tc.want)
+		}
+		aDayLater(t, env, tripID)
 	}
 }
