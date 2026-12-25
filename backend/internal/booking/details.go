@@ -18,8 +18,8 @@ type FlightLeg struct {
 	// DepartureTimezone is the IANA zone of DepartureAirport; the leg times
 	// are local wall clock without an offset.
 	DepartureTimezone string `json:"departure_timezone,omitempty"`
-	// ArrivalTimezone is the IANA zone of ArrivalAirport. The parser is not
-	// asked for it, so it is usually empty; see JourneyArrival.
+	// ArrivalTimezone is the IANA zone of ArrivalAirport, empty on bookings
+	// parsed before it was asked for; see JourneyArrival.
 	ArrivalTimezone string `json:"arrival_timezone,omitempty"`
 }
 
@@ -28,6 +28,7 @@ type FlightDetails struct {
 	FlightNumber      string         `json:"flight_number,omitempty"`
 	DepartureAirport  string         `json:"departure_airport,omitempty"`
 	ArrivalAirport    string         `json:"arrival_airport,omitempty"`
+	ArrivalTimezone   string         `json:"arrival_timezone,omitempty"`
 	DepartureTerminal string         `json:"departure_terminal,omitempty"`
 	ArrivalTerminal   string         `json:"arrival_terminal,omitempty"`
 	Seat              string         `json:"seat,omitempty"`

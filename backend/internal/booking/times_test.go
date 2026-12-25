@@ -436,6 +436,90 @@ func TestTimesFromLegs_TheLegKnowsItsZone(t *testing.T) {
 	}
 }
 
+// A non-stop lists no legs: its details say which clock it lands on.
+func TestTimesFromLegs_ANonStopLandsOnItsOwnClock(t *testing.T) {
+	for _, tc := range []struct{ name, kind, start, end, arrives, want string }{
+		{"two hours behind", "flight", "2027-07-13T09:25", "2027-07-13T12:55", "America/Cancun", "2027-07-13T17:55:00Z"},
+		{"before it left, over the date line", "flight", "2027-07-13T23:00", "2027-07-13T06:30", "Pacific/Honolulu", "2027-07-13T16:30:00Z"},
+		{"read a day late over the date line", "flight", "2027-07-13T17:00", "2027-07-14T06:00", "Pacific/Honolulu", "2027-07-13T16:00:00Z"},
+		{"a journey of 30 hours given as one flight", "flight", "2027-07-13T09:25", "2027-07-15T02:25", "Asia/Bangkok", "2027-07-14T19:25:00Z"},
+		{"an offset of its own", "flight", "2027-07-13T09:25", "2027-07-13T12:55-05:00", "Asia/Tokyo", "2027-07-13T17:55:00Z"},
+		{"no zone", "flight", "2027-07-13T09:25", "2027-07-13T12:55", "", ""},
+		{"not a zone", "flight", "2027-07-13T09:25", "2027-07-13T12:55", "Cancun", ""},
+		{"no time of day", "flight", "2027-07-13T09:25", "2027-07-14", "America/Cancun", ""},
+		{"a start with no time of day", "flight", "2027-07-13", "2027-07-13T12:55", "America/Cancun", ""},
+		{"lands before it leaves", "flight", "2027-07-13T09:25", "2027-07-13T07:55", "America/Cancun", ""},
+		{"more than two days on", "flight", "2027-07-13T09:25", "2027-07-20T12:55", "America/Cancun", ""},
+		{"not a flight", "train", "2027-07-13T09:25", "2027-07-13T12:55", "America/Cancun", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from := "America/Toronto"
+			if tc.arrives == "Pacific/Honolulu" {
+				from = "Asia/Tokyo"
+			}
+			p := ParsedBooking{Type: tc.kind, StartTime: tc.start, EndTime: tc.end, Timezone: from, Details: json.RawMessage(`{"arrival_timezone":"` + tc.arrives + `"}`)}
+			timesFromLegs(&p)
+			got := bookingTimestamptz(p.EndTime, endTimezone(&p))
+			if tc.want == "" {
+				if got.Valid {
+					t.Errorf("end = %s, want none", got.Time.UTC())
+				}
+				return
+			}
+			wantUTC(t, "end", got.Time, got.Valid, tc.want)
+		})
+	}
+}
+
+// Only over the date line, and only where the day before is the day it left.
+func TestRightDay(t *testing.T) {
+	const halifax, bangkok, auckland, la, tokyo, vancouver = "America/Halifax", "Asia/Bangkok", "Pacific/Auckland", "America/Los_Angeles", "Asia/Tokyo", "America/Vancouver"
+	for _, tc := range []struct{ name, departs, from, arrives, to, want string }{
+		{"Tokyo to Vancouver", "2027-07-10T17:00", tokyo, "2027-07-11T09:55", vancouver, "2027-07-10T09:55:00"},
+		{"Auckland to Los Angeles", "2027-07-10T20:00", auckland, "2027-07-11T13:00", la, "2027-07-10T13:00:00"},
+		{"Auckland to Honolulu, landing the date before", "2027-07-10T09:00", auckland, "2027-07-10T19:30", "Pacific/Honolulu", "2027-07-09T19:30:00"},
+		{"Halifax to Bangkok by way of others", "2027-07-10T08:00", halifax, "2027-07-12T01:00", bangkok, ""},
+		{"and home", "2027-07-20T23:00", bangkok, "2027-07-21T20:00", halifax, ""},
+		{"Auckland to London by way of others", "2027-07-10T14:00", auckland, "2027-07-11T09:00", "Europe/London", ""},
+		{"westward, the arrival zone read wrong", "2027-07-10T22:00", la, "2027-07-12T05:30", la, ""},
+		{"westward, the departure zone read wrong", "2027-07-10T22:00", auckland, "2027-07-12T05:30", auckland, ""},
+		{"a day later than it left on any reading", "2027-07-10T06:00", tokyo, "2027-07-11T09:55", vancouver, ""},
+	} {
+		if got, ok := rightDay(tc.departs, tc.from, tc.arrives, tc.to); got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestTimesFromLegs_ALegLandsOnTheRightDay(t *testing.T) {
+	for _, tc := range []struct{ name, arrives, zone, want, end string }{
+		{"over the date line, read a day late", "2027-07-11T09:55", "America/Vancouver", "2027-07-10T09:55:00", "2027-07-10T16:55:00Z"},
+		{"read right", "2027-07-10T09:55", "America/Vancouver", "2027-07-10T09:55", "2027-07-10T16:55:00Z"},
+		{"a long flight with a stop", "2027-07-11T09:30", "Europe/London", "2027-07-11T09:30", "2027-07-11T08:30:00Z"},
+		{"with its offset", "2027-07-11T09:55-07:00", "America/Vancouver", "2027-07-11T09:55-07:00", "2027-07-11T16:55:00Z"},
+		{"no zone", "2027-07-11T09:55", "", "2027-07-11T09:55", ""},
+		{"days out", "2027-07-14T09:55", "America/Vancouver", "2027-07-14T09:55", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := ParsedBooking{Type: "flight", StartTime: "2027-07-10T17:00", Timezone: "Asia/Tokyo", Details: withLegs(nil, []FlightLeg{{
+				DepartureAirport: "NRT", ArrivalAirport: "YVR", DepartureTime: "2027-07-10T17:00", DepartureTimezone: "Asia/Tokyo", ArrivalTime: tc.arrives, ArrivalTimezone: tc.zone,
+			}}, false)}
+			timesFromLegs(&p)
+			if got := flightLegs("flight", p.Details)[0].ArrivalTime; got != tc.want {
+				t.Errorf("lands %s, want %s", got, tc.want)
+			}
+			end := bookingTimestamptz(p.EndTime, endTimezone(&p))
+			if tc.end == "" {
+				if end.Valid {
+					t.Errorf("end = %s, want none", end.Time.UTC())
+				}
+				return
+			}
+			wantUTC(t, "end", end.Time, end.Valid, tc.end)
+		})
+	}
+}
+
 // A mail's date alone is no news of a time the booking has.
 func TestKeepKnownTimes(t *testing.T) {
 	at := func(s string) pgtype.Timestamptz { return bookingTimestamptz(s, "America/Cancun") }

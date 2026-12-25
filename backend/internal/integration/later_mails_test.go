@@ -948,3 +948,88 @@ func TestIngestBooking_NoCodeInATitle(t *testing.T) {
 		}
 	}
 }
+
+// A flight ends when it lands, on the clock there, through every later mail.
+func TestIngestBooking_WhenAFlightLands(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	mail := func(start, end, details string) string {
+		return fmt.Sprintf(`{"type":"flight","confirmation_code":"PNR1","mail_kind":"notice","timezone":"America/Halifax","start_time":%q,"end_time":%q,"details":{%s}}`, start, end, details)
+	}
+	const flight = `"flight_number":"M1","departure_airport":"YHZ","arrival_airport":"CUN"`
+	const lands = flight + `,"arrival_timezone":"America/Cancun"`
+	leg := func(departs, arrives string) string {
+		return lands + fmt.Sprintf(`,"legs":[{%s,"departure_time":%q,"departure_timezone":"America/Halifax","arrival_time":%q}]`, lands, departs, arrives)
+	}
+	tripID := newTrip(t, env, user)
+	for _, tc := range []struct {
+		name string
+		mail string
+		want string // when it lands, in UTC; "" if not known
+	}{
+		{"booked", mail("2027-03-10T08:00", "2027-03-10T11:30", lands), "2027-03-10T16:30:00Z"},
+		{"a seat, with no arrival", mail("2027-03-10T08:00", "", flight), "2027-03-10T16:30:00Z"},
+		{"a delay", mail("2027-03-10T10:00", "2027-03-10T13:45", lands), "2027-03-10T18:45:00Z"},
+		{"a delay that says no zone", mail("2027-03-10T11:00", "2027-03-10T14:45", flight), "2027-03-10T19:45:00Z"},
+		{"to an airport whose zone it does not say", mail("2027-03-10T11:00", "2027-03-10T15:00", `"flight_number":"M1","departure_airport":"YHZ","arrival_airport":"CZM"`), "2027-03-10T19:45:00Z"},
+		{"a new departure alone", mail("2027-03-10T12:00", "", flight), ""},
+		{"listed as a leg", mail("2027-03-10T12:00", "", leg("2027-03-10T12:00:00", "2027-03-10T15:30:00")), "2027-03-10T20:30:00Z"},
+		{"no longer listed as a leg", mail("2027-03-10T12:00:00", "2027-03-10T15:30:00", lands), "2027-03-10T20:30:00Z"},
+		{"a later leg", mail("2027-03-11T23:00", "", leg("2027-03-11T23:00", "2027-03-12T02:30")), "2027-03-12T07:30:00Z"},
+	} {
+		if pasteBooking(t, env, user, tripID, tc.mail).WasUpdated && tc.name == "no longer listed as a leg" {
+			t.Errorf("%s: it is news", tc.name)
+		}
+		aDayLater(t, env, tripID)
+		if pasteBooking(t, env, user, tripID, tc.mail).WasUpdated {
+			t.Errorf("%s: sent again, it is news", tc.name)
+		}
+		for _, table := range []string{"bookings", "itinerary_items"} {
+			var ends pgtype.Timestamptz
+			if err := env.Pool.QueryRow(context.Background(), "SELECT end_time FROM "+table+" WHERE trip_id = $1", tripID).Scan(&ends); err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if ends.Valid {
+				got = ends.Time.UTC().Format(time.RFC3339)
+			}
+			if got != tc.want {
+				t.Errorf("%s: %s lands %q, want %q", tc.name, table, got, tc.want)
+			}
+		}
+	}
+}
+
+// A long journey told again as one flight still lands when its flights say.
+func TestIngestBooking_ALongJourneyToldAsOneFlight(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	const (
+		start    = `"type":"flight","confirmation_code":"PNR1","timezone":"America/Halifax","start_time":"2027-07-10T08:00:00","end_time":"2027-07-12T01:00:00"`
+		ends     = `"departure_airport":"YHZ","arrival_airport":"BKK","arrival_timezone":"Asia/Bangkok"`
+		whole    = `{` + start + `,"mail_kind":"notice","details":{` + ends + `}}`
+		wholeLeg = `{` + start + `,"mail_kind":"notice","details":{` + ends + `,"legs":[{` + ends + `,"departure_time":"2027-07-10T08:00:00","departure_timezone":"America/Halifax","arrival_time":"2027-07-12T01:00:00"}]}}`
+		flights  = `{` + start + `,"mail_kind":"itinerary","details":{"legs":[
+			{"flight_number":"M1","departure_airport":"YHZ","arrival_airport":"YYZ","departure_time":"2027-07-10T08:00:00","departure_timezone":"America/Halifax","arrival_time":"2027-07-10T09:30:00","arrival_timezone":"America/Toronto"},
+			{"flight_number":"M2","departure_airport":"YYZ","arrival_airport":"HKG","departure_time":"2027-07-10T14:00:00","departure_timezone":"America/Toronto","arrival_time":"2027-07-11T17:00:00","arrival_timezone":"Asia/Hong_Kong"},
+			{"flight_number":"M3","departure_airport":"HKG","arrival_airport":"BKK","departure_time":"2027-07-11T23:00:00","departure_timezone":"Asia/Hong_Kong","arrival_time":"2027-07-12T01:00:00","arrival_timezone":"Asia/Bangkok"}]}}`
+	)
+	for name, mails := range map[string][]string{
+		"alone": {whole}, "alone, as a leg": {wholeLeg}, "after its flights": {flights, whole}, "after its flights, as a leg": {flights, wholeLeg},
+	} {
+		tripID := newTrip(t, env, user)
+		for _, mail := range mails {
+			pasteBooking(t, env, user, tripID, mail)
+			aDayLater(t, env, tripID)
+		}
+		var ends, last time.Time
+		if err := env.Pool.QueryRow(context.Background(), "SELECT i.end_time, t.end_date FROM itinerary_items i JOIN trips t ON t.id = i.trip_id WHERE t.id = $1", tripID).Scan(&ends, &last); err != nil {
+			t.Fatal(err)
+		}
+		if got := ends.UTC().Format(time.RFC3339) + " " + last.Format(time.DateOnly); got != "2027-07-11T18:00:00Z 2027-07-12" {
+			t.Errorf("%s: lands, and the trip ends, %s", name, got)
+		}
+	}
+}

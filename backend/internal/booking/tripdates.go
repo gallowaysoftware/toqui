@@ -76,6 +76,10 @@ func localTimes(tr dbgen.Trip, b dbgen.Booking) []time.Time {
 	}
 	// An end before the start is left from before a mail changed the start.
 	if b.EndTime.Valid && (!b.StartTime.Valid || !b.EndTime.Time.Before(b.StartTime.Time)) {
+		// The date on the ticket, which where the flight left can be the next.
+		if zone, ok := LoadZone(arrivalZone(b.Type, b.DetailsJson)); ok {
+			loc = zone
+		}
 		out = append(out, b.EndTime.Time.In(loc))
 	}
 	return out

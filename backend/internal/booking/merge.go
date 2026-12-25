@@ -92,7 +92,7 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 	// lent is set where all a list says of when is the mail's start.
 	lent := false
 	if !mailListed {
-		mailed[0].DepartureTime, mailed[0].DepartureTimezone, mailed[0].ArrivalTime = p.StartTime, p.Timezone, p.EndTime
+		mailed[0].DepartureTime, mailed[0].DepartureTimezone, mailed[0].ArrivalTime = p.StartTime, p.Timezone, onItsClock(p.EndTime, mailed[0].ArrivalTimezone)
 	} else if _, dated := legTime(mailed[0].DepartureTime); !dated {
 		if lent = lendStart(mailed, p.StartTime, cmp.Or(mailed[0].DepartureTimezone, p.Timezone)); !lent && p.StartTime != "" {
 			// Nothing says whose it is.
@@ -318,6 +318,7 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 	}
 	if !bookedListed && !mailListed && len(legs) == 1 && !onlyDate(legs[0].DepartureTime) {
 		m.mail.Details = withFlight(m.mail.Details, legs[0])
+		endOfNonStop(&m.mail)
 		return m, true
 	}
 	m.mail.Details = withLegs(m.mail.Details, legs, own.changed)
@@ -960,13 +961,13 @@ func withLegs(details []byte, legs []FlightLeg, first bool) json.RawMessage {
 }
 
 // withFlight is the details of a flight that lists no legs, with its number,
-// airline and airports as leg has them.
+// airline, airports and arrival zone as leg has them.
 func withFlight(details []byte, leg FlightLeg) json.RawMessage {
-	names, err := json.Marshal(FlightLeg{FlightNumber: leg.FlightNumber, Airline: leg.Airline, DepartureAirport: leg.DepartureAirport, ArrivalAirport: leg.ArrivalAirport})
+	names, err := json.Marshal(FlightLeg{FlightNumber: leg.FlightNumber, Airline: leg.Airline, DepartureAirport: leg.DepartureAirport, ArrivalAirport: leg.ArrivalAirport, ArrivalTimezone: leg.ArrivalTimezone})
 	if err != nil {
 		return details
 	}
-	return overlay(details, names)
+	return overlay(details, names, "arrival_timezone")
 }
 
 // withAirline is the details of a mail with the airline booked says, if any.
