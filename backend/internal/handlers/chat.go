@@ -978,6 +978,29 @@ func bookingPrice(b dbgen.Booking) string {
 	return strings.TrimSpace(fmt.Sprintf("%d.%02d %s", b.PriceCents.Int64/100, b.PriceCents.Int64%100, currency))
 }
 
+// bookingTrips lists the trips of a transfer that has more than one.
+func bookingTrips(b dbgen.Booking) string {
+	var parts []string
+	for i, t := range booking.TransferTrips(b) {
+		if i == maxLegsInPrompt {
+			parts = append(parts, "...")
+			break
+		}
+		part := cmp.Or(t.Title(), "Transfer")
+		if at := booking.LegClock(t.PickupTime); at != "" {
+			part += ", pickup " + at
+		}
+		if t.FlightNumber != "" {
+			part += ", flight " + t.FlightNumber
+		}
+		if t.DriverName != "" {
+			part += ", driver " + t.DriverName
+		}
+		parts = append(parts, sanitizeForPrompt(part, 300))
+	}
+	return strings.Join(parts, "; ")
+}
+
 const viewOnlyContext = "\n\nVIEW-ONLY ACCESS: The person you are talking to is a viewer on this trip. They can read the plan but cannot change it — only the trip's owner or an editor can. You have NO tools for adding, removing, moving, or editing itinerary items or trip details in this conversation, so NEVER attempt such a tool call and NEVER write one out as text. If they ask you to change the plan, tell them in one sentence that they have view-only access and that the trip's owner or an editor can make the change, then help in text: answer questions about the plan and offer suggestions they can pass on."
 
 // planEditingHead and planEditingContext name the tools that change what is
@@ -1187,6 +1210,9 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 			}
 			if legs := bookingLegs(b); legs != "" {
 				fmt.Fprintf(&sb, "\n    Flight legs, each in its airport's local time: %s", legs)
+			}
+			if trips := bookingTrips(b); trips != "" {
+				fmt.Fprintf(&sb, "\n    Trips, each in local time: %s", trips)
 			}
 			sb.WriteString(bookingMails(b, mailRoom))
 			sb.WriteString("\n")

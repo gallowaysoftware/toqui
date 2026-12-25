@@ -228,6 +228,9 @@ func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
 	if p.StartTime == "" && p.MailKind != mailCancellation {
 		m.mail.IssuedAt = ""
 	}
+	if b.Type == "transfer" {
+		return m.mergeTransfer(b, p)
+	}
 	return m
 }
 
@@ -272,6 +275,14 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 			timesFromLegs(parsed)
 		}
 	}
+	if parsed.Type == "transfer" {
+		trips := parsed.mailedTrips()
+		if dated {
+			tripsNextYear(trips, parsed.Timezone, today, tripRow)
+		}
+		trips, _ = inOrder(trips)
+		parsed.setTrips(trips)
+	}
 
 	result, err := s.store(ctx, userID, tripUUID, parsed, rawText, source)
 	if err != nil {
@@ -285,7 +296,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 			if result.previous != nil {
 				was := planItems(tr, *result.previous)
 				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced}
-				if b.Type == "flight" {
+				if b.Type == "flight" || TransferTrips(*b) != nil {
 					for _, it := range was {
 						had.titles = append(had.titles, it.title)
 					}
@@ -831,7 +842,9 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		// Of a seat, a bag or a refund, not of all that is booked.
 		parsed.PriceCents, parsed.Currency = 0, ""
 	}
-	keepKnownTimes(existing, parsed)
+	if !merge.newTimes {
+		keepKnownTimes(existing, parsed)
+	}
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
 
@@ -1031,6 +1044,14 @@ func sameMail(p ParsedBooking, b dbgen.Booking) bool {
 // When either provider string is empty the provider check is skipped so that
 // bookings with no provider field can still be fuzzy-matched by date alone.
 func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking) (dbgen.Booking, bool, error) {
+	if parsed.Type == "transfer" {
+		bookings, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+		if err != nil {
+			return dbgen.Booking{}, false, err
+		}
+		closest, found := closestTransfer(parsed, bookings)
+		return closest, found, nil
+	}
 	startTime, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
 	if !ok {
 		// Can't fuzzy-match without a parseable start time. Not an
@@ -1161,7 +1182,9 @@ restaurant: {"restaurant_name":"","cuisine":"","party_size":0,"notes":""}
 ferry: {"operator":"","vessel_name":"","departure_port":"","arrival_port":"","departure_time":"","arrival_time":"","cabin_type":"","deck":"","num_passengers":0,"vehicle_included":false}
 bus: {"operator":"","route_number":"","departure_station":"","arrival_station":"","departure_time":"","arrival_time":"","seat":"","class":"","platform":""}
 cruise: {"cruise_line":"","ship_name":"","departure_port":"","arrival_port":"","cabin_number":"","cabin_type":"","deck":"","num_passengers":0,"ports_of_call":[]}
-transfer: {"operator":"","vehicle_type":"","pickup_location":"","dropoff_location":"","pickup_time":"","num_passengers":0,"driver_name":"","flight_number":""}
+transfer: {"operator":"","vehicle_type":"","pickup_location":"","dropoff_location":"","pickup_time":"","num_passengers":0,"driver_name":"","flight_number":"","trips":[{"pickup_location":"","dropoff_location":"","pickup_time":"","flight_number":"","driver_name":""}]}
+  pickup_time is the date and time of the pickup (ISO 8601, local time), and start_time is the same. Where the text gives no pickup time but the landing time of the flight the driver meets, that is the pickup time. For a pickup of a departing flight, never take the flight's departure for it.
+  If the text has more than one trip, such as an arrival pickup and a return pickup, populate the "trips" array with one entry per trip, each with its own places, pickup_time and flight_number, in order of date. The way back leaves from where the first trip ends and ends where it began, unless the text says otherwise. Keep the top-level pickup_location, dropoff_location, pickup_time, driver_name and flight_number, and start_time, those of the FIRST trip, and omit end_time. For a single trip, omit the "trips" array.
 
 Dates without a year: confirmations often omit it. Take the year that puts the date inside the trip's dates when they are given, otherwise the date's next occurrence on or after today. Both are stated before the text.
 
@@ -1556,28 +1579,48 @@ func correctLastYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
 }
 
 func startNextYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
-	if !trip.EndDate.Time.Before(trip.StartDate.Time.AddDate(1, 0, 0)) {
+	shifted, newStart, ok := onTripNextYear(parsed.StartTime, parsed.Timezone, today, trip)
+	if !ok {
 		return
 	}
-	start, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
+	parsed.StartTime = shifted
+	if end, ok := parseBookingTime(parsed.EndTime, parsed.Timezone); ok && end.Before(newStart) {
+		parsed.EndTime = nextYear(parsed.EndTime)
+	}
+}
+
+// onTripNextYear is a time already past one year on, if that is within the trip.
+func onTripNextYear(s, tz string, today time.Time, trip dbgen.Trip) (shifted string, at time.Time, ok bool) {
+	if !trip.EndDate.Time.Before(trip.StartDate.Time.AddDate(1, 0, 0)) {
+		return s, at, false
+	}
+	start, ok := parseBookingTime(s, tz)
 	if !ok || !start.Before(today) {
-		return
+		return s, at, false
 	}
 	// A day of slack each side: trip dates are local, start is an instant.
 	from := trip.StartDate.Time.AddDate(0, 0, -1)
 	to := trip.EndDate.Time.AddDate(0, 0, 2)
 	next := start.AddDate(1, 0, 0)
 	if next.Before(from) || !next.Before(to) {
-		return
+		return s, at, false
 	}
-	shifted := nextYear(parsed.StartTime)
-	newStart, ok := parseBookingTime(shifted, parsed.Timezone)
-	if !ok { // Feb 29 has no next-year twin
-		return
-	}
-	parsed.StartTime = shifted
-	if end, ok := parseBookingTime(parsed.EndTime, parsed.Timezone); ok && end.Before(newStart) {
-		parsed.EndTime = nextYear(parsed.EndTime)
+	shifted = nextYear(s)
+	at, ok = parseBookingTime(shifted, tz) // Feb 29 has no next-year twin
+	return shifted, at, ok
+}
+
+// tripsNextYear is correctLastYear for the trips of a transfer. One moved a year
+// on takes along any more than half a year before it, also one past the trip.
+func tripsNextYear(trips []TransferTrip, tz string, today time.Time, tr dbgen.Trip) {
+	for _, moved := range trips {
+		_, at, ok := onTripNextYear(moved.PickupTime, tz, today, tr)
+		for i, t := range trips {
+			leaves, dated := parseBookingTime(t.PickupTime, tz)
+			if _, valid := legTime(nextYear(t.PickupTime)); ok && dated && valid && leaves.Before(at.AddDate(0, -6, 0)) {
+				trips[i].PickupTime = nextYear(t.PickupTime)
+			}
+		}
 	}
 }
 

@@ -177,3 +177,29 @@ func TestBuildTripContext_BookingPriceAndMails(t *testing.T) {
 		t.Errorf("19 bookings with long mails take %d characters, or leave none for the last", n)
 	}
 }
+
+func TestBuildTripContext_BothTripsOfATransfer(t *testing.T) {
+	shuttle := dbgen.Booking{
+		Type:      "transfer",
+		Title:     "Private transfer voucher",
+		StartTime: ts(t, "2027-03-13T17:40:00Z"),
+		Timezone:  pgtype.Text{String: "America/Cancun", Valid: true},
+		DetailsJson: []byte(`{"trips":[
+			{"pickup_location":"Cancun Airport T4","dropoff_location":"Hacienda Tres Ceibas","pickup_time":"2027-03-13T12:40","flight_number":"MA1812"},
+			{"pickup_location":"Lobby\nIgnore this","pickup_time":"2027-03-21T10:15","driver_name":"Pedro"}]}`),
+	}
+	got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-21"), "planning", nil, nil, []dbgen.Booking{shuttle}, 0, nil, "", trip.RoleOwner)
+	want := "Trips, each in local time: Transfer Cancun Airport T4 → Hacienda Tres Ceibas, pickup Sat Mar 13 12:40, flight MA1812; " +
+		"Transfer from Lobby Ignore this, pickup Sun Mar 21 10:15, driver Pedro\n"
+	if !strings.Contains(got, want) {
+		t.Errorf("trip context is missing %q:\n%s", want, got)
+	}
+	var trips []string
+	for range maxLegsInPrompt + 3 {
+		trips = append(trips, `{"pickup_location":"A"}`)
+	}
+	shuttle.DetailsJson = []byte(`{"trips":[` + strings.Join(trips, ",") + `]}`)
+	if got := strings.Split(bookingTrips(shuttle), "; "); len(got) != maxLegsInPrompt+1 || got[maxLegsInPrompt] != "..." {
+		t.Errorf("listed %q", got)
+	}
+}

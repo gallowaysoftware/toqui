@@ -192,6 +192,16 @@ type TransferDetails struct {
 	FlightNumber    string `json:"flight_number,omitempty"`
 }
 
+// TransferTrip is one of the "trips" in the details of a transfer that has more
+// than one, the first being what the fields of TransferDetails say too.
+type TransferTrip struct {
+	PickupLocation  string `json:"pickup_location,omitempty"`
+	DropoffLocation string `json:"dropoff_location,omitempty"`
+	PickupTime      string `json:"pickup_time,omitempty"`
+	FlightNumber    string `json:"flight_number,omitempty"`
+	DriverName      string `json:"driver_name,omitempty"`
+}
+
 func UnmarshalDetails(bookingType string, raw json.RawMessage) (any, error) {
 	if len(raw) == 0 || string(raw) == "{}" || string(raw) == "null" {
 		return nil, nil

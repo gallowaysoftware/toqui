@@ -3,10 +3,16 @@ package handlers
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 // The note the booking import leaves at the end of a plan item's description:
@@ -29,6 +35,19 @@ const (
 const redactedCode = "•••"
 
 var errTooManyCodes = errors.New("too many confirmation codes to redact")
+
+// redactTransfers leaves of each transfer on a plan only that it is one: where
+// it picks up or drops off can be someone's home. booked are the items whose
+// booking is a transfer; an item can outlive its booking, and then has the type.
+func redactTransfers(items []dbgen.ItineraryItem, booked []uuid.UUID) {
+	for i, item := range items {
+		if slices.Contains(booked, item.ID) || strings.EqualFold(strings.TrimSpace(item.Type.String), "transfer") {
+			items[i].Type = pgtype.Text{String: "transfer", Valid: true}
+			items[i].Title = pgtype.Text{String: "Transfer", Valid: true}
+			items[i].Description = pgtype.Text{}
+		}
+	}
+}
 
 func isCodeRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 

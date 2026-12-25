@@ -18,6 +18,8 @@ type Item struct {
 	ID           uuid.UUID
 	Title        string
 	LocationName string
+	// Part is which part of its booking the item stands for.
+	Part int
 	// Booking is the booking the item was made from, or nil.
 	Booking *dbgen.Booking
 }
@@ -56,6 +58,11 @@ func Candidates(item Item) []Query {
 		if airport := departureAirport(item, *b); airport != "" {
 			add(airportCode(airport), KindAirport)
 		}
+		return out
+	}
+
+	if trips := booking.TransferTrips(*b); item.Part < len(trips) {
+		add(trips[item.Part].PickupLocation, KindPlace)
 		return out
 	}
 

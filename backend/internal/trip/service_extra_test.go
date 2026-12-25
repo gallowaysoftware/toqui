@@ -248,6 +248,9 @@ func (s *stubQueries) IsAcceptedCollaboratorWithRole(ctx context.Context, arg db
 	return false, nil
 }
 
+func (s *stubQueries) ListTransferItemsByTrip(context.Context, uuid.UUID) ([]uuid.UUID, error) {
+	return nil, nil
+}
 func (s *stubQueries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error) {
 	if s.listItineraryItemsByTripFn != nil {
 		return s.listItineraryItemsByTripFn(ctx, tripID)

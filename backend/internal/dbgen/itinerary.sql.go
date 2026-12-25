@@ -624,6 +624,32 @@ func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID
 	return items, nil
 }
 
+const listTransferItemsByTrip = `-- name: ListTransferItemsByTrip :many
+SELECT i.id FROM itinerary_items i JOIN bookings b ON b.id = i.booking_id
+WHERE i.trip_id = $1 AND b.type = 'transfer'
+`
+
+// The items of transfers, whoever booked them: the public view must say of none where it goes.
+func (q *Queries) ListTransferItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listTransferItemsByTrip, tripID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const planDayBounds = `-- name: PlanDayBounds :one
 SELECT COALESCE(MIN(day_number), 0)::int AS first_day,
        COALESCE(MAX(day_number), 0)::int AS last_day

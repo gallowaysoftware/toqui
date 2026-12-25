@@ -27,7 +27,7 @@ const unplacedBatch = 25
 
 func (s *PGStore) Unplaced(ctx context.Context, tripID uuid.UUID) ([]Item, error) {
 	const q = `
-		SELECT i.id, COALESCE(i.title, ''), COALESCE(i.location_name, ''),
+		SELECT i.id, COALESCE(i.title, ''), COALESCE(i.location_name, ''), COALESCE(i.booking_part, 0),
 		       b.id, COALESCE(b.type, ''), b.address, b.departure_location, b.details_json
 		  FROM itinerary_items i
 		  LEFT JOIN bookings b ON b.id = i.booking_id
@@ -50,7 +50,7 @@ func (s *PGStore) Unplaced(ctx context.Context, tripID uuid.UUID) ([]Item, error
 			bookingID pgtype.UUID
 			b         dbgen.Booking
 		)
-		if err := rows.Scan(&item.ID, &item.Title, &item.LocationName,
+		if err := rows.Scan(&item.ID, &item.Title, &item.LocationName, &item.Part,
 			&bookingID, &b.Type, &b.Address, &b.DepartureLocation, &b.DetailsJson); err != nil {
 			return nil, fmt.Errorf("scan unplaced item: %w", err)
 		}

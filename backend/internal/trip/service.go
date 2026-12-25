@@ -55,6 +55,7 @@ type tripQueries interface {
 	CountTripTemplates(ctx context.Context) (int64, error)
 	IsAcceptedCollaboratorWithRole(ctx context.Context, arg dbgen.IsAcceptedCollaboratorWithRoleParams) (bool, error)
 	ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
+	ListTransferItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]uuid.UUID, error)
 	CreateItineraryItem(ctx context.Context, arg dbgen.CreateItineraryItemParams) (dbgen.ItineraryItem, error)
 	CreateItineraryItemForOwnerOrEditor(ctx context.Context, arg dbgen.CreateItineraryItemForOwnerOrEditorParams) (dbgen.ItineraryItem, error)
 	WithTx(tx pgx.Tx) *dbgen.Queries
@@ -733,6 +734,12 @@ func (s *Service) CanEditTrip(ctx context.Context, userID, tripID uuid.UUID) (bo
 		return false, fmt.Errorf("check trip ownership: %w", err)
 	}
 	return s.IsEditorCollaborator(ctx, userID, tripID)
+}
+
+// TransferItems returns the plan items on the trip that stand for a
+// transfer, whoever added it.
+func (s *Service) TransferItems(ctx context.Context, tripID uuid.UUID) ([]uuid.UUID, error) {
+	return s.queries.ListTransferItemsByTrip(ctx, tripID)
 }
 
 func (s *Service) GetItinerary(ctx context.Context, tripID uuid.UUID) ([]dbgen.ItineraryItem, error) {
