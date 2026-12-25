@@ -1,9 +1,15 @@
 package trip
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -120,5 +126,79 @@ func TestDatesWithPlan(t *testing.T) {
 		if got, want := start.Format(time.DateOnly)+" to "+end.Format(time.DateOnly), tc.start+" to "+tc.end; got != want || shift != tc.shift {
 			t.Errorf("%s: %s shifting the plan %d, want %s shifting it %d", name, got, shift, want, tc.shift)
 		}
+	}
+}
+
+// Each layout is a plan as it is read, "Tour*=15:00" a booked item that starts
+// then. The items of after are those of before by name.
+func TestSameStart(t *testing.T) {
+	nine := pgtype.Timestamptz{Time: time.Date(2027, 10, 18, 9, 0, 0, 0, time.UTC), Valid: true}
+	a := dbgen.ItineraryItem{StartTime: nine, Timezone: *pgText("UTC")}
+	b := dbgen.ItineraryItem{StartTime: nine, Timezone: *pgText("Asia/Tokyo")}
+	if !sameStart(a, a) || sameStart(a, b) || sameStart(a, dbgen.ItineraryItem{}) {
+		t.Error("a start is the same only at one instant in one zone")
+	}
+}
+
+func TestArrange(t *testing.T) {
+	for _, tc := range []struct {
+		name, before, after string
+		planShift           int32
+		want                string
+	}{
+		{"a new booked item goes after the last that starts no later", "3: Walk Lunch=12:00 Nap Dinner=19:00", "3: Tour*=15:00 Walk Lunch=12:00 Nap Dinner=19:00", 0,
+			"3: Walk Lunch Tour Nap Dinner"},
+		{"two new ones at one time go in the order they are read", "3: A*=09:00", "3: B*=10:00 C*=10:00 A*=09:00", 0, "3: A B C"},
+		{"new ones with no time go first, in the order they are read", "3: Walk", "3: Stay* Pass* Walk", 0, "3: Stay Pass Walk"},
+		{"a day nothing joins stays as it is read", "3: D=14:00 Tour* B=12:00 | 4: Walk", "3: D=14:00 Tour* B=12:00 | 4: New* Walk", 0, "3: D Tour B | 4: New Walk"},
+		{"a booked item that joins from another day", "3: Walk Tour*=15:00 | 4: Lunch=12:00 Shop", "3: Walk | 4: Tour*=15:00 Lunch=12:00 Shop", 0, "3: Walk | 4: Lunch Tour Shop"},
+		// The app shows the day it leaves as Lunch Walk Tour.
+		{"what is left of a day stays as it was shown", "3: Tour*=15:00 Walk Lunch=12:00", "3: Walk Lunch=12:00", 0, "3: Lunch Walk"},
+		{"another start moves only its item", "3: Tour*=09:00 Walk Nap Lunch=12:00", "3: Tour*=15:00 Walk Nap Lunch=12:00", 0, "3: Walk Nap Lunch Tour"},
+		{"a day kept whole but for one start is moved from the order shown", "3: Late*=14:00 Nap* Early*=12:00", "3: Late*=15:00 Nap* Early*=12:00", 0, "3: Early Nap Late"},
+		{"a start that leaves it between the same items moves nothing", "3: Lunch=12:00 Walk Tour*=15:00 Nap", "3: Lunch=12:00 Walk Tour*=16:00 Nap", 0, "3: Lunch Walk Tour Nap"},
+		{"booked items that move to an empty day together keep their order", "3: Stay* Pass* Tour*=15:00", "4: Stay* Pass* Tour*=15:00", 0, "4: Stay Pass Tour"},
+		{"a day that moves with the plan keeps its order", "3: Walk Tour* Shop", "5: Walk Tour* Shop", 2, "5: Walk Tour Shop"},
+		{"a booked item that does not move with the plan", "1: Stay* | 3: Walk Shop", "1: Walk Shop Stay*", -2, "1: Stay Walk Shop"},
+		{"a planned item added meanwhile is no booking's to place", "3: Walk Shop", "3: Walk Shop New", 0, "3: Walk Shop New"},
+		{"a planned item at the same time is shown after it", "3: Lunch=12:00 Walk Snack=12:00", "3: Tour*=12:00 Lunch=12:00 Walk Snack=12:00", 0, "3: Tour Lunch Walk Snack"},
+		{"one that had no day", "0: Pass* | 3: Walk", "3: Walk Pass*", 0, "3: Pass Walk"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ids := make(map[string]uuid.UUID)
+			read := func(text string) (rows []dbgen.ItineraryItem) {
+				for _, part := range strings.Split(text, " | ") {
+					dayText, items, _ := strings.Cut(part, ": ")
+					day, err := strconv.Atoi(dayText)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, item := range strings.Fields(items) {
+						name, start, _ := strings.Cut(item, "=")
+						name, booked := strings.CutSuffix(name, "*")
+						if ids[name] == uuid.Nil {
+							ids[name] = uuid.New()
+						}
+						row := dbgen.ItineraryItem{ID: ids[name], Title: *pgText(name), DayNumber: pgtype.Int4{Int32: int32(day), Valid: true}, BookingID: pgtype.UUID{Valid: booked}}
+						if clock := at(t, start); !booked {
+							row.LocalStartTime = clock
+						} else if clock.Valid() {
+							row.StartTime = pgtype.Timestamptz{Time: time.Date(2027, 10, 18, 0, clock.Minute(), 0, 0, time.UTC), Valid: true}
+							row.Timezone = *pgText("UTC")
+						}
+						rows = append(rows, row)
+					}
+				}
+				return rows
+			}
+			days := arrange(read(tc.before), read(tc.after), tc.planShift)
+			var got []string
+			for _, day := range slices.Sorted(maps.Keys(days)) {
+				got = append(got, fmt.Sprintf("%d: %s", day, titles(days[day])))
+			}
+			if got := strings.Join(got, " | "); got != tc.want {
+				t.Errorf("arranged as %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
