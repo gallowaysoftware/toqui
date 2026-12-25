@@ -27,6 +27,7 @@ type itineraryItemWithLocation struct {
 	item         dbgen.ItineraryItem
 	locationName string
 	dayChosen    bool
+	beside       placeBeside
 }
 
 // maxDaylessRun is the longest run of items with no day that the tool will
@@ -78,8 +79,11 @@ type createItineraryItemArg struct {
 	EstimatedCostCents *int64 `json:"estimated_cost_cents,omitempty"`
 	CostCurrency       string `json:"cost_currency,omitempty"`
 
-	times     trip.Times
-	dayChosen bool
+	times       trip.Times
+	dayChosen   bool
+	besideRef   string
+	besideAfter bool
+	beside      placeBeside
 }
 
 // A day, a position and a time are read the way the other plan tools read them.
@@ -91,6 +95,8 @@ func (a *createItineraryItemArg) UnmarshalJSON(raw []byte) error {
 		OrderInDay json.RawMessage `json:"order_in_day"`
 		StartTime  json.RawMessage `json:"start_time"`
 		EndTime    json.RawMessage `json:"end_time"`
+		After      json.RawMessage `json:"after"`
+		Before     json.RawMessage `json:"before"`
 	}{plain: (*plain)(a)}
 	if err := json.Unmarshal(raw, &lenient); err != nil {
 		return err
@@ -111,6 +117,9 @@ func (a *createItineraryItemArg) UnmarshalJSON(raw []byte) error {
 		}
 	}
 	if err := notTooLong("location_name"+of, a.LocationName, maxPlaceLen); err != nil {
+		return err
+	}
+	if a.besideRef, a.besideAfter, err = besideArgs(of, lenient.After, lenient.Before); err != nil {
 		return err
 	}
 	if a.times.Start, _, err = clockArg("start_time", of, lenient.StartTime); err != nil {
@@ -171,6 +180,14 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 							"order_in_day": {
 								"type": "integer",
 								"description": "Order within the day (1-indexed). Use this to sequence items chronologically: 1 for first morning activity, 2 for mid-morning, etc."
+							},
+							"after": {
+								"type": "string",
+								"description": "Ref of an item already on the plan that this one goes directly after ('add a coffee after the museum'). Its day_number is then that item's day, and order_in_day does not matter. Leave it out when the user named no such item."
+							},
+							"before": {
+								"type": "string",
+								"description": "Ref of an item already on the plan that this one goes directly before ('add a walk before dinner'), in the same way. Not together with after."
 							},
 							"start_time": {
 								"type": "string",
@@ -245,6 +262,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			"error":   "no_trip_selected",
 			"message": "Cannot add itinerary items: no trip is currently selected. Create a trip first using create_trip, then call this tool again.",
 		})
+	}
+
+	if refusal := t.resolveBeside(ctx, tripID, params.Items); refusal != nil {
+		return planResultJSON(refusal)
 	}
 
 	// Models drop day_number despite the schema requiring it, and no prompt
@@ -352,7 +373,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			failed = append(failed, item.Title)
 			continue
 		}
-		created = append(created, itineraryItemWithLocation{item: dbItem, locationName: item.LocationName, dayChosen: item.dayChosen})
+		created = append(created, itineraryItemWithLocation{item: dbItem, locationName: item.LocationName, dayChosen: item.dayChosen, beside: item.beside})
 		if item.dayChosen {
 			chosenAdded[item.DayNumber] = true
 		}
@@ -426,7 +447,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 
 	// Read back, not put together from what was sent: the model is told what
 	// the days hold now, which includes what was there before.
-	planNow, planErr := t.placeAndRead(ctx, tripID, created)
+	planNow, placeNote, planErr := t.placeAndRead(ctx, tripID, created)
 
 	dbItems := make([]dbgen.ItineraryItem, len(created))
 	placeNames := make(map[uuid.UUID]string, len(created))
@@ -522,6 +543,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		result["times_not_set"] = timesNotSet
 		msg += t.timesNote(timesNotSet)
 	}
+	msg += placeNote
 	if planErr == nil {
 		var days []int
 		for _, c := range created {
@@ -559,32 +581,38 @@ func (t *CreateItineraryTool) timesNote(notSet []string) string {
 	return note + " unless you save them with edit_itinerary_items, which takes the ref; it refuses a booked item's times."
 }
 
-// placeAndRead puts the created items that have a time where it falls in
-// their day, which refreshes them in created, and returns the plan. The items
-// are saved already: failing to place them leaves them where they were sent.
-func (t *CreateItineraryTool) placeAndRead(ctx context.Context, tripID uuid.UUID, created []itineraryItemWithLocation) ([]dbgen.ItineraryItem, error) {
-	var timed []uuid.UUID
-	for _, c := range created {
-		if c.item.LocalStartTime.Valid() {
-			timed = append(timed, c.item.ID)
-		}
+// placeAndRead settles the created items in their days: those with a time where
+// it falls, and those sent with after or before next to the item they name. It
+// refreshes them in created and returns the plan and what to say of the places.
+// The items are saved already: failing to settle them leaves them where they
+// were sent.
+func (t *CreateItineraryTool) placeAndRead(ctx context.Context, tripID uuid.UUID, created []itineraryItemWithLocation) (plan []dbgen.ItineraryItem, note string, err error) {
+	ids := make([]uuid.UUID, len(created))
+	for i, c := range created {
+		ids[i] = c.item.ID
 	}
-	if len(timed) == 0 {
-		return t.tripSvc.GetItinerary(ctx, tripID)
-	}
-	edit, err := t.tripSvc.PlaceByClock(ctx, t.callerID, tripID, timed)
+	edit, err := t.tripSvc.PlaceByClock(ctx, t.callerID, tripID, ids)
 	if err != nil {
-		slog.Warn("create_itinerary_items: could not place the timed items", "trip_id", tripID, "error", err)
-		return t.tripSvc.GetItinerary(ctx, tripID)
+		slog.Warn("create_itinerary_items: could not settle the new items", "trip_id", tripID, "error", err)
+	} else {
+		plan = edit.Plan
+	}
+	beside, note := t.moveBeside(ctx, tripID, created)
+	if beside != nil {
+		plan = beside
+	}
+	if plan == nil {
+		plan, err = t.tripSvc.GetItinerary(ctx, tripID)
+		return plan, note, err
 	}
 	for i := range created {
-		for _, stored := range edit.Plan {
+		for _, stored := range plan {
 			if stored.ID == created[i].item.ID {
 				created[i].item = stored
 			}
 		}
 	}
-	return edit.Plan, nil
+	return plan, note, nil
 }
 
 func outsideTrip(n, lastDay int) string {

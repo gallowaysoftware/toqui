@@ -81,6 +81,7 @@ func (p *planTurn) placedSoFar() []uuid.UUID {
 type planEditor interface {
 	GetItineraryForOwnerOrEditor(ctx context.Context, callerID, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
 	MoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, targetDay, targetPos int, displaced trip.Displaced) (*trip.PlanEdit, error)
+	MoveItineraryItemsBeside(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, anchor uuid.UUID, after bool) (*trip.PlanEdit, error)
 	MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced trip.Displaced) (*trip.PlanEdit, error)
 	RemoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, days []int, keep []uuid.UUID) (*trip.PlanEdit, error)
 	EditItineraryItems(ctx context.Context, userID, tripID uuid.UUID, edits []trip.ItemEdit) (*trip.PlanEdit, error)
@@ -283,7 +284,16 @@ func planDayItems(plan []dbgen.ItineraryItem, day int) []dbgen.ItineraryItem {
 	return trip.InClockOrder(items)
 }
 
-// A day with nothing on it is listed empty.
+// planPosition is an item's place in its day as the app shows it, from 1.
+func planPosition(plan []dbgen.ItineraryItem, item dbgen.ItineraryItem) int {
+	day := planItemDay(item)
+	if day < 1 {
+		return int(item.OrderInDay.Int32)
+	}
+	return 1 + slices.IndexFunc(planDayItems(plan, day), func(it dbgen.ItineraryItem) bool { return it.ID == item.ID })
+}
+
+// planDaysNow lists the given days. One with nothing on it is listed empty.
 func planDaysNow(plan []dbgen.ItineraryItem, start pgtype.Date, days []int) []planDay {
 	refs := planRefs(plan)
 	out := make([]planDay, 0, len(days))
@@ -348,10 +358,7 @@ func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
 			moved[i] = planItemEntry(m.Item, refs[m.Item.ID])
 			moved[i]["from"] = planDayName(m.FromDay)
 			moved[i]["to"] = planDayName(planItemDay(m.Item))
-			moved[i]["position"] = m.Item.OrderInDay.Int32
-			if day := planItemDay(m.Item); day >= 1 {
-				moved[i]["position"] = 1 + slices.IndexFunc(planDayItems(edit.Plan, day), func(it dbgen.ItineraryItem) bool { return it.ID == m.Item.ID })
-			}
+			moved[i]["position"] = planPosition(edit.Plan, m.Item)
 		}
 		result["moved"] = moved
 	}
@@ -398,6 +405,24 @@ func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
 	return result
 }
 
+// byClockNote says where the clock put the items that did not go where they
+// were asked to. change names the tool that changes a time, if the model has it.
+func byClockNote(plan, kept []dbgen.ItineraryItem, change string) string {
+	if len(kept) == 0 {
+		return ""
+	}
+	if change != "" {
+		change = " (" + change + ")"
+	}
+	refs := planRefs(plan)
+	where := make([]string, len(kept))
+	for i, it := range kept {
+		where[i] = fmt.Sprintf("%s is at position %d of %s", planItemLabel(it, refs[it.ID]), planPosition(plan, it), planDayName(planItemDay(it)))
+	}
+	return "NOT WHERE THIS CALL ASKED: items with a time stay in the order of the clock, so " + strings.Join(where, "; ") +
+		". To have one elsewhere in the day its time has to change" + change + ", which is for the traveler to say: tell them, and do not send this again."
+}
+
 func planEditProblem(err error, verb string) map[string]any {
 	var outside *trip.DayOutOfRangeError
 	var empty *trip.NothingToMoveError
@@ -442,6 +467,16 @@ func planEditProblem(err error, verb string) map[string]any {
 		return map[string]any{
 			"error":   "forbidden",
 			"message": fmt.Sprintf("NOTHING WAS %s. The person you are talking to can no longer edit this trip. Tell them so. Do NOT retry.", verb),
+		}
+	case errors.Is(err, trip.ErrAnchorMoves):
+		return map[string]any{
+			"error":   "beside_itself",
+			"message": fmt.Sprintf("NOTHING WAS %s. The item given as after or before is one of the items being moved. Name the item they should stand next to, which stays where it is.", verb),
+		}
+	case errors.Is(err, trip.ErrAnchorHasNoDay):
+		return map[string]any{
+			"error":   "no_day",
+			"message": fmt.Sprintf("NOTHING WAS %s. The item given as after or before has no day itself (it is unscheduled), so nothing can go next to it. Give to_day, or give that item a day first.", verb),
 		}
 	case errors.Is(err, trip.ErrItineraryItemNotFound):
 		return map[string]any{

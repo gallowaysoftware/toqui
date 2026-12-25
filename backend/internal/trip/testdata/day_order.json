@@ -1,0 +1,94 @@
+[
+  {
+    "name": "positions of 0, none, shared and set",
+    "items": [
+      { "title": "Walk", "order": 0 },
+      {
+        "title": "Tour",
+        "order": null,
+        "start": "2027-10-18T14:00:00Z",
+        "zone": "UTC"
+      },
+      { "title": "Dinner", "order": null, "local": "19:00" },
+      { "title": "Nap", "order": null },
+      { "title": "Lunch", "order": 2, "local": "12:00" },
+      { "title": "Shop", "order": 2 },
+      { "title": "Bar", "order": 3 }
+    ],
+    "shown": ["Walk", "Lunch", "Tour", "Nap", "Dinner", "Shop", "Bar"]
+  },
+  {
+    "name": "a flight that leaves later at an earlier hour of its own clock",
+    "items": [
+      {
+        "title": "Onward",
+        "order": null,
+        "start": "2027-10-18T14:00:00Z",
+        "zone": "America/New_York"
+      },
+      { "title": "Walk", "order": 1 },
+      {
+        "title": "Out",
+        "order": 2,
+        "start": "2027-10-18T05:00:00Z",
+        "zone": "Asia/Tokyo"
+      },
+      { "title": "Lunch", "order": 4, "local": "12:00" }
+    ],
+    "shown": ["Lunch", "Walk", "Out", "Onward"]
+  },
+  {
+    "name": "a booked and a planned item at the same time",
+    "items": [
+      { "title": "Coffee", "order": null, "local": "10:00" },
+      { "title": "Walk", "order": null },
+      {
+        "title": "Tour",
+        "order": 2,
+        "start": "2027-10-18T10:00:00Z",
+        "zone": "UTC"
+      }
+    ],
+    "shown": ["Tour", "Walk", "Coffee"]
+  },
+  {
+    "name": "items at the same time keep the order they are stored in",
+    "items": [
+      {
+        "title": "Tour",
+        "order": 1,
+        "start": "2027-10-18T10:00:00Z",
+        "zone": "UTC"
+      },
+      { "title": "Walk", "order": 2 },
+      {
+        "title": "Talk",
+        "order": 3,
+        "start": "2027-10-18T10:00:00Z",
+        "zone": "UTC"
+      },
+      { "title": "Lunch", "order": 4, "local": "12:00" },
+      { "title": "Break", "order": 5, "local": "12:00" }
+    ],
+    "shown": ["Tour", "Walk", "Talk", "Lunch", "Break"]
+  },
+  {
+    "name": "booked items with no zone go by their instants",
+    "items": [
+      {
+        "title": "Late",
+        "order": null,
+        "start": "2027-10-18T20:00:00Z",
+        "zone": ""
+      },
+      { "title": "Walk", "order": null },
+      {
+        "title": "Early",
+        "order": 1,
+        "start": "2027-10-18T05:00:00Z",
+        "zone": ""
+      }
+    ],
+    "shown": ["Early", "Walk", "Late"]
+  }
+]

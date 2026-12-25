@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -326,6 +328,237 @@ func TestItemTimes_EveryReaderShowsThem(t *testing.T) {
 	e.say(provider, e.owner.ID, planning, "When is tea?")
 	if want := "[" + e.ref("Tea") + "] Tea (15:00 to 16:30)"; !strings.Contains(provider.prompts[0], want) {
 		t.Errorf("the chat's listing lacks %q", want)
+	}
+}
+
+// The live case: a day of times and untimed items, moved about by what stands
+// next to what, and every reader in the same order.
+func TestChat_PutsItemsNextToTheOneNamed(t *testing.T) {
+	e := newPlanEnv(t, 8, "3: Coffee Market Tea Walk Dinner | 0: Idea")
+	ctx := context.Background()
+	if _, err := e.pool.Exec(ctx, `UPDATE itinerary_items SET local_start_time = CASE title WHEN 'Coffee' THEN '09:30'::time WHEN 'Tea' THEN '15:00' WHEN 'Dinner' THEN '19:00' END WHERE trip_id = $1`, e.trip.ID); err != nil {
+		t.Fatalf("time the day: %v", err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE trips SET share_token = 'beside-share-token' WHERE id = $1`, e.trip.ID); err != nil {
+		t.Fatalf("share: %v", err)
+	}
+
+	got := e.call("move_itinerary_items", fmt.Sprintf(`{"items":[%q],"after":%q}`, e.ref("Market"), e.ref("Tea")))
+	if got.Error != "" || got.MovedCount != 1 || fmt.Sprint(got.Moved[0]["position"]) != "3" {
+		t.Errorf("result = %s", got.raw)
+	}
+	const day = "Coffee Tea Market Walk Dinner"
+	e.wantStored("after the tea", "0: Idea | 3: "+day)
+
+	base := "/api/trips/" + e.trip.ID.String()
+	for reader, body := range map[string]string{
+		"shared": e.rest(handlers.NewSharedHandler(e.tripSvc, e.authSvc, "https://example.com").HandlePublicView, e.owner.ID, http.MethodGet, "/shared/beside-share-token", "").Body.String(),
+		"bundle": e.rest(handlers.NewBundleHandler(e.tripSvc, nil, e.authSvc, nil, nil, e.pool, nil).HandleBundle, e.owner.ID, http.MethodGet, base+"/bundle", "").Body.String(),
+		"pdf":    pdfText(t, e.rest(handlers.NewPDFExportHandler(e.tripSvc, e.authSvc, e.pool).HandleExportPDF, e.owner.ID, http.MethodGet, base+"/export/pdf", "").Body.Bytes()),
+	} {
+		last := -1
+		for _, title := range strings.Fields(day) {
+			at := strings.Index(body, title)
+			if at <= last {
+				t.Errorf("%s does not have %s in the order %q", reader, title, day)
+			}
+			last = at
+		}
+	}
+
+	got = e.call("move_itinerary_items", fmt.Sprintf(`{"items":[%q],"after":%q}`, e.ref("Tea"), e.ref("Dinner")))
+	if got.MovedCount != 0 || !strings.Contains(got.Message, "Tea (15:00) is at position 2 of Day 3") || !strings.Contains(got.Message, "its time has to change") {
+		t.Errorf("against the clock: %s", got.raw)
+	}
+	e.wantStored("against the clock", "0: Idea | 3: "+day)
+
+	got = e.call("move_itinerary_items", fmt.Sprintf(`{"items":[%q],"after":%q}`, e.ref("Tea"), e.ref("Idea")))
+	if got.Error != "no_day" {
+		t.Errorf("next to an unscheduled item: %s", got.raw)
+	}
+	if item, err := e.reorderRPC(e.owner.ID, e.trip.ID, e.id("Tea"), 3, 5); err != nil || item.OrderInDay != 2 {
+		t.Errorf("reordered by hand against the clock: %v, %v, want it at 2", item, err)
+	}
+	e.wantStored("reordered by hand", "0: Idea | 3: "+day)
+}
+
+func TestChat_AddsAnItemNextToTheOneNamed(t *testing.T) {
+	e := newPlanEnv(t, 8, "0: Idea | 3: Lunch Dinner | 4: Museum")
+	got := e.call("create_itinerary_items", fmt.Sprintf(`{"items":[
+		{"title":"Riverside","type":"activity","before":%q},
+		{"title":"Whisky","type":"activity","day_number":3,"after":%q},
+		{"title":"Karaoke","type":"activity","after":%q}]}`, e.ref("Dinner"), e.ref("Dinner"), e.ref("Dinner")))
+	if got.Error != "" || got.Created != 3 {
+		t.Fatalf("result = %s", got.raw)
+	}
+	e.wantStored("next to dinner", "0: Idea | 3: Lunch Riverside Dinner Whisky Karaoke | 4: Museum")
+
+	for args, says := range map[string]string{
+		`{"items":[{"title":"Aquarium","type":"activity"},{"title":"Zoo","type":"activity","after":"ffffffff"}]}`: "nothing on this trip has the ref",
+		fmt.Sprintf(`{"items":[{"title":"Zoo","type":"activity","day_number":4,"after":%q}]}`, e.ref("Lunch")):    "is on Day 3, not Day 4",
+		fmt.Sprintf(`{"items":[{"title":"Zoo","type":"activity","day_number":4,"after":%q}]}`, e.ref("Idea")):     "has no day itself",
+	} {
+		if got := e.call("create_itinerary_items", args); got.Error != "invalid_place" || !strings.Contains(got.Message, says) {
+			t.Errorf("%s: %s, want a refusal saying %q", args, got.raw, says)
+		}
+	}
+	got = e.call("create_itinerary_items", fmt.Sprintf(`{"items":[{"title":"Matinee","type":"activity","start_time":"14:00","after":%q}]}`, e.ref("Museum")))
+	if got.Error != "" || strings.Contains(got.Message, "NOT WHERE") {
+		t.Errorf("a timed item the clock allows there: %s", got.raw)
+	}
+	e.wantStored("nothing else was added", "0: Idea | 3: Lunch Riverside Dinner Whisky Karaoke | 4: Museum Matinee")
+}
+
+func TestChat_SaysWhichNewItemsAreNotNextToTheOneNamed(t *testing.T) {
+	e := newPlanEnv(t, 8, "3: Breakfast Lunch Dinner")
+	e.call("edit_itinerary_items", fmt.Sprintf(`{"items":[{"ref":%q,"start_time":"08:00"},{"ref":%q,"start_time":"12:00"},{"ref":%q,"start_time":"19:00"}]}`,
+		e.ref("Breakfast"), e.ref("Lunch"), e.ref("Dinner")))
+	args := func(first, second string) string {
+		return fmt.Sprintf(`{"items":[{"title":%q,"type":"activity","start_time":"15:00","after":%q},{"title":%q,"type":"activity","after":%q}]}`,
+			first, e.ref("Dinner"), second, e.ref("Breakfast"))
+	}
+	got := e.call("create_itinerary_items", args("Tea", "Walk"))
+	// The walk, placed after the tea, moves it along.
+	if !strings.Contains(got.Message, "is at position 4 of Day 3") || strings.Count(got.Message, "NOT WHERE") != 1 || !strings.Contains(got.Message, "(edit_itinerary_items)") {
+		t.Errorf("a time the clock keeps from there: %s", got.raw)
+	}
+	e.wantStored("the tea by its time", "3: Breakfast Walk Lunch Tea Dinner")
+
+	selecting := handlers.NewCreateItineraryTool(e.tripSvc, uuid.Nil, e.owner.ID, nil).WithDeferredTripID(func() (uuid.UUID, bool) { return e.trip.ID, true })
+	raw, err := selecting.Execute(context.Background(), []byte(args("Snack", "Stroll")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "NOT WHERE") || strings.Contains(string(raw), "edit_itinerary_items") {
+		t.Errorf("before the trip is chosen, a note that names a tool the model does not have: %s", raw)
+	}
+
+	e.onWrite("UPDATE", e.id("Lunch"), "RETURN NULL;")
+	got = e.call("create_itinerary_items", fmt.Sprintf(`{"items":[{"title":"Gallery","type":"activity","before":%q}]}`, e.ref("Lunch")))
+	if got.Created != 1 || !strings.Contains(got.Message, "could not be put next to the item you named") {
+		t.Errorf("a place that could not be written: %s", got.raw)
+	}
+}
+
+// The app gets a missing position as 0 and sorts by it. Every request that
+// writes a day must leave what it does not name in the order that gives.
+func TestChat_KeepsTheShownOrderOfADayStoredWithoutOne(t *testing.T) {
+	raw, err := os.ReadFile("../trip/testdata/day_order.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct {
+		Name  string
+		Items []struct {
+			Title, Local, Zone string
+			Order              *int32
+			Start              *time.Time
+		}
+		Shown []string
+	}
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		for what, request := range map[string]struct {
+			tool  string
+			args  func(e *planEnv) string
+			named func(it dbgen.ItineraryItem) bool
+		}{
+			"a changed description": {tool: "edit_itinerary_items", args: func(e *planEnv) string {
+				return fmt.Sprintf(`{"items":[{"ref":%q,"description":"Slowly."}]}`, e.ref("Walk"))
+			}},
+			"an item moved to the other day": {tool: "move_itinerary_items", args: func(e *planEnv) string {
+				return fmt.Sprintf(`{"items":[%q],"to_day":4}`, e.ref("Walk"))
+			}},
+			"an item moved next to another": {tool: "move_itinerary_items", args: func(e *planEnv) string {
+				return fmt.Sprintf(`{"items":[%q],"after":%q}`, e.ref("Walk"), e.ref(tc.Shown[len(tc.Shown)-1]))
+			}},
+			"the whole day moved": {tool: "move_itinerary_items", args: func(*planEnv) string { return `{"from_day":3,"to_day":4}` },
+				named: func(it dbgen.ItineraryItem) bool {
+					return !it.BookingID.Valid && !strings.HasSuffix(it.Title.String, "2")
+				}},
+			"an item deleted": {tool: "delete_itinerary_items", args: func(e *planEnv) string {
+				return fmt.Sprintf(`{"items":[%q]}`, e.ref("Walk"))
+			}},
+			"a new item": {tool: "create_itinerary_items", args: func(*planEnv) string {
+				return `{"items":[{"title":"New","type":"activity","day_number":3}]}`
+			}},
+			"a new item with a time": {tool: "create_itinerary_items", args: func(*planEnv) string {
+				return `{"items":[{"title":"New","type":"activity","day_number":3,"start_time":"12:30"}]}`
+			}},
+		} {
+			t.Run(tc.Name+"/"+what, func(t *testing.T) {
+				e := newPlanEnv(t, 8, "3: Walk")
+				ctx := context.Background()
+				if _, err := e.pool.Exec(ctx, `DELETE FROM itinerary_items WHERE trip_id = $1`, e.trip.ID); err != nil {
+					t.Fatal(err)
+				}
+				booking := e.book(e.owner.ID, "ORDER1")
+				for day, suffix := range map[int]string{3: "", 4: "2"} {
+					for _, it := range tc.Items {
+						item := dbgen.ItineraryItem{ID: uuid.New(), Title: pgtype.Text{String: it.Title + suffix, Valid: true}, BookingID: pgtype.UUID{Bytes: booking.ID, Valid: it.Start != nil}}
+						if _, err := e.pool.Exec(ctx, `INSERT INTO itinerary_items (id, trip_id, day_number, order_in_day, type, title, start_time, timezone, local_start_time, booking_id)
+							VALUES ($1, $2, $3, $4, 'activity', $5, $6, NULLIF($7, ''), NULLIF($8, '')::time, $9)`,
+							item.ID, e.trip.ID, day, it.Order, it.Title+suffix, it.Start, it.Zone, it.Local, item.BookingID); err != nil {
+							t.Fatal(err)
+						}
+						e.items[it.Title+suffix] = item
+					}
+				}
+				named := request.named
+				if named == nil {
+					named = func(it dbgen.ItineraryItem) bool { return it.Title.String == "Walk" || it.Title.String == "New" }
+				}
+				want := make(map[int32]string)
+				for day, suffix := range map[int32]string{3: "", 4: "2"} {
+					var rest []string
+					for _, title := range tc.Shown {
+						if !named(e.items[title+suffix]) {
+							rest = append(rest, title+suffix)
+						}
+					}
+					want[day] = strings.Join(rest, " ")
+				}
+				read := func() (stored, shown map[int32]string) {
+					plan, err := e.tripSvc.GetItinerary(ctx, e.trip.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					days := make(map[int32][]dbgen.ItineraryItem)
+					for _, it := range plan {
+						days[it.DayNumber.Int32] = append(days[it.DayNumber.Int32], it)
+					}
+					titles := func(items []dbgen.ItineraryItem) string {
+						var out []string
+						for _, it := range items {
+							if !named(it) {
+								out = append(out, it.Title.String)
+							}
+						}
+						return strings.Join(out, " ")
+					}
+					stored, shown = make(map[int32]string), make(map[int32]string)
+					for day, items := range days {
+						stored[day], shown[day] = titles(items), titles(trip.InClockOrder(items))
+					}
+					return stored, shown
+				}
+				if _, shown := read(); !maps.Equal(shown, want) {
+					t.Fatalf("before the request the days are shown as %q, want %q", shown, want)
+				}
+				if got := e.call(request.tool, request.args(e)); got.Error != "" {
+					t.Fatal(got.raw)
+				}
+				stored, shown := read()
+				if !maps.Equal(shown, want) {
+					t.Errorf("the days are shown as %q, were %q", shown, want)
+				}
+				if stored[3] != want[3] {
+					t.Errorf("day 3 is stored as %q, want %q", stored[3], want[3])
+				}
+			})
+		}
 	}
 }
 

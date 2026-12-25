@@ -128,6 +128,28 @@ func refListArg(name string, raw json.RawMessage) ([]string, error) {
 	return out, nil
 }
 
+// besideArgs reads after and before, of which one entry may have one. ref is
+// empty when it has neither.
+func besideArgs(of string, after, before json.RawMessage) (ref string, isAfter bool, err error) {
+	for _, arg := range []struct {
+		name string
+		raw  json.RawMessage
+	}{{"after", after}, {"before", before}} {
+		refs, err := refListArg(arg.name, nullAsAbsent(arg.raw))
+		if err != nil || len(refs) > 1 {
+			return "", false, &argProblem{fmt.Sprintf(`%s%s has to be the ref of one item, such as "3a20af00"`, arg.name, of)}
+		}
+		if len(refs) == 0 || strings.TrimSpace(refs[0]) == "" {
+			continue
+		}
+		if ref != "" {
+			return "", false, &argProblem{fmt.Sprintf("after and before%s cannot both be given: send the one the traveler said", of)}
+		}
+		ref, isAfter = refs[0], arg.name == "after"
+	}
+	return ref, isAfter, nil
+}
+
 func textArg(name string, raw json.RawMessage) (string, error) {
 	if len(raw) == 0 {
 		return "", nil

@@ -1,8 +1,14 @@
 package trip
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,7 +152,7 @@ func TestEditItems_ARefusedChangeNamesItsItem(t *testing.T) {
 	}
 }
 
-func TestMove_ATimedItemLandsByItsClockUnlessAPositionIsGiven(t *testing.T) {
+func TestMove_ATimedItemLandsByItsClockWhateverPositionIsGiven(t *testing.T) {
 	times := map[string]string{"Tea": "15:00", "Lunch": "12:00", "Dinner": "19:00", "Bar": "22:00"}
 	f := planOf(t, 0, "1: Tea Walk | 2: Lunch Shop Dinner Bar").timed(times)
 	if err := f.draft.place(f.id("Tea", "Walk"), 2, 0, DisplacedStay); err != nil {
@@ -162,8 +168,8 @@ func TestMove_ATimedItemLandsByItsClockUnlessAPositionIsGiven(t *testing.T) {
 		t.Fatalf("place: %v", err)
 	}
 	edit, _ = finished(f.draft)
-	if got := layout(t, edit.Plan); got != "2: Tea Lunch Dinner" {
-		t.Errorf("position 1: plan = %q, want the position obeyed", got)
+	if got := layout(t, edit.Plan); got != "2: Lunch Tea Dinner" || len(edit.ByClock) != 1 {
+		t.Errorf("position 1: plan = %q, by the clock %q, want the tea after lunch and that said", got, titles(edit.ByClock))
 	}
 
 	f = planOf(t, 0, "1: Tea Walk | 2: Lunch Shop Dinner Bar").timed(times)
@@ -173,6 +179,23 @@ func TestMove_ATimedItemLandsByItsClockUnlessAPositionIsGiven(t *testing.T) {
 	edit, _ = finished(f.draft)
 	if got := layout(t, edit.Plan); got != "2: Lunch Shop Tea Dinner Bar Walk" {
 		t.Errorf("a whole day: plan = %q", got)
+	}
+}
+
+func TestPlace_SaysWhenTheClockKeptAnItemFromTheEndOfItsDay(t *testing.T) {
+	times := map[string]string{"Tea": "15:00", "Dinner": "19:00", "Lunch": "12:00"}
+	for _, tc := range []struct{ name, move, want, byClock string }{
+		{"asked to the end of the day it is on", "Tea", "1: Tea Dinner | 2: Lunch", "Tea"},
+		{"nobody asked where in a day it joins", "Lunch", "1: Lunch Tea Dinner", ""},
+	} {
+		f := planOf(t, 0, "1: Tea Dinner | 2: Lunch").timed(times).reread()
+		if err := f.draft.place(f.id(tc.move), 1, 0, DisplacedStay); err != nil {
+			t.Fatal(err)
+		}
+		edit, _ := finished(f.draft)
+		if got := layout(t, edit.Plan); got != tc.want || titles(edit.ByClock) != tc.byClock {
+			t.Errorf("%s: plan = %q, by the clock %q, want %q and %q", tc.name, got, titles(edit.ByClock), tc.want, tc.byClock)
+		}
 	}
 }
 
@@ -293,21 +316,199 @@ func TestEditItems_AnItemADeletedBookingLeftKeepsItsLength(t *testing.T) {
 	}
 }
 
+func TestPlaceBeside(t *testing.T) {
+	const day = "1: Coffee Market Tea Walk Dinner"
+	times := map[string]string{"Coffee": "09:30", "Tea": "15:00", "Dinner": "19:00"}
+	for _, tc := range []struct {
+		name, layout string
+		have         map[string]string
+		move         []string
+		anchor       string
+		after        bool
+		want         string
+		byClock      string
+	}{
+		{"the market after the tea", day, times, []string{"Market"}, "Tea", true, "1: Coffee Tea Market Walk Dinner", ""},
+		{"the walk before the tea", day, times, []string{"Walk"}, "Tea", false, "1: Coffee Market Walk Tea Dinner", ""},
+		{"already there", day, times, []string{"Walk"}, "Tea", true, day, ""},
+		{"two, in the order given", day, times, []string{"Walk", "Market"}, "Dinner", true, "1: Coffee Tea Dinner Walk Market", ""},
+		{"a timed item next to an untimed one", day, times, []string{"Tea"}, "Market", false, "1: Coffee Tea Market Walk Dinner", ""},
+		{"a timed item against the clock stays, and so do its neighbours", day, times, []string{"Tea"}, "Dinner", true, day, "Tea"},
+		{"what goes with it still moves", day, times, []string{"Tea", "Market"}, "Dinner", true, "1: Coffee Tea Walk Dinner Market", "Tea"},
+		{"a group named out of the clock's order", "1: Lunch Walk Tea Shop Dinner", map[string]string{"Lunch": "12:00", "Tea": "15:00", "Dinner": "19:00"}, []string{"Dinner", "Tea"}, "Lunch", true, "1: Lunch Tea Dinner Walk Shop", ""},
+		{"a group of which one cannot go there", "1: Lunch Tea Shop Dinner", map[string]string{"Lunch": "12:00", "Tea": "15:00", "Dinner": "19:00"}, []string{"Dinner", "Shop"}, "Lunch", true, "1: Lunch Shop Tea Dinner", "Dinner"},
+		{"from another day", "1: Hike | 2: Lunch Dinner", nil, []string{"Hike"}, "Dinner", false, "2: Lunch Hike Dinner", ""},
+		{"from another day, against the clock", "1: Tea | 2: Lunch Walk Dinner Bar", map[string]string{"Tea": "15:00", "Lunch": "12:00", "Dinner": "19:00"}, []string{"Tea"}, "Bar", true, "2: Lunch Walk Tea Dinner Bar", "Tea"},
+		{"a day stored out of order, as the app shows it", "1: Coffee Dinner Market Tea Walk", times, []string{"Market"}, "Tea", true, "1: Coffee Tea Market Dinner Walk", ""},
+		{"onto a booked item", "1: A B | 2: Show*", nil, []string{"B"}, "Show", false, "1: A | 2: B Show", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := planOf(t, 0, tc.layout).timed(tc.have).reread()
+			if err := f.draft.placeBeside(f.id(tc.move...), f.id(tc.anchor)[0], tc.after); err != nil {
+				t.Fatalf("placeBeside: %v", err)
+			}
+			edit, _ := finished(f.draft)
+			if got := layout(t, edit.Plan); got != tc.want || titles(edit.ByClock) != tc.byClock {
+				t.Errorf("plan = %q, by the clock %q, want %q and %q", got, titles(edit.ByClock), tc.want, tc.byClock)
+			}
+		})
+	}
+
+	f := planOf(t, 1, "0: Idea | 1: Tea | 2: Late")
+	for _, tc := range []struct {
+		move, anchor string
+		err          error
+	}{{"Tea", "Tea", ErrAnchorMoves}, {"Tea", "Idea", ErrAnchorHasNoDay}} {
+		if err := f.draft.placeBeside(f.id(tc.move), f.id(tc.anchor)[0], true); !errors.Is(err, tc.err) {
+			t.Errorf("%s beside %s: err = %v, want %v", tc.move, tc.anchor, err, tc.err)
+		}
+	}
+	if err := f.draft.placeBeside(f.id("Tea"), uuid.New(), true); !errors.Is(err, ErrItineraryItemNotFound) {
+		t.Errorf("beside an unknown item: err = %v", err)
+	}
+	var outside *DayOutOfRangeError
+	if err := f.draft.placeBeside(f.id("Tea"), f.id("Late")[0], true); !errors.As(err, &outside) {
+		t.Errorf("beside an item past the end of the trip: err = %v", err)
+	}
+}
+
+// Whatever is moved wherever, the day is stored as the app shows it, and what
+// was not moved keeps its order.
+func TestPlace_AnyMoveLeavesTheAppsOrderAndTheRestInTheirs(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(1, 2))
+	names := strings.Fields("A B C D E F G")
+	for range 3000 {
+		f := planOf(t, 0, "1: A B C D E | 2: F G")
+		times := make(map[string]string)
+		for _, name := range names {
+			if rnd.IntN(2) == 0 {
+				times[name] = fmt.Sprintf("%02d:00", 8+rnd.IntN(5))
+			}
+		}
+		f.timed(times)
+		for _, name := range names {
+			if times[name] == "" && rnd.IntN(3) == 0 {
+				hour := 8 + rnd.IntN(5)
+				times[name] = fmt.Sprintf("booked %02d:00", hour)
+				row := &f.draft.byID[f.id(name)[0]].row
+				row.Timezone = *pgText([]string{"UTC", ""}[rnd.IntN(2)])
+				row.StartTime = pgtype.Timestamptz{Time: time.Date(2027, 10, 18, hour, 0, 0, 0, time.UTC), Valid: true}
+			}
+		}
+		f.reread()
+		inOrder := func() string { return titles(draftRows(f.draft.days[1])) + " | " + titles(draftRows(f.draft.days[2])) }
+		start := inOrder()
+		moving := make([]string, 1+rnd.IntN(3))
+		for i, at := range rnd.Perm(len(names))[:len(moving)] {
+			moving[i] = names[at]
+		}
+		rest := func(plan string) string {
+			var kept []string
+			for _, word := range strings.Fields(plan) {
+				if !slices.Contains(moving, word) {
+					kept = append(kept, word)
+				}
+			}
+			return strings.Join(kept, " ")
+		}
+		pos := rnd.IntN(6)
+		if err := f.draft.place(f.id(moving...), 1, pos, DisplacedStay); err != nil {
+			t.Fatal(err)
+		}
+		finished(f.draft)
+		got := inOrder()
+		for _, day := range f.draft.dayNumbers() {
+			held := draftRows(f.draft.days[day])
+			if a, b := titles(held), titles(InClockOrder(held)); a != b {
+				t.Fatalf("%q, %v to position %d with times %v: stored %q, the app shows %q", start, moving, pos, times, a, b)
+			}
+		}
+		if rest(start) != rest(got) {
+			t.Fatalf("%q, %v to position %d with times %v gave %q: the rest changed places", start, moving, pos, times, got)
+		}
+	}
+}
+
+// The second flight leaves later, though at an earlier hour of its clock, so no
+// place is right for a lunch between those hours: it goes where the app has it.
+func TestPlace_AmongFlightsOnTwoClocksTheDayIsStoredAsTheAppShowsIt(t *testing.T) {
+	f := planOf(t, 0, "1: Out* Walk Onward* | 2: Lunch").timed(map[string]string{"Lunch": "12:00"})
+	for name, at := range map[string]struct {
+		zone string
+		hour int
+	}{"Out": {"Asia/Tokyo", 5}, "Onward": {"America/New_York", 14}} {
+		row := &f.draft.byID[f.id(name)[0]].row
+		row.Timezone = *pgText(at.zone)
+		row.StartTime = pgtype.Timestamptz{Time: time.Date(2027, 10, 18, at.hour, 0, 0, 0, time.UTC), Valid: true}
+	}
+	if err := f.draft.place(f.id("Lunch"), 1, 0, DisplacedStay); err != nil {
+		t.Fatal(err)
+	}
+	check := func(when string) {
+		finished(f.draft)
+		held := draftRows(f.draft.days[1])
+		if got, want := titles(held), titles(InClockOrder(held)); got != want {
+			t.Errorf("%s: stored %q, the app shows %q", when, got, want)
+		}
+	}
+	check("lunch among the flights")
+	// With the first flight gone the app has the second before the lunch.
+	if err := f.reread().draft.remove(f.id("Out"), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	check("the first flight removed")
+}
+
+func TestPlaceNewItems_ANewTimedItemPushesNothingAbout(t *testing.T) {
+	f := planOf(t, 0, "1: Coffee Market Tea Breakfast").timed(map[string]string{"Coffee": "09:30", "Tea": "15:00", "Breakfast": "08:00"})
+	created := f.draft.byID[f.id("Breakfast")[0]]
+	d := newPlanDraft(f.draft.plan(), 0, created.row.ID)
+	items, err := d.find([]uuid.UUID{created.row.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.settle(items, nil)
+	edit, _ := finished(d)
+	if got := layout(t, edit.Plan); got != "1: Breakfast Coffee Market Tea" {
+		t.Errorf("plan = %q", got)
+	}
+}
+
+// reread makes the draft again from its items, as one read from the database.
+func (f *planFixture) reread() *planFixture {
+	f.draft = newPlanDraft(f.draft.plan(), f.draft.lastDay)
+	return f
+}
+
+// lib/__tests__/tripDays.test.ts reads the same file.
 func TestInClockOrder(t *testing.T) {
-	item := func(title, start string) dbgen.ItineraryItem {
-		return dbgen.ItineraryItem{Title: *pgText(title), LocalStartTime: at(t, start)}
+	raw, err := os.ReadFile("testdata/day_order.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	flight := func(title, zone string, hour int) dbgen.ItineraryItem {
-		return dbgen.ItineraryItem{Title: *pgText(title), Timezone: *pgText(zone), StartTime: pgtype.Timestamptz{Time: time.Date(2027, 10, 18, hour, 0, 0, 0, time.UTC), Valid: true}}
+	var cases []struct {
+		Name  string
+		Items []struct {
+			Title, Local, Zone string
+			Start              *time.Time
+		}
+		Shown []string
 	}
-	// The second flight leaves later, though at an earlier hour of its clock.
-	day := []dbgen.ItineraryItem{item("Dinner", "19:00"), item("Walk", ""), flight("Onward", "America/New_York", 14), flight("Out", "Asia/Tokyo", 5), item("Lunch", "12:00")}
-	var got []string
-	for _, it := range InClockOrder(day) {
-		got = append(got, it.Title.String)
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
 	}
-	if want := []string{"Lunch", "Walk", "Out", "Onward", "Dinner"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("order = %v, want %v", got, want)
+	for _, tc := range cases {
+		var day []dbgen.ItineraryItem
+		for _, it := range tc.Items {
+			row := dbgen.ItineraryItem{Title: *pgText(it.Title), Timezone: *pgText(it.Zone), LocalStartTime: at(t, it.Local)}
+			if it.Start != nil {
+				row.StartTime = pgtype.Timestamptz{Time: *it.Start, Valid: true}
+			}
+			day = append(day, row)
+		}
+		if got, want := titles(InClockOrder(day)), strings.Join(tc.Shown, " "); got != want {
+			t.Errorf("%s: order = %q, want %q", tc.Name, got, want)
+		}
 	}
 }
 

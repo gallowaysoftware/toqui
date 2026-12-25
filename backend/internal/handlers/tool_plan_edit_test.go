@@ -46,7 +46,7 @@ func TestPlanTools_TakeRefsAndDaysAndNothingElse(t *testing.T) {
 		required string
 	}{
 		{del.Name, del.Parameters, "delete_itinerary_items", "[days items]", "[]"},
-		{move.Name, move.Parameters, "move_itinerary_items", "[day_count existing from_day items position to_day]", "[to_day]"},
+		{move.Name, move.Parameters, "move_itinerary_items", "[after before day_count existing from_day items position to_day]", "[]"},
 		{edit.Name, edit.Parameters, "edit_itinerary_items", "[items]", "[items]"},
 	} {
 		var schema struct {
@@ -289,6 +289,8 @@ func TestPlanTools_ReadArgumentsTheWayModelsWriteThem(t *testing.T) {
 		{`{"items":"04fa2fc7","to_day":4}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4}},
 		{`{"items":["04fa2fc7"],"to_day":"4","position":"2"}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4, pos: 2}},
 		{`{"items":["[04fa2fc7] Hike: Kurama to Kibune"],"to_day":4}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4}},
+		{`{"items":["04fa2fc7"],"after":"d9486f84"}`, fakePlanCall{op: "beside", ids: ids(hikeID), anchor: ids(onsenID)[0], after: true}},
+		{`{"items":["04fa2fc7"],"before":["[d9486f84]"],"after":"","position":null,"to_day":3}`, fakePlanCall{op: "beside", ids: ids(hikeID), anchor: ids(onsenID)[0]}},
 		{`{"items":["04fa2fc7 Hike: Kurama to Kibune","[d9486f84]"],"to_day":4}`, fakePlanCall{op: "move", ids: ids(hikeID, onsenID), day: 4}},
 	} {
 		plan := &fakePlan{items: kyoto()}
@@ -317,6 +319,30 @@ func TestPlanTools_ReadArgumentsTheWayModelsWriteThem(t *testing.T) {
 		wantCalls(t, tc.args, plan, tc.want)
 		if out.Error != "" {
 			t.Errorf("%s: result = %s", tc.args, raw)
+		}
+	}
+}
+
+func TestMoveItineraryTool_RefusesAPlaceItCannotUse(t *testing.T) {
+	for _, tc := range []struct{ args, code, says string }{
+		{`{"items":["04fa2fc7"],"after":"ffffffff"}`, "invalid_place", "nothing on this trip has the ref"},
+		{`{"items":["04fa2fc7"],"after":"d9486f84","to_day":6}`, "invalid_place", "is on Day 3, not Day 6"},
+		{`{"items":["04fa2fc7"],"after":"d9486f84","before":"d9486f84"}`, "invalid_arguments", "cannot both be given"},
+		{`{"items":["04fa2fc7"],"after":"d9486f84","position":2}`, "invalid_arguments", "leave position out"},
+		{`{"items":["04fa2fc7"],"after":["d9486f84","04fa2fc7"]}`, "invalid_arguments", "the ref of one item"},
+		{`{"items":["04fa2fc7"],"after":"d9486f84","existing":"remove"}`, "invalid_existing", `only be "keep"`},
+		{`{"from_day":3,"after":"d9486f84"}`, "no_items_specified", "give items"},
+		{`{"items":["04fa2fc7"]}`, "missing_to_day", "give after or before"},
+	} {
+		plan := &fakePlan{items: kyoto()}
+		out, raw := runPlanTool(t, NewMoveItineraryTool(plan, uuid.New(), uuid.New()), tc.args)
+		if out.Error != tc.code || !strings.HasPrefix(out.Message, "NOTHING WAS MOVED. ") || !strings.Contains(out.Message, tc.says) || len(plan.calls) != 0 {
+			t.Errorf("%s: result = %s, want %s saying %q", tc.args, raw, tc.code, tc.says)
+		}
+	}
+	for want, err := range map[string]error{"beside_itself": trip.ErrAnchorMoves, "no_day": trip.ErrAnchorHasNoDay} {
+		if got := planEditProblem(err, "MOVED"); got["error"] != want || !strings.HasPrefix(got["message"].(string), "NOTHING WAS MOVED. ") {
+			t.Errorf("%v: %v", err, got)
 		}
 	}
 }

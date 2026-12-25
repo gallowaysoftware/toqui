@@ -779,6 +779,7 @@ func TestPlanEdit_OnATripThatFollowsItsBookings(t *testing.T) {
 			t.Fatalf("move %s: %v", title, err)
 		}
 	}
+	// Not before the market, which opens earlier.
 	moveBooked("Show", 4, 1)
 	moveBooked("Gala", 4, 5)
 	// As an item from before the two columns were.
@@ -790,7 +791,7 @@ func TestPlanEdit_OnATripThatFollowsItsBookings(t *testing.T) {
 	// day that keeps its date keeps its order. The cruise goes back to its own.
 	book(stay("MO", "Motel", "2027-03-11", "2027-03-13"))
 	wantTripDates(t, env, e.trip.ID, "2027-03-11", "2027-03-21")
-	e.wantStored("a booking before the trip", "0: Idea@7 | 1: Motel | 3: Resort | 5: Cruise Lunch | 6: Show Market Hike Museum Gala | 11: Late Early")
+	e.wantStored("a booking before the trip", "0: Idea@7 | 1: Motel | 3: Resort | 5: Cruise Lunch | 6: Market Show Hike Museum Gala | 11: Late Early")
 
 	// Moved by a person the plan keeps its numbers, and bookings join other days.
 	start := time.Date(2027, 3, 12, 0, 0, 0, 0, time.UTC)

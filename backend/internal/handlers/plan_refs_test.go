@@ -70,6 +70,8 @@ type fakePlanCall struct {
 	count          int
 	displaced      trip.Displaced
 	edits          []trip.ItemEdit
+	anchor         uuid.UUID
+	after          bool
 }
 
 func (f *fakePlan) answer(call fakePlanCall) (*trip.PlanEdit, error) {
@@ -93,6 +95,10 @@ func (f *fakePlan) GetItineraryForOwnerOrEditor(_ context.Context, callerID, tri
 
 func (f *fakePlan) MoveItineraryItems(_ context.Context, userID, tripID uuid.UUID, ids []uuid.UUID, day, pos int, displaced trip.Displaced) (*trip.PlanEdit, error) {
 	return f.answer(fakePlanCall{op: "move", userID: userID, tripID: tripID, ids: ids, day: day, pos: pos, displaced: displaced})
+}
+
+func (f *fakePlan) MoveItineraryItemsBeside(_ context.Context, userID, tripID uuid.UUID, ids []uuid.UUID, anchor uuid.UUID, after bool) (*trip.PlanEdit, error) {
+	return f.answer(fakePlanCall{op: "beside", userID: userID, tripID: tripID, ids: ids, anchor: anchor, after: after})
 }
 
 func (f *fakePlan) MoveItineraryDays(_ context.Context, userID, tripID uuid.UUID, from, to, count int, displaced trip.Displaced) (*trip.PlanEdit, error) {

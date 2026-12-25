@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
@@ -36,6 +37,9 @@ type moveItineraryArgs struct {
 	ToDay    int
 	Position int
 	Existing string
+	// Beside is the ref of the item to go next to, and After which side.
+	Beside string
+	After  bool
 	// hasToDay and hasFromDay tell an argument that was sent as 0 from one
 	// that was left out.
 	hasToDay, hasFromDay bool
@@ -59,8 +63,16 @@ func readMoveArgs(args json.RawMessage) (moveItineraryArgs, error) {
 			return params, err
 		}
 	}
-	params.Existing, err = textArg("existing", fields["existing"])
-	return params, err
+	if params.Existing, err = textArg("existing", fields["existing"]); err != nil {
+		return params, err
+	}
+	if params.Beside, params.After, err = besideArgs("", fields["after"], fields["before"]); err != nil {
+		return params, err
+	}
+	if params.Beside != "" && params.Position != 0 {
+		return params, &argProblem{"position cannot be given with after or before: leave position out"}
+	}
+	return params, nil
 }
 
 var displacedByName = map[string]trip.Displaced{
@@ -77,7 +89,7 @@ func NewMoveItineraryTool(tripSvc planEditor, tripID, userID uuid.UUID) *MoveIti
 func (t *MoveItineraryTool) Definition() ai.ToolDefinition {
 	return ai.ToolDefinition{
 		Name:        "move_itinerary_items",
-		Description: "Move items of the current trip's plan to another day, swap days, or put a day's items in a new order. What moves is either items, the refs of single items (the codes in square brackets in front of them in the itinerary), or from_day, everything on that day (with day_count, a run of consecutive days: from_day 1, to_day 5, day_count 4 is Days 1-4 onto Days 5-8). When the traveler names one thing (\"move the hike\"), move that item by its ref and leave the rest of its day where it is; from_day is for when they mean the whole day. It lands on to_day in order, after what that day already holds unless position says otherwise; an item with a time keeps it and lands where it falls among that day's timed items. To change anything but the day and the order use edit_itinerary_items. existing is what happens to what to_day already holds. \"keep\", the default: it stays and the day then holds both, which is what \"move day 2 to day 5\" means; a day can hold any number of items, so never swap or remove just to make room. \"swap\": the traveler asked to swap, flip or trade days (\"swap day 2 and day 7\", \"Kyoto first, then Tokyo\"); ONE call with from_day swaps both ways, so never make a second call for the way back, and when the two parts are not the same length give the part that should come first: from_day 4, to_day 1, day_count 5 puts Days 4-8 on Days 1-5 and Days 1-3 after them. \"remove\": the traveler asked to drop or replace what was there (\"move the hike to day 7 and drop whatever was there\"); it is deleted. To reorder a day, send all of its items in the new order with to_day set to that day. A whole-day move leaves booked items where they are. Never delete and re-create an item to move it.",
+		Description: "Move items of the current trip's plan to another day, swap days, or put a day's items in a new order. What moves is either items, the refs of single items (the codes in square brackets in front of them in the itinerary), or from_day, everything on that day (with day_count, a run of consecutive days: from_day 1, to_day 5, day_count 4 is Days 1-4 onto Days 5-8). When the traveler names one thing (\"move the hike\"), move that item by its ref and leave the rest of its day where it is; from_day is for when they mean the whole day. It lands on to_day in order, after what that day already holds. When the traveler says next to what (\"put the market after the tea ceremony\", \"the walk should come before dinner\"), make ONE call with the items that move and after or before, the ref of the item they named: they go directly next to it, on its day, and everything else keeps its order. An item with a time keeps it and stays in the order of the clock among that day's timed items. To change anything but the day and the order use edit_itinerary_items. existing is what happens to what to_day already holds. \"keep\", the default: it stays and the day then holds both, which is what \"move day 2 to day 5\" means; a day can hold any number of items, so never swap or remove just to make room. \"swap\": the traveler asked to swap, flip or trade days (\"swap day 2 and day 7\", \"Kyoto first, then Tokyo\"); ONE call with from_day swaps both ways, so never make a second call for the way back, and when the two parts are not the same length give the part that should come first: from_day 4, to_day 1, day_count 5 puts Days 4-8 on Days 1-5 and Days 1-3 after them. \"remove\": the traveler asked to drop or replace what was there (\"move the hike to day 7 and drop whatever was there\"); it is deleted. To reorder a day, send all of its items in the new order with to_day set to that day. A whole-day move leaves booked items where they are. Never delete and re-create an item to move it.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -96,19 +108,26 @@ func (t *MoveItineraryTool) Definition() ai.ToolDefinition {
 				},
 				"to_day": {
 					"type": "integer",
-					"description": "Day number to move to (1 is the first day of the trip). With day_count, the day the first day of the run moves to."
+					"description": "Day number to move to (1 is the first day of the trip). Required unless after or before is given, which mean that item's day. With day_count, the day the first day of the run moves to."
+				},
+				"after": {
+					"type": "string",
+					"description": "With items: the ref of the item on the plan they go directly after. For \"put X after Y\", items is X and after is Y."
+				},
+				"before": {
+					"type": "string",
+					"description": "With items: the ref of the item on the plan they go directly before. For \"X before Y\", items is X and before is Y. Give one of after, before and position at most."
 				},
 				"position": {
 					"type": "integer",
-					"description": "With items: where on to_day the first of them goes, 1 being first. Leave it out to put them after what the day already holds, or by their times if they have them; give it when the traveler says where in the day, as in \"before dinner\". Items that have a time are always shown in the order of the clock, whatever position they are given."
+					"description": "With items: where on to_day the first of them goes, 1 being first (\"first thing on day 3\"). For next to another item use after or before. Leave it out to put them after what the day already holds, or by their times if they have them. Items that have a time are always shown in the order of the clock, whatever position they are given."
 				},
 				"existing": {
 					"type": "string",
 					"enum": ["keep", "swap", "remove"],
 					"description": "What happens to the items to_day already holds. keep (the default): they stay, and the day holds both. swap: only when the traveler's own words ask to swap, flip or trade days; they move to from_day in this same call, and nothing is removed. remove: only when the traveler's own words ask to drop, clear or replace what is there; they are deleted."
 				}
-			},
-			"required": ["to_day"]
+			}
 		}`),
 	}
 }
@@ -120,8 +139,12 @@ func (t *MoveItineraryTool) Execute(ctx context.Context, args json.RawMessage) (
 	}
 	displaced, known := displacedByName[strings.ToLower(strings.TrimSpace(params.Existing))]
 	switch {
-	case !params.hasToDay:
-		return moveRefused("missing_to_day", "to_day is required: the day number to move to, where 1 is the first day of the trip.")
+	case params.Beside != "" && len(params.Items) == 0:
+		return moveRefused("no_items_specified", "after and before place single items: give items, the refs of the ones to move.")
+	case params.Beside != "" && displaced != trip.DisplacedStay:
+		return moveRefused("invalid_existing", `after and before put items next to one that stays, so existing can only be "keep" with them.`)
+	case !params.hasToDay && params.Beside == "":
+		return moveRefused("missing_to_day", "to_day is required: the day number to move to, where 1 is the first day of the trip. To put items next to another one, give after or before instead.")
 	case !known:
 		return moveRefused("invalid_existing", `existing must be "keep", "swap" or "remove".`)
 	}
@@ -168,7 +191,22 @@ func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryA
 		})
 	}
 
-	edit, err := t.tripSvc.MoveItineraryItems(ctx, t.userID, t.tripID, ids, params.ToDay, params.Position, displaced)
+	var edit *trip.PlanEdit
+	if params.Beside != "" {
+		anchor, refusal := besideAnchor(items, params.Beside, params.ToDay, params.hasToDay)
+		if refusal != "" {
+			return planResultJSON(map[string]any{
+				"error":       "invalid_place",
+				"moved_count": 0,
+				"plan_now":    planWholeNow(items, pgtype.Date{}),
+				"message":     "NOTHING WAS MOVED. " + refusal + " " + planNowWhole,
+			})
+		}
+		params.ToDay = planItemDay(anchor)
+		edit, err = t.tripSvc.MoveItineraryItemsBeside(ctx, t.userID, t.tripID, ids, anchor.ID, params.After)
+	} else {
+		edit, err = t.tripSvc.MoveItineraryItems(ctx, t.userID, t.tripID, ids, params.ToDay, params.Position, displaced)
+	}
 	if err != nil {
 		slog.Warn("move_itinerary_items: move failed", "error", err, "trip_id", t.tripID)
 		return planResultJSON(planEditProblem(err, "MOVED"))
@@ -187,6 +225,9 @@ func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryA
 	if len(edit.Unchanged) > 0 {
 		message = append(message, fmt.Sprintf("%s already there and did not move (unchanged).", plural(len(edit.Unchanged), "item was", "items were")))
 	}
+	if note := byClockNote(edit.Plan, edit.ByClock, "edit_itinerary_items"); note != "" {
+		message = append(message, note)
+	}
 	message = append(message, displacedNote(result, edit, displaced, fmt.Sprintf("Day %d", params.ToDay))...)
 	if len(problems) > 0 {
 		result["not_found"] = problems
@@ -198,6 +239,20 @@ func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryA
 	message = append(message, planNowNote(len(problems) > 0))
 	result["message"] = strings.Join(message, " ")
 	return planResultJSON(result)
+}
+
+// besideAnchor finds the item to go next to, or says why there is none to use.
+// A day sent with it that is not its day is refused: one of the two is wrong.
+func besideAnchor(items []dbgen.ItineraryItem, ref string, day int, hasDay bool) (anchor dbgen.ItineraryItem, refusal string) {
+	ids, problems := resolvePlanRefs(items, []string{ref})
+	if len(ids) != 1 {
+		return anchor, "The item to go after or before was not found: " + strings.Join(problems, ". ") + "."
+	}
+	anchor = items[slices.IndexFunc(items, func(it dbgen.ItineraryItem) bool { return it.ID == ids[0] })]
+	if on := planItemDay(anchor); hasDay && on >= 1 && day != on {
+		return anchor, fmt.Sprintf("%q, the item to go after or before, is on Day %d, not Day %d: leave the day out to go next to it, or leave it out to go to Day %d.", planTitle(anchor), on, day, day)
+	}
+	return anchor, ""
 }
 
 func (t *MoveItineraryTool) moveDays(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {

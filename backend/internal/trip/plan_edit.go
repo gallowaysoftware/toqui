@@ -17,6 +17,13 @@ import (
 
 var ErrItineraryItemNotFound = errors.New("itinerary item not found")
 
+// ErrAnchorMoves and ErrAnchorHasNoDay are the items nothing can be put beside:
+// one that is itself moving, and an unscheduled one.
+var (
+	ErrAnchorMoves    = errors.New("an item cannot be put beside itself")
+	ErrAnchorHasNoDay = errors.New("the item to put it beside has no day")
+)
+
 // ErrSwapNeedsDays is returned for a swap asked of named items: only whole
 // days have somewhere for the displaced items to go back to.
 var ErrSwapNeedsDays = errors.New("only whole days can be swapped")
@@ -88,6 +95,9 @@ type PlanEdit struct {
 	// Kept are the items a whole-day removal left in place because the
 	// caller asked for them to be spared.
 	Kept []dbgen.ItineraryItem
+	// ByClock are the items with a time that are where their time puts them
+	// and not where the change asked.
+	ByClock []dbgen.ItineraryItem
 	// Days are the days whose items the change touched, ascending. 0 is the
 	// unscheduled.
 	Days []int
@@ -102,9 +112,8 @@ type MovedItem struct {
 
 // MoveItineraryItems puts the named items on targetDay, which is 1 or more,
 // in the order given: from targetPos when it is 1 or more, otherwise after
-// what the day holds, save that a planned item with a time that comes from
-// another day goes where its time falls (byClock); a position past the end is
-// the end. With DisplacedRemove, what the day held besides them is deleted,
+// what the day holds; a position past the end is the end. An item with a time
+// goes no further than the clock lets it (settle). With DisplacedRemove, what the day held besides them is deleted,
 // except items that belong to a booking, which are returned in
 // PlanEdit.Booked. Every day it touches is renumbered 1..n. Only items of
 // tripID are moved; the caller must be the trip's owner or an accepted editor.
@@ -114,6 +123,15 @@ func (s *Service) MoveItineraryItems(ctx context.Context, userID, tripID uuid.UU
 			return &DayOutOfRangeError{Day: targetDay, LastDay: d.lastDay}
 		}
 		return d.place(itemIDs, targetDay, targetPos, displaced)
+	})
+}
+
+// MoveItineraryItemsBeside puts the named items directly after or before
+// anchor, on its day, in the order given. The other items keep their order. An
+// item with a time goes no further than the clock lets it (settle).
+func (s *Service) MoveItineraryItemsBeside(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, anchor uuid.UUID, after bool) (*PlanEdit, error) {
+	return s.editPlan(ctx, userID, tripID, func(d *planDraft) error {
+		return d.placeBeside(itemIDs, anchor, after)
 	})
 }
 
@@ -150,7 +168,7 @@ const (
 // MoveItineraryDays moves what is on count days starting at fromDay to the
 // days starting at toDay, and does with what those days already hold what
 // displaced says. What stays there comes first, save that a planned item with
-// a time goes where it falls (byClock). Items that belong to a booking are
+// a time goes where it falls (settle). Items that belong to a booking are
 // neither moved nor removed, and are returned in PlanEdit.Booked. On a dated
 // trip nothing is put on a day past the last one, by a swap's way back either;
 // a day past it can be moved from while it holds something. A swap or a
@@ -171,7 +189,9 @@ func (s *Service) RemoveItineraryItems(ctx context.Context, userID, tripID uuid.
 	})
 }
 
-func (s *Service) editPlan(ctx context.Context, userID, tripID uuid.UUID, change func(*planDraft) error) (*PlanEdit, error) {
+// editPlan makes one change to a trip's plan. created are items saved since the
+// plan was last put in order.
+func (s *Service) editPlan(ctx context.Context, userID, tripID uuid.UUID, change func(*planDraft) error, created ...uuid.UUID) (*PlanEdit, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin tx: %w", err)
@@ -206,7 +226,7 @@ func (s *Service) editPlan(ctx context.Context, userID, tripID uuid.UUID, change
 		return nil, fmt.Errorf("list itinerary: %w", err)
 	}
 
-	draft := newPlanDraft(items, LastDay(t))
+	draft := newPlanDraft(items, LastDay(t), created...)
 	draft.trip = t
 	if err := change(draft); err != nil {
 		return nil, err
@@ -292,6 +312,7 @@ func (e *PlanEdit) readBack(stored []dbgen.ItineraryItem) {
 	now(e.Unchanged)
 	now(e.Booked)
 	now(e.Kept)
+	now(e.ByClock)
 	e.Plan = stored
 }
 
@@ -308,6 +329,7 @@ type planDraft struct {
 	named   []*draftItem
 	booked  []*draftItem
 	kept    []*draftItem
+	clocked []*draftItem
 	edited  []itemEditing
 }
 
@@ -318,7 +340,10 @@ type draftItem struct {
 	removed          bool
 }
 
-func newPlanDraft(items []dbgen.ItineraryItem, lastDay int) *planDraft {
+// newPlanDraft holds each day in the order the app shows it, which is the order
+// positions are given in. created items keep the place they were stored at: one
+// that has yet to go where its time falls would push the others about.
+func newPlanDraft(items []dbgen.ItineraryItem, lastDay int, created ...uuid.UUID) *planDraft {
 	d := &planDraft{
 		lastDay: lastDay,
 		days:    make(map[int][]*draftItem),
@@ -330,11 +355,35 @@ func newPlanDraft(items []dbgen.ItineraryItem, lastDay int) *planDraft {
 		if row.DayNumber.Valid {
 			day = int(row.DayNumber.Int32)
 		}
-		it := &draftItem{row: row, day: day, wasDay: day, wasIndex: len(d.days[day])}
+		it := &draftItem{row: row, day: day, wasDay: day}
 		d.days[day] = append(d.days[day], it)
 		d.byID[row.ID] = it
 	}
+	for day, held := range d.days {
+		if day >= 1 {
+			d.inOrder(held, created)
+		}
+		for i, it := range held {
+			it.wasIndex = i
+		}
+	}
 	return d
+}
+
+// inOrder puts a day's items in the order the app shows them (InClockOrder),
+// but for those in except, which stay at their index.
+func (d *planDraft) inOrder(held []*draftItem, except []uuid.UUID) {
+	var at []int
+	var rows []dbgen.ItineraryItem
+	for i, it := range held {
+		if !slices.Contains(except, it.row.ID) {
+			at = append(at, i)
+			rows = append(rows, it.row)
+		}
+	}
+	for i, row := range InClockOrder(rows) {
+		held[at[i]] = d.byID[row.ID]
+	}
 }
 
 func (d *planDraft) checkDay(day int) error {
@@ -428,13 +477,65 @@ func (d *planDraft) place(ids []uuid.UUID, day, pos int, displaced Displaced) er
 	if pos >= 1 && pos-1 < at {
 		at = pos - 1
 	}
-	d.days[day] = slices.Insert(d.days[day], at, moving...)
-	d.touched[day] = true
-	if pos < 1 {
-		d.byClock(arrived(moving))
-	}
-	d.named = append(d.named, moving...)
+	d.land(moving, day, at, pos >= 1)
 	return nil
+}
+
+func (d *planDraft) placeBeside(ids []uuid.UUID, anchorID uuid.UUID, after bool) error {
+	moving, err := d.find(ids)
+	if err != nil {
+		return err
+	}
+	found, err := d.find([]uuid.UUID{anchorID})
+	if err != nil {
+		return err
+	}
+	anchor := found[0]
+	switch {
+	case slices.Contains(moving, anchor):
+		return ErrAnchorMoves
+	case anchor.day < 1:
+		return ErrAnchorHasNoDay
+	}
+	if err := d.checkDay(anchor.day); err != nil {
+		return err
+	}
+	for _, it := range moving {
+		d.take(it)
+		it.day = anchor.day
+	}
+	at := slices.Index(d.days[anchor.day], anchor)
+	if after {
+		at++
+	}
+	d.land(moving, anchor.day, at, true)
+	return nil
+}
+
+// land puts items taken out of the plan at index at of day, their own timed
+// ones in the order of the clock, as far as the clock lets them. asked is false
+// when nobody said where in the day.
+func (d *planDraft) land(moving []*draftItem, day, at int, asked bool) {
+	arriving := slices.Clone(moving)
+	if day >= 1 {
+		d.inOrder(arriving, nil)
+	}
+	d.days[day] = slices.Insert(d.days[day], at, arriving...)
+	d.touched[day] = true
+	d.named = append(d.named, moving...)
+	if day < 1 {
+		return
+	}
+	d.settle(moving, moving)
+	before := 0
+	for _, it := range d.days[day] {
+		switch {
+		case !slices.Contains(moving, it):
+			before++
+		case before != at && (asked || it.wasDay == day):
+			d.clocked = append(d.clocked, it)
+		}
+	}
 }
 
 // SwappedDays says which destination days a swap sends back, and how far: the
@@ -535,7 +636,7 @@ func (d *planDraft) moveDays(from, to, count int, displaced Displaced) error {
 		landed = append(landed, l.it)
 	}
 	d.named = append(d.named, landed...)
-	d.byClock(arrived(landed))
+	d.settle(landed, nil)
 	return nil
 }
 
@@ -582,9 +683,10 @@ func (d *planDraft) remove(ids []uuid.UUID, days []int, keep []uuid.UUID) error 
 	return nil
 }
 
-// finish renumbers every touched day 1..n and returns what the change did,
-// with the rows that have to be written to make it so. The unscheduled are
-// not a sequence: of those only an item the change itself put there is
+// finish puts every touched day in the order the app shows, so that what reads
+// the stored order agrees with it, renumbers it 1..n and returns what the
+// change did, with the rows that have to be written to make it so. The
+// unscheduled are not a sequence: of those only an item the change itself put there is
 // written, and the rest keep the day (none, or 0) and position they had.
 // PlanEdit.Plan is left for readBack.
 func (d *planDraft) finish() (edit *PlanEdit, placed []dbgen.ItineraryItem) {
@@ -595,6 +697,9 @@ func (d *planDraft) finish() (edit *PlanEdit, placed []dbgen.ItineraryItem) {
 	}
 	for day := range d.touched {
 		edit.Days = append(edit.Days, day)
+		if day >= 1 {
+			d.inOrder(d.days[day], nil)
+		}
 		for i, it := range d.days[day] {
 			if day == 0 && (!named[it] || (it.wasDay == 0 && i == it.wasIndex)) {
 				continue
@@ -628,6 +733,7 @@ func (d *planDraft) finish() (edit *PlanEdit, placed []dbgen.ItineraryItem) {
 	}
 	edit.Booked = draftRows(d.booked)
 	edit.Kept = draftRows(d.kept)
+	edit.ByClock = draftRows(d.clocked)
 	return edit, placed
 }
 
