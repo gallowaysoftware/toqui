@@ -103,17 +103,34 @@ func TestDetectConflicts_LayoverCaseInsensitive(t *testing.T) {
 
 func TestDetectConflicts_HotelBeforeFlightLands(t *testing.T) {
 	base := time.Date(2026, 6, 1, 18, 0, 0, 0, time.UTC)
-	// Inbound lands at 18:00, hotel check-in at 16:00 — flag.
+	// Inbound lands at 18:00, hotel check-in the afternoon before — flag.
 	// (Two flights so the detector has a credible inbound anchor — see
 	// TestDetectConflicts_HotelBeforeFlightLands_SingleFlightNoFlag for
 	// the single-flight regression.)
 	inbound := mkFlight(t, "JFK", "CDG", base.Add(-8*time.Hour), base)
 	outbound := mkFlight(t, "CDG", "JFK", base.Add(120*time.Hour), base.Add(128*time.Hour))
-	hotel := mkHotel(t, base.Add(-2*time.Hour), base.Add(48*time.Hour))
+	hotel := mkHotel(t, base.Add(-26*time.Hour), base.Add(48*time.Hour))
 
 	got := DetectConflicts([]dbgen.Booking{inbound, outbound, hotel})
 	if !hasConflict(got, ConflictHotelBeforeArrival) {
 		t.Errorf("expected hotel_before_arrival, got %+v", got)
+	}
+}
+
+// A check-in time is the earliest, and one with only a date is stored as midnight.
+func TestDetectConflicts_HotelOnTheDayOfLanding(t *testing.T) {
+	lands := time.Date(2026, 6, 1, 18, 0, 0, 0, time.UTC)
+	inbound := mkFlight(t, "JFK", "CDG", lands.Add(-8*time.Hour), lands)
+	outbound := mkFlight(t, "CDG", "JFK", lands.Add(120*time.Hour), lands.Add(128*time.Hour))
+	for _, tc := range []struct {
+		day, hour int
+		want      bool
+	}{{1, 0, false}, {1, 15, false}, {0, 0, true}, {0, 23, true}} {
+		hotel := mkHotel(t, time.Date(2026, 6, tc.day, tc.hour, 0, 0, 0, time.FixedZone("CEST", 2*60*60)), lands.Add(48*time.Hour))
+		hotel.Timezone = pgtype.Text{String: "Europe/Paris", Valid: true}
+		if got := hasConflict(DetectConflicts([]dbgen.Booking{inbound, outbound, hotel}), ConflictHotelBeforeArrival); got != tc.want {
+			t.Errorf("check-in on June %d at %d: conflict %v, want %v", tc.day, tc.hour, got, tc.want)
+		}
 	}
 }
 

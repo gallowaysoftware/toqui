@@ -141,11 +141,11 @@ func detectTightLayovers(flights []dbgen.Booking) []Conflict {
 	return out
 }
 
-// detectHotelBeforeArrival finds hotels whose check-in time precedes the
-// earliest inbound flight's landing time. This is a soft warning — many
-// hotels allow early check-in — but it's surprising and worth flagging.
+// detectHotelBeforeArrival finds hotels whose check-in is on a date before
+// the earliest inbound flight lands, on the hotel's own clock. A soft warning:
+// it can be a hotel by the airport the night before.
 //
-// We only flag hotels whose check-in is BEFORE the earliest flight ends
+// We only flag hotels whose check-in is before the earliest flight ends
 // (not before all flights end), because users with multi-leg trips often
 // have the hotel land in the middle of the flight schedule.
 //
@@ -178,7 +178,12 @@ func detectHotelBeforeArrival(flights, hotels []dbgen.Booking) []Conflict {
 		if start.IsZero() || h.ID == uuid.Nil {
 			continue
 		}
-		if start.Before(earliest) {
+		loc, ok := LoadZone(h.Timezone.String)
+		if !ok {
+			loc = time.UTC
+		}
+		// By date: a check-in time is the earliest, and some have only a date.
+		if start.In(loc).Format(time.DateOnly) < earliest.In(loc).Format(time.DateOnly) {
 			out = append(out, Conflict{
 				Type:       ConflictHotelBeforeArrival,
 				Severity:   "warning",

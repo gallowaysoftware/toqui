@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -143,7 +144,14 @@ func endTimezone(parsed *ParsedBooking) string {
 // first.
 func timesFromLegs(p *ParsedBooking) {
 	legs := flightLegs(p.Type, p.Details)
-	if len(legs) == 0 || !inDepartureOrder(legs) {
+	if len(legs) == 0 {
+		endOfNonStop(p)
+		return
+	}
+	if landOnTheRightDay(legs) {
+		p.Details = withLegs(p.Details, legs, false)
+	}
+	if !inDepartureOrder(legs) {
 		return
 	}
 	out := FlightJourneys(legs)[0]
@@ -174,4 +182,78 @@ func timesFromLegs(p *ParsedBooking) {
 		// With its offset, since endTimezone reads a flight's end in no zone.
 		p.EndTime = end.Format(time.RFC3339)
 	}
+}
+
+// longestLeg is more than one flight eastward over the date line takes.
+const longestLeg = 28 * time.Hour
+
+// landOnTheRightDay moves back a day the arrival of a flight eastward over the
+// date line that would take longer than any does: it can land before the hour
+// it left, on the same date, which the parser reads as the next.
+func landOnTheRightDay(legs []FlightLeg) (moved bool) {
+	for i, l := range legs {
+		if at, ok := rightDay(l.DepartureTime, l.DepartureTimezone, l.ArrivalTime, l.ArrivalTimezone); ok {
+			legs[i].ArrivalTime, moved = at, true
+		}
+	}
+	return moved
+}
+
+func rightDay(departs, from, arrives, to string) (string, bool) {
+	if _, err := parseInstant(arrives); err == nil || !hasTime(departs) || !hasTime(arrives) {
+		return "", false
+	}
+	left, ok1 := parseBookingTime(departs, from)
+	landed, ok2 := parseBookingTime(arrives, to)
+	if took := landed.Sub(left); !ok1 || !ok2 || took <= longestLeg || took > maxFlight {
+		return "", false
+	}
+	// A journey given as one flight can take this long too. Only over the line
+	// do the clocks differ by more than half a day.
+	_, ahead := left.Zone()
+	_, behind := landed.Zone()
+	at := landed.AddDate(0, 0, -1).Format("2006-01-02T15:04:05")
+	if ahead-behind <= 12*60*60 || at >= left.Format("2006-01-02T15:04:05") {
+		return "", false
+	}
+	return at, true
+}
+
+// endOfNonStop reads the end of a flight that lists no legs on the clock of the
+// airport it lands at.
+func endOfNonStop(p *ParsedBooking) {
+	if _, err := parseInstant(p.EndTime); err == nil || !hasTime(p.EndTime) {
+		return
+	}
+	zone := arrivalZone(p.Type, p.Details)
+	if at, ok := rightDay(p.StartTime, p.Timezone, p.EndTime, zone); ok {
+		p.EndTime = at
+	}
+	start, hasStart := parseBookingTime(p.StartTime, p.Timezone)
+	end, hasEnd := parseBookingTime(p.EndTime, zone)
+	if end, ok := flightEndWithin(start, end, hasStart && hasEnd && !onlyDate(p.StartTime)); ok {
+		p.EndTime = end.Format(time.RFC3339)
+	}
+}
+
+// onItsClock is a time read with an offset as the clock of zone shows it.
+func onItsClock(s, zone string) string {
+	at, err := parseInstant(s)
+	loc, ok := LoadZone(zone)
+	if err != nil || !ok {
+		return s
+	}
+	return at.In(loc).Format("2006-01-02T15:04:05")
+}
+
+// arrivalZone is the zone a flight that lists no legs says it lands in.
+func arrivalZone(bookingType string, details []byte) string {
+	if bookingType != "flight" {
+		return ""
+	}
+	var d struct {
+		ArrivalTimezone string `json:"arrival_timezone"`
+	}
+	_ = json.Unmarshal(details, &d)
+	return d.ArrivalTimezone
 }

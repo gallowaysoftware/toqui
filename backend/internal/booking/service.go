@@ -261,9 +261,16 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		// be older.
 		parsed.IssuedAt = ""
 	}
+	end := parsed.EndTime
 	timesFromLegs(parsed)
 	if dated {
+		start, derived := parsed.StartTime, parsed.EndTime != end
 		correctLastYear(parsed, today, tripRow)
+		if derived && parsed.StartTime != start {
+			// The clocks may change on another date in that year.
+			parsed.EndTime = nextYear(end)
+			timesFromLegs(parsed)
+		}
 	}
 
 	result, err := s.store(ctx, userID, tripUUID, parsed, rawText, source)
@@ -1139,8 +1146,8 @@ Return a JSON object with these fields:
 - timezone: IANA timezone identifier for the booking's local time (e.g. "America/New_York", "Europe/London", "Asia/Tokyo"). Infer from the location if not explicitly stated. If unknown, omit.
 - details: a type-specific JSON object with the following schema based on type:
 
-flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","cabin":""}]}
-  For multi-segment, connecting, or round-trip flights, populate the "legs" array with one entry per flight segment (outbound leg first, then connecting segments, then return leg). Always keep the top-level flight fields (airline, flight_number, departure_airport, arrival_airport, etc.) populated with the FIRST outbound leg's values for backward compatibility. For single non-stop one-way flights, omit the "legs" array. Give each leg's times in the local time of its own airport, and its departure_timezone as the IANA timezone of its departure airport.
+flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","arrival_timezone":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","arrival_timezone":"","cabin":""}]}
+  For multi-segment, connecting, or round-trip flights, populate the "legs" array with one entry per flight segment (outbound leg first, then connecting segments, then return leg). Always keep the top-level flight fields (airline, flight_number, departure_airport, arrival_airport, etc.) populated with the FIRST outbound leg's values for backward compatibility. For single non-stop one-way flights, omit the "legs" array. Give each leg's times in the local time of its own airport, and its departure_timezone and arrival_timezone as the IANA timezones of its two airports. The top-level arrival_timezone is that of arrival_airport.
 hotel: {"hotel_name":"","check_in_date":"","check_out_date":"","room_type":"","num_guests":0,"address":"","phone":""}
   For multi-property bookings (hostels, chains): use a "properties" array instead: {"properties":[{"hotel_name":"","address":"","check_in_date":"","check_out_date":"","room_type":"","nights":0,"rate_per_night":0}]}
 vacation_rental: reuse the hotel schema ({"hotel_name":"","check_in_date":"","check_out_date":"","room_type":"","num_guests":0,"address":"","phone":""}). Put the property name/listing title in "hotel_name" and the unit/room description in "room_type" (e.g. "Entire cabin", "2BR villa").

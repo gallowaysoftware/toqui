@@ -187,8 +187,9 @@ func TestCorrectLastYear_LeavesAlone(t *testing.T) {
 
 func TestIngest_DateContextAndYearCorrection(t *testing.T) {
 	tripID := uuid.New()
-	const lastYear = `{"type": "flight", "confirmation_code": "AM1", "provider": "Aeromexico", "details": {"flight_number": "AM 1"},
-		"start_time": "2026-03-23T07:50:00", "timezone": "America/Mexico_City"}`
+	// Paris is on summer time on the 28th of March in 2027, and was not in 2026.
+	const lastYear = `{"type": "flight", "confirmation_code": "AM1", "provider": "Aeromexico", "details": {"flight_number": "AM 1", "arrival_timezone": "Europe/Paris"},
+		"start_time": "2026-03-28T07:50:00", "end_time": "2026-03-28T23:30:00", "timezone": "America/Mexico_City"}`
 	var prompt string
 	p := &stubAIProvider{tb: t, chatStream: func(ctx context.Context, req *ai.ChatRequest) (<-chan ai.Event, error) {
 		prompt = req.Messages[0].Content
@@ -208,7 +209,8 @@ func TestIngest_DateContextAndYearCorrection(t *testing.T) {
 			return dbgen.Booking{}, pgx.ErrNoRows
 		},
 		createBookingForOwnerOrEditorFn: func(_ context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
-			wantUTC(t, "StartTime", arg.StartTime.Time, arg.StartTime.Valid, "2027-03-23T13:50:00Z")
+			wantUTC(t, "StartTime", arg.StartTime.Time, arg.StartTime.Valid, "2027-03-28T13:50:00Z")
+			wantUTC(t, "EndTime", arg.EndTime.Time, arg.EndTime.Valid, "2027-03-28T21:30:00Z")
 			return dbgen.Booking{ID: uuid.New(), Type: "flight"}, nil
 		},
 	}

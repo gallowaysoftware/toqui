@@ -72,6 +72,9 @@ func TestTripDates(t *testing.T) {
 	homeFromSydney.EndTime = at(t, "2027-03-28T13:00:00Z")
 	homeFromSydney.Timezone = zone("Australia/Sydney")
 
+	nonStopFromSydney := homeFromSydney
+	nonStopFromSydney.DetailsJson = json.RawMessage(`{"arrival_timezone":"America/Vancouver"}`)
+
 	noZone := dbgen.Booking{Type: "activity", StartTime: at(t, "2027-03-16T02:00:00Z")}
 
 	// 08:00 on the 20th in Auckland, stored from a time that carried its
@@ -93,6 +96,7 @@ func TestTripDates(t *testing.T) {
 		{"evening departure stays on its local date", dbgen.Trip{}, []dbgen.Booking{lateDeparture}, "2027-03-13", "2027-03-13"},
 		{"one-way flight with only a start", dbgen.Trip{}, []dbgen.Booking{{Type: "flight", StartTime: lateDeparture.StartTime, Timezone: lateDeparture.Timezone}}, "2027-03-13", "2027-03-13"},
 		{"a flight's legs say when it lands, not its departure zone", dbgen.Trip{}, []dbgen.Booking{homeFromSydney}, "2027-03-28", "2027-03-28"},
+		{"nor does the zone a non-stop leaves from", dbgen.Trip{}, []dbgen.Booking{nonStopFromSydney}, "2027-03-28", "2027-03-28"},
 		{"earliest start and latest end across bookings", dbgen.Trip{}, []dbgen.Booking{lateDeparture, hotel, {Type: "transfer"}}, "2027-03-13", "2027-03-21"},
 		{"a flight's legs outrank a start with no zone to read it in", dbgen.Trip{}, []dbgen.Booking{offsetOnly}, "2027-03-20", "2027-03-20"},
 		{"no zone reads in the trip's", dbgen.Trip{Timezone: zone("America/Cancun")}, []dbgen.Booking{noZone}, "2027-03-15", "2027-03-15"},
