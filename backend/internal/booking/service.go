@@ -826,8 +826,10 @@ func (s *Service) tryMergeOrPreserve(
 // distinguishing that from a true error.
 func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, existing dbgen.Booking, merge flightMerge, rawText string) (*dbgen.Booking, error) {
 	parsed := &merge.mail
-	if merge.older {
-		rawText = ""
+	if (parsed.MailKind == mailNotice || parsed.MailKind == mailCancellation) && existing.PriceCents.Valid &&
+		(parsed.PriceCents < existing.PriceCents.Int64 || parsed.Currency != existing.Currency.String) {
+		// Of a seat, a bag or a refund, not of all that is booked.
+		parsed.PriceCents, parsed.Currency = 0, ""
 	}
 	keepKnownTimes(existing, parsed)
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
@@ -856,7 +858,7 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		Currency:          parsed.Currency,
 		Timezone:          parsed.Timezone,
 		DetailsJson:       parsed.Details,
-		RawSource:         rawText,
+		RawSource:         withMail(existing.RawSource.String, rawText, merge.older),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {

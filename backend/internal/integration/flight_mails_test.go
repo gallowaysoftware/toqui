@@ -1060,7 +1060,7 @@ func TestIngestBooking_ItemsKeepWithTheirJourneys(t *testing.T) {
 	}
 }
 
-// Prices are of what a mail is about, and bookings of two types under one code,
+// A price in a notice is most often a fee, and bookings of two types under one code,
 // as an agency's and a package's are, stay two, whichever came first.
 func TestIngestBooking_AMailAboutAFlightAndTheRestOfABooking(t *testing.T) {
 	env := NewTestEnv(t)
@@ -1084,7 +1084,7 @@ func TestIngestBooking_AMailAboutAFlightAndTheRestOfABooking(t *testing.T) {
 	}{
 		{"a part", "M2 CUN-YOW 21T12:00>21T17:00", 90000},
 		{"the first part", "M1 YOW-CUN 14T08:00>14T12:00", 90000},
-		{"all of it", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", 5000},
+		{"all of it", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", 90000},
 	} {
 		tripID := newTrip(t, env, user.ID)
 		pasteBooking(t, env, user.ID, tripID, round)

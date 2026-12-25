@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +145,35 @@ func TestBookingLegs_CapsLongLists(t *testing.T) {
 	}
 	if !strings.HasSuffix(got, "...") {
 		t.Errorf("truncated list should end with an ellipsis: %q", got)
+	}
+}
+
+func TestBuildTripContext_BookingPriceAndMails(t *testing.T) {
+	const mark = "\n\n===== Earlier mail =====\n\n"
+	context := func(bookings ...dbgen.Booking) string {
+		return buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-20"), pgDay(t, "2027-03-28"), "planning", nil, nil, bookings, 0, nil, "", trip.RoleOwner)
+	}
+	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
+	flight := dbgen.Booking{Type: "flight", Title: "Flight", Currency: text("CAD"), PriceCents: pgtype.Int8{Int64: 431805, Valid: true},
+		RawSource: text("Seat 31A" + mark + strings.Repeat("Fare rules. ", 100) + "Leaves from Terminal 1")}
+	yen := dbgen.Booking{Type: "hotel", Title: "Inn", Currency: text("JPY"), PriceCents: pgtype.Int8{Int64: 5000, Valid: true}}
+	got := context(flight, yen)
+	for _, want := range []string{"Price: 4318.05 CAD", "Price: 5000 JPY", "\n    Mail: Seat 31A\n    Mail: Fare rules.", "Terminal 1\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("trip context is missing %q:\n%s", want, got)
+		}
+	}
+
+	many := flight
+	many.RawSource = text(strings.Join([]string{"m6", "m5", "m4", "m3", "m2", "the confirmation"}, mark))
+	if got := context(many); !strings.Contains(got, "Mail: the confirmation") || strings.Contains(got, "m2") {
+		t.Errorf("of many mails the first is not kept, or all are:\n%s", got)
+	}
+	long := flight
+	long.RawSource = text(strings.Repeat("x", 5000) + mark + strings.Repeat("x", 5000))
+	last := dbgen.Booking{Type: "transfer", Title: "Van", RawSource: text("Driver waits at exit B")}
+	got = context(append(slices.Repeat([]dbgen.Booking{long}, 19), last)...)
+	if n := strings.Count(got, "x"); n > maxMailsInPrompt+500 || !strings.Contains(got, "exit B") {
+		t.Errorf("19 bookings with long mails take %d characters, or leave none for the last", n)
 	}
 }
