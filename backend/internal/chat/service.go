@@ -500,8 +500,8 @@ func itinerarySettled(calls []ai.ToolCall, results []ai.ToolResult) bool {
 	return false
 }
 
-// planEdited reports whether a move or a delete in this turn changed the plan
-// or found every item it named already in place. One that was refused, or had
+// planEdited reports whether a move, a delete or an edit in this turn changed
+// the plan or found every item it named already so. One that was refused, or had
 // nothing to act on, did not.
 func planEdited(calls []ai.ToolCall, results []ai.ToolResult) bool {
 	for i, tc := range calls {
@@ -509,15 +509,16 @@ func planEdited(calls []ai.ToolCall, results []ai.ToolResult) bool {
 			break
 		}
 		canon := tools.CanonicalToolName(tc.Name)
-		if !strings.Contains(canon, "moveitinerary") && !strings.Contains(canon, "deleteitinerary") {
+		if !strings.Contains(canon, "moveitinerary") && !strings.Contains(canon, "deleteitinerary") && !strings.Contains(canon, "edititinerary") {
 			continue
 		}
 		var out struct {
 			Moved     int               `json:"moved_count"`
 			Removed   int               `json:"removed_count"`
+			Changed   int               `json:"changed_count"`
 			Unchanged []json.RawMessage `json:"unchanged"`
 		}
-		if json.Unmarshal([]byte(results[i].Content), &out) == nil && (out.Moved > 0 || out.Removed > 0 || len(out.Unchanged) > 0) {
+		if json.Unmarshal([]byte(results[i].Content), &out) == nil && (out.Moved > 0 || out.Removed > 0 || out.Changed > 0 || len(out.Unchanged) > 0) {
 			return true
 		}
 	}
@@ -555,7 +556,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var expertRetried bool      // suggest_expert claimed but not called
 	var emptyStreamRetried bool // provider returned no events
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
-	var planChanged bool        // likewise a move or a delete that changed the plan (planEdited)
+	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
 
 	complete := func(passages []string, modelCalls int) string {
 		text := replyText(passages)
@@ -848,7 +849,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 					nudge = "(Automated follow-up: IMPORTANT — please call create_itinerary_items now with all the items you described. Output ONLY the tool call, no text.)"
 				}
 				if planChanged {
-					nudge = "(Automated follow-up: you said you added or saved something, but create_itinerary_items was not called, so nothing new is on the plan. If you meant new items, call it now with those items only. What you moved is already on the plan: do not add it again. If there was nothing new, call no tool and say again what you changed, without saying you added or saved anything.)"
+					nudge = "(Automated follow-up: you said you added or saved something, but create_itinerary_items was not called, so nothing new is on the plan. If you meant new items, call it now with those items only. What you moved is already on the plan, and so is every item you changed: do not add any of it again. If there was nothing new, call no tool and say again what you changed, without saying you added or saved anything.)"
 				}
 				// Only append the user nudge — NOT the assistant response.
 				// Gemini 3 enforces strict turn ordering (user → model → user)
@@ -1036,6 +1037,7 @@ var toolWorkKinds = []struct {
 	{"createitinerary", "Adding plan items", []itemCount{{"newly_created_count", "added"}}},
 	{"deleteitinerary", "Removing plan items", []itemCount{{"removed_count", "removed"}}},
 	{"moveitinerary", "Moving plan items", []itemCount{{"moved_count", "moved"}, {"removed_count", "removed"}}},
+	{"edititinerary", "Changing plan items", []itemCount{{"changed_count", "changed"}}},
 	{"createtrip", "Creating the trip", nil},
 	{"updatetrip", "Updating the trip details", nil},
 	{"selecttrip", "Opening the trip", nil},
@@ -1048,7 +1050,7 @@ var toolWorkKinds = []struct {
 }
 
 // closingNote lists, per tool in the order first used, how often it ran and
-// how many items its results say were added, removed or moved.
+// how many items its results say were added, removed, moved or changed.
 func closingNote(lead string, work []toolRun) string {
 	type tally struct {
 		label         string

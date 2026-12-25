@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -128,6 +129,8 @@ type ItineraryItem struct {
 	LocationCheckedAt  pgtype.Timestamptz `json:"location_checked_at"`
 	BookingPart        pgtype.Int2        `json:"booking_part"`
 	BookingDate        pgtype.Date        `json:"booking_date"`
+	LocalStartTime     clock.Time         `json:"local_start_time"`
+	LocalEndTime       clock.Time         `json:"local_end_time"`
 }
 
 type PlaceLookup struct {

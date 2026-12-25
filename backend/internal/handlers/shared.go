@@ -68,6 +68,10 @@ type sharedItineraryItem struct {
 	Title       string `json:"title"`
 	Type        string `json:"type,omitempty"`
 	Description string `json:"description,omitempty"`
+	// A planned item's own times. A booked item's stay out, with the rest of
+	// what the booking says.
+	LocalStartTime string `json:"local_start_time,omitempty"`
+	LocalEndTime   string `json:"local_end_time,omitempty"`
 }
 
 type enableSharingRequest struct {
@@ -371,6 +375,11 @@ func buildSharedItinerary(items []dbgen.ItineraryItem, public func(string) strin
 		}
 		if item.Description.Valid {
 			si.Description = public(item.Description.String)
+		}
+
+		if !item.BookingID.Valid {
+			si.LocalStartTime = item.LocalStartTime.String()
+			si.LocalEndTime = item.LocalEndTime.String()
 		}
 
 		day.Items = append(day.Items, si)

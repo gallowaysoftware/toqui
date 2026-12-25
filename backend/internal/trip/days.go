@@ -121,7 +121,7 @@ func (s *Service) FollowBookings(
 			return err
 		}
 	}
-	if err := numberDays(ctx, qtx, tripID); err != nil {
+	if err := numberDays(ctx, qtx, tr); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -134,8 +134,8 @@ func (s *Service) FollowBookings(
 // in the order they are shown in. A booked item at position 0, the mark of one
 // new to its day, goes after the last item that starts no later than it does,
 // or first.
-func numberDays(ctx context.Context, q *dbgen.Queries, tripID uuid.UUID) error {
-	items, err := q.ListItineraryItemsByTrip(ctx, tripID)
+func numberDays(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	items, err := q.ListItineraryItemsByTrip(ctx, tr.ID)
 	if err != nil {
 		return fmt.Errorf("list itinerary: %w", err)
 	}
@@ -153,13 +153,13 @@ func numberDays(ctx context.Context, q *dbgen.Queries, tripID uuid.UUID) error {
 	for _, it := range arrived {
 		day, at := days[it.DayNumber.Int32], 0
 		for i, other := range day {
-			if it.StartTime.Valid && other.StartTime.Valid && !other.StartTime.Time.After(it.StartTime.Time) {
+			if startsBy(tr, other, it) {
 				at = i + 1
 			}
 		}
 		days[it.DayNumber.Int32] = slices.Insert(day, at, it)
 	}
-	params := dbgen.PlaceItineraryItemsParams{TripID: tripID}
+	params := dbgen.PlaceItineraryItemsParams{TripID: tr.ID}
 	for number, day := range days {
 		for i, it := range day {
 			if it.OrderInDay.Int32 == int32(i+1) {
@@ -177,6 +177,16 @@ func numberDays(ctx context.Context, q *dbgen.Queries, tripID uuid.UUID) error {
 		return fmt.Errorf("number plan days: %w", err)
 	}
 	return nil
+}
+
+// startsBy reports whether other is known to start no later than it: by the
+// instant where both have one, else by the clock at the place.
+func startsBy(tr dbgen.Trip, other, it dbgen.ItineraryItem) bool {
+	if other.StartTime.Valid && it.StartTime.Valid {
+		return !other.StartTime.Time.After(it.StartTime.Time)
+	}
+	theirs, own := ItemTimes(tr, other).Start, ItemTimes(tr, it).Start
+	return theirs.Valid() && own.Valid() && theirs.Minute() <= own.Minute()
 }
 
 // clearDates takes back the dates of a trip none of whose bookings count any
@@ -320,7 +330,7 @@ func (s *Service) updateStartDate(ctx context.Context, params dbgen.UpdateTripPa
 		if err := redayBookedItems(ctx, qtx, before, updated.StartDate.Time, 0); err != nil {
 			return nil, err
 		}
-		if err := numberDays(ctx, qtx, params.ID); err != nil {
+		if err := numberDays(ctx, qtx, updated); err != nil {
 			return nil, err
 		}
 	}

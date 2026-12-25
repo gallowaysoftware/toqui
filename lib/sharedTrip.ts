@@ -18,7 +18,13 @@ type SharedTripBody = {
   };
   itinerary?: {
     day_number?: number;
-    items?: { title?: string; type?: string; description?: string }[];
+    items?: {
+      title?: string;
+      type?: string;
+      description?: string;
+      local_start_time?: string;
+      local_end_time?: string;
+    }[];
   }[];
 };
 
@@ -51,6 +57,8 @@ export function sharedTrip(body: SharedTripBody): SharedTrip {
             title: text(item?.title),
             type: text(item?.type),
             description: text(item?.description),
+            localStartTime: text(item?.local_start_time) || undefined,
+            localEndTime: text(item?.local_end_time) || undefined,
           }),
         ),
       });

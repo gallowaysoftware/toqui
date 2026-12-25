@@ -15,8 +15,9 @@ RETURNING *;
 -- Parameters: $1=trip_id $2=day_number $3=order_in_day $4=type
 -- $5=title $6=description $7=location $8=start_time $9=end_time
 -- $10=metadata $11=estimated_cost_cents $12=cost_currency $13=user_id
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, estimated_cost_cents, cost_currency)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+-- $14=local_start_time $15=local_end_time
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, estimated_cost_cents, cost_currency, local_start_time, local_end_time)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.narg(local_start_time)::time, sqlc.narg(local_end_time)::time
 FROM trips t
 WHERE t.id = $1
   AND (
@@ -34,7 +35,7 @@ RETURNING *;
 -- name: ListItineraryItemsByTrip :many
 SELECT * FROM itinerary_items
 WHERE trip_id = $1
-ORDER BY day_number, order_in_day, start_time, id;
+ORDER BY day_number, order_in_day, start_time, local_start_time, id;
 
 -- name: UpdateItineraryItem :one
 UPDATE itinerary_items
@@ -214,8 +215,8 @@ WHERE ii.trip_id = $1
   );
 
 -- name: CloneItineraryItems :exec
-INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name)
-SELECT sqlc.arg(new_trip_id)::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name
+INSERT INTO itinerary_items (trip_id, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name, local_start_time, local_end_time)
+SELECT sqlc.arg(new_trip_id)::uuid, day_number, order_in_day, type, title, description, metadata, estimated_cost_cents, cost_currency, location, location_name, local_start_time, local_end_time
 FROM itinerary_items
 WHERE trip_id = sqlc.arg(source_trip_id)::uuid;
 

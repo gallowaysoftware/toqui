@@ -8,8 +8,67 @@ package dbgen
 import (
 	"context"
 
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const editItineraryItem = `-- name: EditItineraryItem :execrows
+UPDATE itinerary_items
+SET title = $1, description = $2, type = $3,
+    estimated_cost_cents = $4, cost_currency = $5,
+    location = CASE WHEN location_name IS DISTINCT FROM $6::text THEN NULL ELSE location END,
+    location_checked_at = CASE WHEN location_name IS DISTINCT FROM $6::text THEN NULL ELSE location_checked_at END,
+    location_name = $6::text,
+    local_start_time = $7::time, local_end_time = $8::time,
+    start_time = CASE WHEN $9::boolean THEN NULL ELSE start_time END,
+    end_time = CASE WHEN $9::boolean THEN NULL ELSE end_time END,
+    timezone = CASE WHEN $9::boolean THEN NULL ELSE timezone END
+WHERE id = $10 AND trip_id = $11
+  AND booking_id IS NOT DISTINCT FROM $12::uuid
+`
+
+type EditItineraryItemParams struct {
+	Title              pgtype.Text `json:"title"`
+	Description        pgtype.Text `json:"description"`
+	Type               pgtype.Text `json:"type"`
+	EstimatedCostCents pgtype.Int8 `json:"estimated_cost_cents"`
+	CostCurrency       pgtype.Text `json:"cost_currency"`
+	LocationName       pgtype.Text `json:"location_name"`
+	LocalStartTime     clock.Time  `json:"local_start_time"`
+	LocalEndTime       clock.Time  `json:"local_end_time"`
+	Retimed            bool        `json:"retimed"`
+	ID                 uuid.UUID   `json:"id"`
+	TripID             uuid.UUID   `json:"trip_id"`
+	BookingID          pgtype.UUID `json:"booking_id"`
+}
+
+// Writes what an item says of itself; its day and position are
+// PlaceItineraryItems'. A new place takes the map position with it. Where the
+// times change, instants left from a booking the item no longer stands for go,
+// or they would be a second answer. An item tied to a booking since it was
+// read is not written.
+// No access check of its own: only under LockTrip.
+func (q *Queries) EditItineraryItem(ctx context.Context, arg EditItineraryItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, editItineraryItem,
+		arg.Title,
+		arg.Description,
+		arg.Type,
+		arg.EstimatedCostCents,
+		arg.CostCurrency,
+		arg.LocationName,
+		arg.LocalStartTime,
+		arg.LocalEndTime,
+		arg.Retimed,
+		arg.ID,
+		arg.TripID,
+		arg.BookingID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const placeItineraryItems = `-- name: PlaceItineraryItems :execrows
 UPDATE itinerary_items ii

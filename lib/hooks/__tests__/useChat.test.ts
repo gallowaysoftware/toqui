@@ -370,7 +370,7 @@ describe("useChat", () => {
       expect(mockInvalidateQueries).toHaveBeenCalledWith({ queryKey: ["trip", "trip-1"] });
     });
 
-    it.each(["delete_itinerary_items", "move_itinerary_items", "moveItineraryItems", "delete-itinerary-items"])(
+    it.each(["delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items", "moveItineraryItems", "delete-itinerary-items"])(
       "invalidates the itinerary cache on a %s toolResult",
       async (toolName) => {
         mockSendMessage.mockReturnValue(

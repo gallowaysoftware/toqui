@@ -280,7 +280,7 @@ func TestBuildTripContext_OnlyAnOwnerOfATripWithoutDatesIsToldToSaveThem(t *test
 	}
 	notOffered := map[trip.Role][]string{
 		trip.RoleEditor: {"update_trip"},
-		trip.RoleViewer: {"update_trip", "create_itinerary_items", "delete_itinerary_items", "move_itinerary_items"},
+		trip.RoleViewer: {"update_trip", "create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items"},
 	}
 	for _, tt := range tests {
 		for _, status := range []string{"planning", "active"} {

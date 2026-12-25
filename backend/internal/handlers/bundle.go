@@ -96,6 +96,8 @@ type bundleDayItem struct {
 	StartTime          string  `json:"start_time,omitempty"`
 	EndTime            string  `json:"end_time,omitempty"`
 	Timezone           string  `json:"timezone,omitempty"`
+	LocalStartTime     string  `json:"local_start_time,omitempty"`
+	LocalEndTime       string  `json:"local_end_time,omitempty"`
 	Latitude           float64 `json:"latitude,omitempty"`
 	Longitude          float64 `json:"longitude,omitempty"`
 	EstimatedCostCents *int64  `json:"estimated_cost_cents,omitempty"`
@@ -484,6 +486,8 @@ func buildBundleItinerary(start pgtype.Date, items []dbgen.ItineraryItem, coords
 		}
 		// Without it the app can only show the time on the reader's own clock.
 		bi.Timezone = item.Timezone.String
+		bi.LocalStartTime = item.LocalStartTime.String()
+		bi.LocalEndTime = item.LocalEndTime.String()
 		if c, ok := coordsMap[item.ID]; ok && (c.Latitude != 0 || c.Longitude != 0) {
 			bi.Latitude = c.Latitude
 			bi.Longitude = c.Longitude

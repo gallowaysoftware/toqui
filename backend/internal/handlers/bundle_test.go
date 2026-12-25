@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
@@ -616,6 +617,14 @@ func TestBundleResponseMatchesAppFixture(t *testing.T) {
 				ID:        uuid.MustParse("00000000-0000-4000-8000-000000000012"),
 				DayNumber: pgtype.Int4{Int32: 3, Valid: true},
 				Title:     pgtype.Text{String: "Ferry to Santorini", Valid: true},
+			},
+			{
+				ID:             uuid.MustParse("00000000-0000-4000-8000-000000000013"),
+				DayNumber:      pgtype.Int4{Int32: 3, Valid: true},
+				OrderInDay:     pgtype.Int4{Int32: 1, Valid: true},
+				Title:          pgtype.Text{String: "Sunset drinks in Oia", Valid: true},
+				LocalStartTime: clock.Of(20 * 60),
+				LocalEndTime:   clock.Of(30),
 			},
 		}, map[uuid.UUID]trip.ItineraryItemCoords{
 			acropolis: {ID: acropolis, Latitude: 37.9715, Longitude: 23.7267},

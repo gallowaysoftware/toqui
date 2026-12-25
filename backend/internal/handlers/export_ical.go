@@ -16,6 +16,7 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
@@ -121,6 +122,9 @@ func parseTripIDFromExportPath(path string) (uuid.UUID, bool) {
 // items and bookings, stamped at now. Only what has a date of its own goes on
 // the calendar: a start time, or a day of a trip that has a start date.
 // Anything else is left out, since any date given to it would be invented.
+// The clock time of a planned item on such a day is read in the trip's zone;
+// where the trip has none it is written floating, the same clock time in
+// whatever zone the calendar is read.
 func GenerateICS(t *dbgen.Trip, items []dbgen.ItineraryItem, bookings []dbgen.Booking, now time.Time) string {
 	var b strings.Builder
 
@@ -179,6 +183,7 @@ type icsEvent struct {
 	uid         string
 	start, end  time.Time
 	allDay      bool
+	floating    bool
 	summary     string
 	description string
 	location    string
@@ -188,15 +193,19 @@ func writeICSEvent(b *strings.Builder, ev icsEvent, now time.Time) {
 	b.WriteString("BEGIN:VEVENT\r\n")
 	writeICSLine(b, "UID", ev.uid)
 	fmt.Fprintf(b, "DTSTAMP:%s\r\n", formatICSDateTime(now))
+	at := formatICSDateTime
+	if ev.floating {
+		at = func(t time.Time) string { return t.Format("20060102T150405") }
+	}
 	switch {
 	case ev.allDay:
 		fmt.Fprintf(b, "DTSTART;VALUE=DATE:%s\r\n", ev.start.Format("20060102"))
 		fmt.Fprintf(b, "DTEND;VALUE=DATE:%s\r\n", ev.start.AddDate(0, 0, 1).Format("20060102"))
 	case ev.end.Unix() > ev.start.Unix():
-		fmt.Fprintf(b, "DTSTART:%s\r\n", formatICSDateTime(ev.start))
-		fmt.Fprintf(b, "DTEND:%s\r\n", formatICSDateTime(ev.end))
+		fmt.Fprintf(b, "DTSTART:%s\r\n", at(ev.start))
+		fmt.Fprintf(b, "DTEND:%s\r\n", at(ev.end))
 	default:
-		fmt.Fprintf(b, "DTSTART:%s\r\n", formatICSDateTime(ev.start))
+		fmt.Fprintf(b, "DTSTART:%s\r\n", at(ev.start))
 	}
 	writeICSLine(b, "SUMMARY", ev.summary)
 	if ev.description != "" {
@@ -220,7 +229,11 @@ func itineraryEvent(t *dbgen.Trip, item *dbgen.ItineraryItem, bk *dbgen.Booking)
 		ev.end = eventEnd(ev.start, item.EndTime, item.Type.String, bk)
 	case t.StartDate.Valid && item.DayNumber.Valid && item.DayNumber.Int32 > 0:
 		ev.start = t.StartDate.Time.AddDate(0, 0, int(item.DayNumber.Int32)-1)
-		ev.allDay = true
+		if item.LocalStartTime.Valid() {
+			ev.start, ev.end, ev.floating = plannedTimes(t, item, ev.start)
+		} else {
+			ev.allDay = true
+		}
 	default:
 		return ev, false
 	}
@@ -238,6 +251,37 @@ func itineraryEvent(t *dbgen.Trip, item *dbgen.ItineraryItem, bk *dbgen.Booking)
 
 	ev.description = item.Description.String
 	return ev, true
+}
+
+// plannedTimes is when a planned item starts and ends on day; end is the zero
+// time where it has none.
+func plannedTimes(t *dbgen.Trip, item *dbgen.ItineraryItem, day time.Time) (start, end time.Time, floating bool) {
+	zone, known := trip.LoadZone(t.Timezone.String)
+	if !known {
+		zone = time.UTC
+	}
+	on := func(days int, c clock.Time) time.Time {
+		at := time.Date(day.Year(), day.Month(), day.Day()+days, 0, c.Minute(), 0, 0, zone)
+		if clock.On(at) == c {
+			return at
+		}
+		// The clocks skip c that night. RFC 5545 reads it by the offset before.
+		_, offset := at.Add(-24 * time.Hour).Zone()
+		return time.Date(day.Year(), day.Month(), day.Day()+days, 0, c.Minute(), -offset, 0, time.UTC).In(zone)
+	}
+	start = on(0, item.LocalStartTime)
+	if item.LocalEndTime.Valid() {
+		days := 0
+		if item.LocalEndTime.Minute() <= item.LocalStartTime.Minute() {
+			days = 1
+		}
+		end = on(days, item.LocalEndTime)
+		if !end.After(start) {
+			// A skipped start can be read as later than an end that is not skipped.
+			end = start.Add(time.Duration(item.LocalEndTime.Minute()-item.LocalStartTime.Minute()+days*24*60) * time.Minute)
+		}
+	}
+	return start, end, !known
 }
 
 // bookingEvent builds the event for a booking that has no itinerary item.

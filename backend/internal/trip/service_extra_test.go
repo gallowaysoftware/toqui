@@ -1296,7 +1296,7 @@ func TestCreateItineraryItemForOwnerOrEditor_HappyPath(t *testing.T) {
 		},
 	}
 	svc := newTestService(t, q)
-	if _, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), callerID, tripID, 1, 1, "meal", "T", "", nil, ""); err != nil {
+	if _, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), callerID, tripID, 1, 1, "meal", "T", "", nil, "", Times{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
@@ -1314,7 +1314,7 @@ func TestCreateItineraryItemForOwnerOrEditor_NoRowsIsErrNotOwnerOrEditor(t *test
 		},
 	}
 	svc := newTestService(t, q)
-	_, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), uuid.New(), uuid.New(), 1, 1, "meal", "T", "", nil, "")
+	_, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), uuid.New(), uuid.New(), 1, 1, "meal", "T", "", nil, "", Times{})
 	if !errors.Is(err, ErrNotOwnerOrEditor) {
 		t.Errorf("expected ErrNotOwnerOrEditor, got %v", err)
 	}
@@ -1328,7 +1328,7 @@ func TestCreateItineraryItemForOwnerOrEditor_OtherErrorWrapped(t *testing.T) {
 		},
 	}
 	svc := newTestService(t, q)
-	_, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), uuid.New(), uuid.New(), 1, 1, "meal", "T", "", nil, "")
+	_, err := svc.CreateItineraryItemForOwnerOrEditor(context.Background(), uuid.New(), uuid.New(), 1, 1, "meal", "T", "", nil, "", Times{})
 	if errors.Is(err, ErrNotOwnerOrEditor) {
 		t.Errorf("transient DB error must NOT be reported as ErrNotOwnerOrEditor: %v", err)
 	}

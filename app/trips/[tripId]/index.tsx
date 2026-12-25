@@ -61,6 +61,7 @@ import { useCalendarExport } from "@/lib/hooks/useCalendarExport";
 import { useTrip, useUpdateTrip } from "@/lib/hooks/useTrips";
 import { useWeather } from "@/lib/hooks/useWeather";
 import { useOfflineSync, useOfflineTrip } from "@/lib/offline";
+import { hasTime } from "@/lib/itineraryTime";
 import { useTheme } from "@/lib/theme";
 import { localToday, tripLengthDays, tripPhase } from "@/lib/tripDates";
 import { dayBlocks, tripDays } from "@/lib/tripDays";
@@ -527,7 +528,7 @@ export default function TripDetailScreen() {
                     <ItineraryItemRow
                       key={item.id}
                       item={item}
-                      showClock={unscheduled.some((other) => other.startTime)}
+                      showClock={unscheduled.some(hasTime)}
                     />
                   ))}
                 </View>

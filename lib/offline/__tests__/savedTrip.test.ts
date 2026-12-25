@@ -54,7 +54,9 @@ describe("readSavedTrip", () => {
     });
     expect(itemClock(acropolis)?.time).toBe("09:00");
     expect(Number(acropolis.endTime?.seconds)).toBe(Date.UTC(2026, 5, 1, 9) / 1000);
-    expect(days[2].items.map((item) => item.title)).toEqual(["Ferry to Santorini"]);
+    expect(days[2].items.map((item) => item.title)).toEqual(["Ferry to Santorini", "Sunset drinks in Oia"]);
+    expect(days[2].items[1]).toMatchObject({ localStartTime: "20:00", localEndTime: "00:30" });
+    expect(days[2].items[0].localStartTime).toBeUndefined();
     const [ferry] = days[2].items;
     expect(ferry.startTime).toBeUndefined();
     expect(ferry.location).toBeUndefined();

@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func TestPlaceStore(t *testing.T) {
 
 	newItem := func(tripID uuid.UUID, day int, title string) uuid.UUID {
 		t.Helper()
-		item, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, tripID, day, 0, "activity", title, "", nil, "")
+		item, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, tripID, day, 0, "activity", title, "", nil, "", trip.Times{})
 		if err != nil {
 			t.Fatalf("create item %q: %v", title, err)
 		}
@@ -147,10 +148,18 @@ func TestPlaceStore(t *testing.T) {
 
 	// A saved position is the one the itinerary reads, and both outcomes
 	// take the item off the list.
-	if err := store.Place(ctx, louvre, &places.Point{Lat: 48.8606, Lng: 2.3376}); err != nil {
+	renamed := unplaced[1]
+	renamed.LocationName = "Louvre-Lens"
+	if err := store.Place(ctx, renamed, &places.Point{Lat: 50.43, Lng: 2.8}); err != nil {
+		t.Fatalf("Place an answer for another name: %v", err)
+	}
+	if got, err := store.Unplaced(ctx, tr.ID); err != nil || len(got) != 2 {
+		t.Errorf("an answer for a name the item no longer has placed it: unplaced = %+v, err %v", got, err)
+	}
+	if err := store.Place(ctx, unplaced[1], &places.Point{Lat: 48.8606, Lng: 2.3376}); err != nil {
 		t.Fatalf("Place: %v", err)
 	}
-	if err := store.Place(ctx, stay.ID, nil); err != nil {
+	if err := store.Place(ctx, unplaced[0], nil); err != nil {
 		t.Fatalf("Place not found: %v", err)
 	}
 	coords, err := tripSvc.GetItineraryCoords(ctx, tr.ID)
@@ -258,6 +267,7 @@ func TestPlaceLookupEndToEnd(t *testing.T) {
 	locator := places.NewLocator(places.NewPGStore(env.Pool), stubGeocoder{
 		"Louvre Museum, Paris, France": {Lat: 48.8606, Lng: 2.3376},
 		"CDG":                          {Lat: 49.0097, Lng: 2.5479},
+		"Musée d'Orsay, Paris, France": {Lat: 48.86, Lng: 2.3266},
 	})
 	go locator.Run(ctx)
 
@@ -316,6 +326,41 @@ func TestPlaceLookupEndToEnd(t *testing.T) {
 	}
 	if len(located) != 2 || !near(located["Morning at the Louvre"][0], 48.8606) || !near(located["Flight home"][1], 2.5479) {
 		t.Errorf("the itinerary places %v, want the Louvre and the airport and nothing else", located)
+	}
+
+	items, err := tripSvc.GetItinerary(ctx, tr.ID)
+	if err != nil {
+		t.Fatalf("GetItinerary: %v", err)
+	}
+	editTool := handlers.NewEditItineraryTool(tripSvc, tr.ID, user.ID).WithLocator(locator)
+	edit := func(fields string) {
+		t.Helper()
+		for _, item := range items {
+			if item.Title.String == "Morning at the Louvre" {
+				if out, err := editTool.Execute(ctx, json.RawMessage(`{"items":[{"ref":"`+item.ID.String()+`",`+fields+`}]}`)); err != nil || !strings.Contains(string(out), `"changed_count":1`) {
+					t.Fatalf("edit: %s, %v", out, err)
+				}
+			}
+		}
+	}
+	at := func() (lat float64) {
+		t.Helper()
+		if err := env.Pool.QueryRow(ctx, `SELECT COALESCE(ST_Y(location::geometry), 0) FROM itinerary_items WHERE trip_id = $1 AND title = 'Morning at the Louvre'`, tr.ID).Scan(&lat); err != nil {
+			t.Fatalf("read the position: %v", err)
+		}
+		return lat
+	}
+	edit(`"description":"Go early"`)
+	if !near(at(), 48.8606) {
+		t.Error("an edit of the description lost the map position")
+	}
+	edit(`"location_name":"Musée d'Orsay, Paris, France"`)
+	if near(at(), 48.8606) {
+		t.Error("a new place kept the old one's position")
+	}
+	waitForCoords(t, tripSvc, tr.ID, 2)
+	if !near(at(), 48.86) {
+		t.Errorf("the item is at %v, want the Musée d'Orsay", at())
 	}
 }
 

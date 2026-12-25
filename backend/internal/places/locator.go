@@ -18,7 +18,8 @@ type Store interface {
 	Cached(ctx context.Context, service, key string) (p Point, found, hit bool, err error)
 	Remember(ctx context.Context, service, key string, p Point, found bool) error
 	// Place records a lookup's outcome on an item; a nil point is "not found".
-	Place(ctx context.Context, itemID uuid.UUID, p *Point) error
+	// It does nothing to an item whose place was renamed meanwhile.
+	Place(ctx context.Context, item Item, p *Point) error
 	// Name records where the creator of each item said it is.
 	Name(ctx context.Context, tripID uuid.UUID, names map[uuid.UUID]string) error
 	// Forget drops the answers remembered before a time.
@@ -155,7 +156,7 @@ func (l *Locator) locate(ctx context.Context, tripID uuid.UUID) error {
 			if err != nil {
 				return err
 			}
-			if err := l.store.Place(ctx, item.ID, p); err != nil {
+			if err := l.store.Place(ctx, item, p); err != nil {
 				return err
 			}
 		}

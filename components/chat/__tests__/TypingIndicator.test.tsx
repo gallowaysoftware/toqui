@@ -48,6 +48,7 @@ describe("TypingIndicator", () => {
     ["place_lookup", "Looking up places"],
     ["createItineraryItems", "Updating your plan"],
     ["move_itinerary_items", "Updating your plan"],
+    ["edit_itinerary_items", "Updating your plan"],
     ["delete_itinerary_items", "Updating your plan"],
     ["web-search", "Searching the web"],
     ["nearby_places", "Looking up places"],

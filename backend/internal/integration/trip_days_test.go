@@ -74,7 +74,7 @@ func TestGetItinerary_DaysKeepTheirIDsAndFollowTheTripDates(t *testing.T) {
 		day   int
 		title string
 	}{{1, "Arrive"}, {3, "Museum"}, {3, "Dinner"}, {4, "Fly home"}} {
-		if _, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, tr.ID, item.day, 1, "activity", item.title, "", nil, ""); err != nil {
+		if _, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, tr.ID, item.day, 1, "activity", item.title, "", nil, "", trip.Times{}); err != nil {
 			t.Fatalf("create item %q: %v", item.title, err)
 		}
 	}
@@ -119,7 +119,7 @@ func TestGetItinerary_DaysKeepTheirIDsAndFollowTheTripDates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create undated trip: %v", err)
 	}
-	if _, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, undated.ID, 1, 1, "activity", "Arrive", "", nil, ""); err != nil {
+	if _, err := tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, user.ID, undated.ID, 1, 1, "activity", "Arrive", "", nil, "", trip.Times{}); err != nil {
 		t.Fatalf("create item: %v", err)
 	}
 	loose := itineraryDays(t, handler, user.ID, undated.ID)

@@ -3,7 +3,7 @@ import { Text } from "@/components/ui/Text";
 import { Clock } from "lucide-react-native";
 import { itemIcon } from "@/components/itinerary/itemIcon";
 import { useTheme } from "@/lib/theme";
-import { formatItemStartTime } from "@/lib/itineraryTime";
+import { formatItemTime } from "@/lib/itineraryTime";
 import type { Itinerary, ItineraryDay, ItineraryItem } from "@gen/toqui/v1/trip_pb";
 
 // Day colors cycle — same palette as the original map markers
@@ -19,7 +19,7 @@ function getDayColor(index: number): string {
 function TimelineItem({ item, color }: { item: ItineraryItem; color: string }) {
   const { colors } = useTheme();
   const Icon = itemIcon(item.type);
-  const time = formatItemStartTime(item);
+  const time = formatItemTime(item);
 
   return (
     <View style={styles.itemRow}>

@@ -404,6 +404,16 @@ describe("PDF export - time display", () => {
     expect(html).toMatch(/<span[^>]*color:#888[^>]*>[^<]+<\/span>/);
   });
 
+  it("prints a planned item's times", async () => {
+    const html = await captureHTML(
+      makeTrip(),
+      makeItinerary([
+        { dayNumber: 1, items: [{ title: "Tea", localStartTime: "15:00", localEndTime: "16:30" }] },
+      ])
+    );
+    expect(html).toMatch(/<span[^>]*color:#888[^>]*>[^<]*0?3:00[^<]* – [^<]*0?4:30[^<]*<\/span>/);
+  });
+
   it("does not render time element when startTime is absent", async () => {
     const html = await captureHTML(
       makeTrip(),

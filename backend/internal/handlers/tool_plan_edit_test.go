@@ -37,6 +37,7 @@ func TestPlanTools_TakeRefsAndDaysAndNothingElse(t *testing.T) {
 	plan := &fakePlan{}
 	del := NewDeleteItineraryTool(plan, uuid.New(), uuid.New()).Definition()
 	move := NewMoveItineraryTool(plan, uuid.New(), uuid.New()).Definition()
+	edit := NewEditItineraryTool(plan, uuid.New(), uuid.New()).Definition()
 	for _, tc := range []struct {
 		name     string
 		params   json.RawMessage
@@ -46,6 +47,7 @@ func TestPlanTools_TakeRefsAndDaysAndNothingElse(t *testing.T) {
 	}{
 		{del.Name, del.Parameters, "delete_itinerary_items", "[days items]", "[]"},
 		{move.Name, move.Parameters, "move_itinerary_items", "[day_count existing from_day items position to_day]", "[to_day]"},
+		{edit.Name, edit.Parameters, "edit_itinerary_items", "[items]", "[items]"},
 	} {
 		var schema struct {
 			Properties map[string]json.RawMessage `json:"properties"`

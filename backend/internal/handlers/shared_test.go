@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
@@ -94,6 +95,20 @@ func TestSharedTripResponse_HoldsOnlyWhatThePageReads(t *testing.T) {
 		Description:        text("Morning"),
 		EstimatedCostCents: pgtype.Int8{Int64: 42000, Valid: true},
 		CostCurrency:       text("CAD"),
+	}, {
+		DayNumber:      pgtype.Int4{Int32: 1, Valid: true},
+		Title:          text("Tacos"),
+		LocalStartTime: clock.Of(20 * 60),
+		LocalEndTime:   clock.Of(21*60 + 30),
+	}, {
+		DayNumber: pgtype.Int4{Int32: 1, Valid: true},
+		Title:     text("Hotel"),
+		BookingID: pgtype.UUID{Bytes: uuid.New(), Valid: true},
+		StartTime: pgtype.Timestamptz{Time: time.Date(2027, 2, 1, 21, 0, 0, 0, time.UTC), Valid: true},
+		// Not something the app stores; the page leaves them out if it is there.
+		LocalStartTime: clock.Of(15 * 60),
+		LocalEndTime:   clock.Of(16 * 60),
+		Timezone:       text("America/Mexico_City"),
 	}}
 	asIs := func(s string) string { return s }
 
@@ -105,7 +120,8 @@ func TestSharedTripResponse_HoldsOnlyWhatThePageReads(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	const want = `{"trip":{"title":"Mexico","description":"Two weeks","destination_country":"MX","start_date":"2027-02-01","end_date":"2027-02-14"},` +
-		`"itinerary":[{"day_number":1,"items":[{"title":"Flight out","type":"flight","description":"Morning"}]}]}`
+		`"itinerary":[{"day_number":1,"items":[{"title":"Flight out","type":"flight","description":"Morning"},` +
+		`{"title":"Tacos","local_start_time":"20:00","local_end_time":"21:30"},{"title":"Hotel"}]}]}`
 	if string(got) != want {
 		t.Errorf("public answer:\n got %s\nwant %s", got, want)
 	}

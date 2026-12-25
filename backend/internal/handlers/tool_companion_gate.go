@@ -12,9 +12,9 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
 )
 
-// CompanionGate wraps a tool (typically create_itinerary_items or
-// delete_itinerary_items) and only allows execution when the user's most
-// recent message explicitly requests an itinerary modification.
+// CompanionGate wraps a tool that changes the plan and only allows execution
+// when the user's most recent message explicitly requests a change to the
+// itinerary.
 //
 // This prevents the Run 5 / Run 8 regression where Gemini interprets
 // "recommend a lunch spot" as "add a lunch spot to the itinerary".
@@ -218,7 +218,7 @@ func hasExplicitModifyIntent(msg string) bool {
 
 // classifyItineraryIntent uses a fast-tier LLM call to determine whether
 // the user's message is an explicit request to modify the itinerary
-// (add, remove, save items) vs an informational query (recommend, suggest,
+// (add, remove, save, move or change items) vs an informational query (recommend, suggest,
 // what should I do). This works across all languages.
 //
 // Returns true = allow the tool call, false = block it.
@@ -233,11 +233,11 @@ func (g *CompanionGate) classifyItineraryIntent(ctx context.Context, userMsg str
 	defer cancel()
 
 	req := &ai.ChatRequest{
-		SystemPrompt: `You are a strict binary classifier. Determine if the user EXPLICITLY asks to MODIFY their travel itinerary (add, remove, save, schedule, delete, move, swap or reorder specific items or days) or if they want INFORMATION (recommendations, suggestions, questions, opinions, directions, tips, etiquette).
+		SystemPrompt: `You are a strict binary classifier. Determine if the user EXPLICITLY asks to MODIFY their travel itinerary (add, remove, save, schedule, delete, move, swap or reorder specific items or days, or change the time, name, place or another detail of an item) or if they want INFORMATION (recommendations, suggestions, questions, opinions, directions, tips, etiquette).
 
 Answer with exactly one word: MODIFY or INFO.
 
-CRITICAL: The user must use EXPLICIT words like "add to my plan/itinerary", "save this", "put this on my schedule", "remove from my itinerary", "move it to Friday", "swap those two days", "book this". If the user asks "what should I do", "recommend something", "what's good around here", or "suggest something" — that is ALWAYS INFO, even if they sound enthusiastic. Asking for a recommendation is NOT the same as asking to modify the itinerary.
+CRITICAL: The user must use EXPLICIT words like "add to my plan/itinerary", "save this", "put this on my schedule", "remove from my itinerary", "move it to Friday", "swap those two days", "change dinner to 8pm", "book this". If the user asks "what should I do", "recommend something", "what's good around here", or "suggest something" — that is ALWAYS INFO, even if they sound enthusiastic. Asking for a recommendation is NOT the same as asking to modify the itinerary.
 
 When in doubt, answer INFO. It is much worse to modify someone's itinerary without permission than to miss a modification request.
 
@@ -250,6 +250,9 @@ MODIFY examples (user explicitly asks to change their plan):
 - "swap Tuesday and Thursday" → MODIFY
 - "can you move the hike to the last day" → MODIFY
 - "schedule this restaurant for dinner" → MODIFY
+- "the tea ceremony is at 3pm, not 2" → MODIFY
+- "make dinner 8pm" → MODIFY
+- "rename the hike to Kurama walk" → MODIFY
 - "ajoute ça à mon planning" → MODIFY
 - "これを旅程に追加して" → MODIFY
 
@@ -262,6 +265,8 @@ INFO examples (user asks for information, opinions, or recommendations):
 - "what if we moved the hike to Friday?" → INFO
 - "don't move the hike" → INFO
 - "how do I get to the museum?" → INFO
+- "what time is the tea ceremony?" → INFO
+- "is 8pm too late for dinner?" → INFO
 - "recommend something fun" → INFO
 - "what's the tipping etiquette?" → INFO
 - "what are the best things to see?" → INFO

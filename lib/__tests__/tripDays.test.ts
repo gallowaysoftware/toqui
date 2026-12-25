@@ -98,6 +98,42 @@ describe("tripDays", () => {
     ]);
   });
 
+  it("orders the timed items by the clock and leaves untimed ones where they are", () => {
+    const planned = (id: string, orderInDay: number, localStartTime?: string) =>
+      Object.assign(item(id, "activity", undefined, orderInDay), {
+        localStartTime,
+      });
+    // 19:00Z is 13:00 in Mexico City.
+    const tour = Object.assign(
+      item("tour", "activity", "2027-03-23T19:00:00Z", 4),
+      { timezone: "America/Mexico_City" },
+    );
+    const { days } = tripDays(
+      mexico,
+      plan([
+        {
+          dayNumber: 4,
+          items: [
+            planned("breakfast", 1),
+            planned("tea", 2, "15:00"),
+            planned("stroll", 3),
+            tour,
+            planned("museum", 5, "09:30"),
+            planned("nap", 6),
+          ],
+        },
+      ]),
+    );
+    expect(days[3].items.map((i) => i.id)).toEqual([
+      "breakfast",
+      "museum",
+      "stroll",
+      "tour",
+      "tea",
+      "nap",
+    ]);
+  });
+
   it("marks a day with a flight as a travel day and drops the server's default summary", () => {
     const { days } = tripDays(
       mexico,

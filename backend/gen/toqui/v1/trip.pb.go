@@ -423,9 +423,18 @@ type ItineraryItem struct {
 	// flight's departure airport, a hotel's city. Transport can end in
 	// another zone, so it says nothing about end_time. Empty when unknown;
 	// clients then fall back to the viewer's zone.
-	Timezone      string `protobuf:"bytes,12,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Timezone string `protobuf:"bytes,12,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// When a planned item is, as a clock reads at the place: "15:00", 24-hour,
+	// with no date and no zone. Show it as it is, never converted. An end that
+	// is before the start is past midnight, and there is no end without a
+	// start. An item that stands for a booking has start_time and end_time
+	// instead. In UpdateItinerary, an item sent with an id and neither field
+	// keeps the times the item with that id has, so that a client that does not
+	// know them does not take them away; an empty local_start_time does.
+	LocalStartTime *string `protobuf:"bytes,13,opt,name=local_start_time,json=localStartTime,proto3,oneof" json:"local_start_time,omitempty"`
+	LocalEndTime   *string `protobuf:"bytes,14,opt,name=local_end_time,json=localEndTime,proto3,oneof" json:"local_end_time,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ItineraryItem) Reset() {
@@ -538,6 +547,20 @@ func (x *ItineraryItem) GetCostCurrency() string {
 func (x *ItineraryItem) GetTimezone() string {
 	if x != nil {
 		return x.Timezone
+	}
+	return ""
+}
+
+func (x *ItineraryItem) GetLocalStartTime() string {
+	if x != nil && x.LocalStartTime != nil {
+		return *x.LocalStartTime
+	}
+	return ""
+}
+
+func (x *ItineraryItem) GetLocalEndTime() string {
+	if x != nil && x.LocalEndTime != nil {
+		return *x.LocalEndTime
 	}
 	return ""
 }
@@ -1676,7 +1699,7 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"day_number\x18\x02 \x01(\x05R\tdayNumber\x12\x12\n" +
 	"\x04date\x18\x03 \x01(\tR\x04date\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\x12-\n" +
-	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xbe\x04\n" +
+	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xd2\x05\n" +
 	"\rItineraryItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\forder_in_day\x18\x02 \x01(\x05R\n" +
@@ -1692,11 +1715,15 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"\x14estimated_cost_cents\x18\n" +
 	" \x01(\x03H\x00R\x12estimatedCostCents\x88\x01\x01\x12#\n" +
 	"\rcost_currency\x18\v \x01(\tR\fcostCurrency\x12\x1a\n" +
-	"\btimezone\x18\f \x01(\tR\btimezone\x1a;\n" +
+	"\btimezone\x18\f \x01(\tR\btimezone\x126\n" +
+	"\x10local_start_time\x18\r \x01(\tB\a\xbaH\x04r\x02\x18\x10H\x01R\x0elocalStartTime\x88\x01\x01\x122\n" +
+	"\x0elocal_end_time\x18\x0e \x01(\tB\a\xbaH\x04r\x02\x18\x10H\x02R\flocalEndTime\x88\x01\x01\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x17\n" +
-	"\x15_estimated_cost_cents\"\x9e\x02\n" +
+	"\x15_estimated_cost_centsB\x13\n" +
+	"\x11_local_start_timeB\x11\n" +
+	"\x0f_local_end_time\"\x9e\x02\n" +
 	"\x11CreateTripRequest\x12 \n" +
 	"\x05title\x18\x01 \x01(\tB\n" +
 	"\xbaH\ar\x05\x10\x01\x18\x80\x04R\x05title\x12*\n" +

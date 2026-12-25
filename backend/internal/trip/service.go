@@ -635,7 +635,7 @@ func (s *Service) CreateItineraryItemWithCost(ctx context.Context, tripID uuid.U
 // we translate into ErrNotOwnerOrEditor so handlers (and chat tools)
 // can report "forbidden" with a clean sentinel rather than a raw
 // pgx error (#346 pattern, #353 coverage).
-func (s *Service) CreateItineraryItemForOwnerOrEditor(ctx context.Context, callerID, tripID uuid.UUID, dayNumber, orderInDay int, itemType, title, description string, costCents *int64, costCurrency string) (dbgen.ItineraryItem, error) {
+func (s *Service) CreateItineraryItemForOwnerOrEditor(ctx context.Context, callerID, tripID uuid.UUID, dayNumber, orderInDay int, itemType, title, description string, costCents *int64, costCurrency string, when Times) (dbgen.ItineraryItem, error) {
 	item, err := s.queries.CreateItineraryItemForOwnerOrEditor(ctx, dbgen.CreateItineraryItemForOwnerOrEditorParams{
 		TripID:             tripID,
 		DayNumber:          int4FromInt(dayNumber),
@@ -646,6 +646,8 @@ func (s *Service) CreateItineraryItemForOwnerOrEditor(ctx context.Context, calle
 		EstimatedCostCents: int8FromPtr(costCents),
 		CostCurrency:       textFromString(costCurrency),
 		UserID:             callerID,
+		LocalStartTime:     when.Start,
+		LocalEndTime:       when.End,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -784,6 +786,12 @@ type ReplaceItineraryItem struct {
 	DayDate            string
 	EstimatedCostCents *int64
 	CostCurrency       string
+	// Times are the item's times. With TimesUnsaid the sender named none,
+	// which a client that does not know them never does: the item keeps those
+	// of the item ID, if the trip has it.
+	Times       Times
+	TimesUnsaid bool
+	ID          uuid.UUID
 }
 
 // ReplaceItineraryForOwnerOrEditor deletes all existing itinerary items
@@ -831,6 +839,15 @@ func (s *Service) ReplaceItineraryForOwnerOrEditor(ctx context.Context, userID, 
 	defer func() { _ = tx.Rollback(ctx) }()
 	qtx := s.queries.WithTx(tx)
 
+	before, err := qtx.ListItineraryItemsByTrip(ctx, tripID)
+	if err != nil {
+		return fmt.Errorf("read existing: %w", err)
+	}
+	timesOf := make(map[uuid.UUID]Times, len(before))
+	for _, it := range before {
+		timesOf[it.ID] = Times{Start: it.LocalStartTime, End: it.LocalEndTime}
+	}
+
 	if _, err := qtx.DeleteItineraryItemsByTripForOwnerOrEditor(ctx, dbgen.DeleteItineraryItemsByTripForOwnerOrEditorParams{
 		TripID: tripID,
 		UserID: userID,
@@ -839,6 +856,9 @@ func (s *Service) ReplaceItineraryForOwnerOrEditor(ctx context.Context, userID, 
 	}
 
 	for _, item := range items {
+		if item.TimesUnsaid {
+			item.Times = timesOf[item.ID]
+		}
 		var metadata []byte
 		if item.DaySummary != "" || item.DayDate != "" {
 			md := make(map[string]string, 2)
@@ -863,6 +883,8 @@ func (s *Service) ReplaceItineraryForOwnerOrEditor(ctx context.Context, userID, 
 			EstimatedCostCents: int8FromPtr(item.EstimatedCostCents),
 			CostCurrency:       textFromString(item.CostCurrency),
 			UserID:             userID,
+			LocalStartTime:     item.Times.Start,
+			LocalEndTime:       item.Times.End,
 		}); err != nil {
 			// ErrNoRows means the WHERE predicate didn't match —
 			// the caller was demoted (or lost ownership) between

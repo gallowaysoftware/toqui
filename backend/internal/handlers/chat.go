@@ -698,7 +698,7 @@ func (h *ChatHandler) ItineraryUpdate(ctx context.Context, userID, tripID uuid.U
 
 // BuildPlanningAndCompanionTools returns the write tools available in
 // planning and companion mode: the plan tools (create_itinerary_items,
-// delete_itinerary_items and move_itinerary_items) and the owner-only
+// delete_itinerary_items, move_itinerary_items and edit_itinerary_items) and the owner-only
 // update_trip tool.
 //
 // Gating rules (#263):
@@ -746,8 +746,9 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 	deleteTool := NewDeleteItineraryTool(h.tripSvc, tripID, userID)
 	moveTool := NewMoveItineraryTool(h.tripSvc, tripID, userID)
 	deleteTool.turn, moveTool.turn = turn, turn
+	editTool := NewEditItineraryTool(h.tripSvc, tripID, userID).WithLocator(h.locator)
 
-	planTools := []tools.Tool{createTool, deleteTool, moveTool}
+	planTools := []tools.Tool{createTool, deleteTool, moveTool, editTool}
 
 	if mode == "companion" && h.aiProvider != nil {
 		getUserMsg := func() string { return userMessage }
@@ -989,7 +990,7 @@ func planEditingHead(listed bool) string {
 	return "\n\nCHANGING WHAT IS ON THE PLAN: nothing is on the plan yet. Every item you add gets a ref, which the tool's answer shows in square brackets in front of it."
 }
 
-const planEditingContext = " To remove items call delete_itinerary_items with their refs, or with days to clear whole days. To move anything call move_itinerary_items: with items for single items, or with from_day for everything on a day or a run of days, in one call however many items that is. Its existing argument says what happens to what the destination day already holds: it stays unless the traveler asks otherwise, it swaps back when they ask to swap or flip days (one call does both ways), and it is removed when they ask to drop or replace what was there. NEVER delete and re-create an item to move it. Each of these tools answers with plan_now, the days it touched as they are stored afterwards: when you tell the traveler what changed, say what plan_now shows and nothing else. Refs are for tool calls only; never show a ref to the traveler."
+const planEditingContext = " To remove items call delete_itinerary_items with their refs, or with days to clear whole days. To move anything call move_itinerary_items: with items for single items, or with from_day for everything on a day or a run of days, in one call however many items that is. Its existing argument says what happens to what the destination day already holds: it stays unless the traveler asks otherwise, it swaps back when they ask to swap or flip days (one call does both ways), and it is removed when they ask to drop or replace what was there. To change anything else about an item, its time of day, title, description, place, type or cost, call edit_itinerary_items with its ref and only what changes. NEVER delete and re-create an item to move or change it. What is only in your reply is not on the plan: when you settle a detail of an item that is there, such as which cafe it is, save it with edit_itinerary_items before you say it is saved. An item's time is its start_time, not words in its title; give one only when the traveler gave it or it really is fixed, and never make times up to fill a day. What a booking says of an item marked (booked) cannot be changed here. Each of these tools answers with plan_now, the days it touched as they are stored afterwards: when you tell the traveler what changed, say what plan_now shows and nothing else. Refs are for tool calls only; never show a ref to the traveler."
 
 // planCurrent heads the itinerary listing. A long conversation holds older
 // states of the plan, in its replies and tool results, and the plan is also
@@ -1014,8 +1015,18 @@ func planListing(items []dbgen.ItineraryItem, start *time.Time, withRefs bool) s
 	if withRefs {
 		refs = planRefs(items)
 	}
-	shown, day, position := 0, -1, 0
+	var days []int
 	for _, item := range items {
+		if d := planItemDay(item); !slices.Contains(days, d) {
+			days = append(days, d)
+		}
+	}
+	ordered := make([]dbgen.ItineraryItem, 0, len(items))
+	for _, d := range days {
+		ordered = append(ordered, planDayItems(items, d)...)
+	}
+	shown, day, position := 0, -1, 0
+	for _, item := range ordered {
 		if shown == maxContextItems {
 			fmt.Fprintf(&sb, "  ... (%d more items not shown)\n", len(items)-shown)
 			break
@@ -1218,7 +1229,7 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	if readOnly {
 		sb.WriteString(viewOnlyContext)
 	} else if strings.EqualFold(status, "active") {
-		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items, delete_itinerary_items or move_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap or reorder something on their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\", \"move the hike to day 7\", \"swap day 2 and day 7\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
+		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items, delete_itinerary_items, move_itinerary_items or edit_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap, reorder or change something on their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\", \"move the hike to day 7\", \"swap day 2 and day 7\", \"make dinner 8pm\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
 	} else {
 		sb.WriteString("\n\nITINERARY TOOL USAGE: ALWAYS use the create_itinerary_items tool when you suggest specific activities, meals, sightseeing, or experiences for the trip. If you mention a concrete place or activity the traveler should do, save it to the itinerary — don't just describe it in prose. The user expects items to appear in their itinerary view. Only skip the tool for abstract questions about transport logistics, safety, budgets, or general destination info where no specific activity is being recommended.")
 		sb.WriteString("\nCRITICAL: NEVER describe an itinerary plan in text without also calling create_itinerary_items to save it. If you mention specific activities, restaurants, or attractions for specific days, you MUST create itinerary items for them. The user's itinerary is only useful if it's saved — text descriptions alone are not visible in their trip plan.")

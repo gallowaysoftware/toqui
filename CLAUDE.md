@@ -155,6 +155,7 @@ lib/                          Shared utilities
   design.ts                   Font families, spacing, radii, the wide-screen breakpoint, content width and reading width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
+  itineraryTime.ts            itemClock() and formatItemTime() — when an item is: a planned one's clock times as given, a booked one's start on the clock of its place
   tripDays.ts                 tripDays() and dayBlocks() — every day of a trip, planned or not, and runs of open days
   sharedTrip.ts               The public answer for a shared trip, fetched and turned into the trip page's shapes
   tripRoute.ts                routeStops() and routeTimeline() — the airports a trip's flights stop at, connections left out, with times and nights

@@ -83,6 +83,7 @@ type planEditor interface {
 	MoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, targetDay, targetPos int, displaced trip.Displaced) (*trip.PlanEdit, error)
 	MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced trip.Displaced) (*trip.PlanEdit, error)
 	RemoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, days []int, keep []uuid.UUID) (*trip.PlanEdit, error)
+	EditItineraryItems(ctx context.Context, userID, tripID uuid.UUID, edits []trip.ItemEdit) (*trip.PlanEdit, error)
 }
 
 func planItemHex(id uuid.UUID) string {
@@ -226,10 +227,35 @@ func planItemLabel(it dbgen.ItineraryItem, ref string) string {
 	if ref != "" {
 		label = "[" + ref + "] " + label
 	}
-	if it.BookingID.Valid {
+	when := timesText(planItemTimes(it))
+	switch {
+	case it.BookingID.Valid && when != "":
+		label += " (booked, " + when + ")"
+	case it.BookingID.Valid:
 		label += " (booked)"
+	case when != "":
+		label += " (" + when + ")"
 	}
 	return label
+}
+
+// planItemTimes is an item's times as the model is shown them. Only the
+// item's own zone is used: a booked time read in another one may be wrong,
+// and the bookings in the prompt have it.
+func planItemTimes(it dbgen.ItineraryItem) trip.Times {
+	return trip.ItemTimes(dbgen.Trip{}, it)
+}
+
+func timesText(t trip.Times) string {
+	switch {
+	case !t.Start.Valid():
+		return ""
+	case !t.End.Valid():
+		return t.Start.String()
+	case t.PastMidnight():
+		return fmt.Sprintf("%s to %s the next day", t.Start, t.End)
+	}
+	return fmt.Sprintf("%s to %s", t.Start, t.End)
 }
 
 // planDay is one day of the plan as a tool result shows it. An item's
@@ -242,6 +268,21 @@ type planDay struct {
 	Items       []string `json:"items"`
 }
 
+// planDayItems is what a day holds in the order the app shows it. Items with
+// no day have no order of the clock.
+func planDayItems(plan []dbgen.ItineraryItem, day int) []dbgen.ItineraryItem {
+	var items []dbgen.ItineraryItem
+	for _, it := range plan {
+		if planItemDay(it) == day {
+			items = append(items, it)
+		}
+	}
+	if day < 1 {
+		return items
+	}
+	return trip.InClockOrder(items)
+}
+
 // A day with nothing on it is listed empty.
 func planDaysNow(plan []dbgen.ItineraryItem, start pgtype.Date, days []int) []planDay {
 	refs := planRefs(plan)
@@ -251,10 +292,8 @@ func planDaysNow(plan []dbgen.ItineraryItem, start pgtype.Date, days []int) []pl
 		if start.Valid && day >= 1 {
 			d.Date = tripDayLabel(start.Time, day)
 		}
-		for _, it := range plan {
-			if planItemDay(it) == day {
-				d.Items = append(d.Items, planItemLabel(it, refs[it.ID]))
-			}
+		for _, it := range planDayItems(plan, day) {
+			d.Items = append(d.Items, planItemLabel(it, refs[it.ID]))
 		}
 		out = append(out, d)
 	}
@@ -276,6 +315,13 @@ func planItemEntry(it dbgen.ItineraryItem, ref string) map[string]any {
 	entry := map[string]any{"ref": ref, "title": planTitle(it)}
 	if it.BookingID.Valid {
 		entry["booked"] = true
+	}
+	when := planItemTimes(it)
+	if when.Start.Valid() {
+		entry["start_time"] = when.Start.String()
+	}
+	if when.End.Valid() {
+		entry["end_time"] = when.End.String()
 	}
 	return entry
 }
@@ -303,8 +349,20 @@ func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
 			moved[i]["from"] = planDayName(m.FromDay)
 			moved[i]["to"] = planDayName(planItemDay(m.Item))
 			moved[i]["position"] = m.Item.OrderInDay.Int32
+			if day := planItemDay(m.Item); day >= 1 {
+				moved[i]["position"] = 1 + slices.IndexFunc(planDayItems(edit.Plan, day), func(it dbgen.ItineraryItem) bool { return it.ID == m.Item.ID })
+			}
 		}
 		result["moved"] = moved
+	}
+	if len(edit.Edited) > 0 {
+		changed := make([]map[string]any, len(edit.Edited))
+		for i, e := range edit.Edited {
+			changed[i] = planItemEntry(e.Item, refs[e.Item.ID])
+			changed[i]["day"] = planDayName(planItemDay(e.Item))
+			changed[i]["changes"] = itemChanges(e)
+		}
+		result["changed"] = changed
 	}
 	if len(edit.Unchanged) > 0 {
 		unchanged := make([]map[string]any, len(edit.Unchanged))
@@ -343,7 +401,13 @@ func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
 func planEditProblem(err error, verb string) map[string]any {
 	var outside *trip.DayOutOfRangeError
 	var empty *trip.NothingToMoveError
+	var unfit *trip.ItemEditError
 	switch {
+	case errors.As(err, &unfit):
+		return map[string]any{
+			"error":   "invalid_edit",
+			"message": fmt.Sprintf("NOTHING WAS %s. What was sent for %q does not work: %s.", verb, planTitle(unfit.Item), unfit.Err),
+		}
 	case errors.As(err, &empty):
 		from := daySpan(empty.FromDay, empty.FromDay+empty.Count-1)
 		why := fmt.Sprintf("There is nothing on %s to move, so nothing was changed; what to_day holds is still there.", from)

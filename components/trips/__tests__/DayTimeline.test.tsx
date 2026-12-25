@@ -89,6 +89,20 @@ describe("DayTimeline", () => {
     expect(screen.getByText("About Air Canada to Mexico City")).toBeTruthy();
   });
 
+  it("shows a planned item's times on a day with nothing booked", () => {
+    const tea = Object.assign(item("tea", "Tea ceremony"), {
+      localStartTime: "15:00",
+      localEndTime: "16:30",
+    });
+    render(
+      createElement(DayTimeline, {
+        blocks: [{ kind: "day", day: day(3, null, { items: [tea] }) }],
+      }),
+    );
+    expect(screen.getByText("15:00")).toBeTruthy();
+    expect(screen.getByText("– 16:30")).toBeTruthy();
+  });
+
   it("heads each day with its date, its number and what kind of day it is", () => {
     render(createElement(DayTimeline, { blocks, onAskIdeas: () => {} }));
     expect(
