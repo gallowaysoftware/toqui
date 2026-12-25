@@ -184,6 +184,46 @@ func timesFromLegs(p *ParsedBooking) {
 	}
 }
 
+// dropOffSeasonOffsets leaves the zone alone to say the offset of a time the
+// parser wrote with the one its zone has at another time of year. The clock is
+// the mail's, the offset the parser's own.
+func dropOffSeasonOffsets(p *ParsedBooking) {
+	p.StartTime = withoutOffSeasonOffset(p.StartTime, p.Timezone)
+	end := endTimezone(p)
+	if p.Type == "flight" {
+		end = arrivalZone(p.Type, p.Details)
+	}
+	p.EndTime = withoutOffSeasonOffset(p.EndTime, end)
+	legs := flightLegs(p.Type, p.Details)
+	changed := false
+	for i, l := range legs {
+		legs[i].DepartureTime = withoutOffSeasonOffset(l.DepartureTime, l.DepartureTimezone)
+		legs[i].ArrivalTime = withoutOffSeasonOffset(l.ArrivalTime, l.ArrivalTimezone)
+		changed = changed || legs[i] != l
+	}
+	if changed {
+		p.Details = withLegs(p.Details, legs, false)
+	}
+}
+
+func withoutOffSeasonOffset(s, zone string) string {
+	at, err := parseInstant(strings.TrimSpace(s))
+	loc, ok := LoadZone(zone)
+	if err != nil || !ok {
+		return s
+	}
+	_, written := at.Zone()
+	if _, then := at.In(loc).Zone(); written == then {
+		return s
+	}
+	for _, month := range []time.Month{time.January, time.July} {
+		if _, other := time.Date(at.Year(), month, 1, 12, 0, 0, 0, loc).Zone(); other == written {
+			return at.Format("2006-01-02T15:04:05")
+		}
+	}
+	return s
+}
+
 // longestLeg is more than one flight eastward over the date line takes.
 const longestLeg = 28 * time.Hour
 

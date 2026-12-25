@@ -580,3 +580,32 @@ func TestLegTime_AnOffsetWithNoSeconds(t *testing.T) {
 		t.Errorf("read as %v, %v", got, ok)
 	}
 }
+
+// The mail prints 22:14 in Ottawa on March 21; the parser gave it the offset
+// Ottawa has until March 14.
+func TestDropOffSeasonOffsets(t *testing.T) {
+	for _, tc := range []struct{ name, at, zone, want string }{
+		{"winter's, after the change", "2027-03-21T22:14:00-05:00", "America/Toronto", "2027-03-21T22:14:00"},
+		{"summer's, before it", "2027-03-13T06:10-04:00", "America/Toronto", "2027-03-13T06:10:00"},
+		{"right", "2027-03-21T22:14:00-04:00", "America/Toronto", "2027-03-21T22:14:00-04:00"},
+		{"a zone with one offset all year", "2027-03-21T13:55:00-04:00", "America/Cancun", "2027-03-21T13:55:00-04:00"},
+		{"south of the equator", "2027-01-10T09:00:00+12:00", "Pacific/Auckland", "2027-01-10T09:00:00"},
+		{"another zone's", "2027-07-21T13:55:00Z", "America/Toronto", "2027-07-21T13:55:00Z"},
+		{"an hour the clock runs twice", "2027-11-07T01:30:00-05:00", "America/Toronto", "2027-11-07T01:30:00-05:00"},
+		{"no offset", "2027-03-21T22:14:00", "America/Toronto", "2027-03-21T22:14:00"},
+		{"no zone", "2027-03-21T22:14:00-05:00", "", "2027-03-21T22:14:00-05:00"},
+	} {
+		hotel := &ParsedBooking{Type: "hotel", StartTime: tc.at, EndTime: tc.at, Timezone: tc.zone}
+		dropOffSeasonOffsets(hotel)
+		details, _ := json.Marshal(map[string]any{"arrival_timezone": tc.zone, "legs": []FlightLeg{
+			{DepartureTime: tc.at, DepartureTimezone: tc.zone, ArrivalTime: tc.at, ArrivalTimezone: tc.zone}}})
+		flight := &ParsedBooking{Type: "flight", StartTime: tc.at, EndTime: tc.at, Timezone: tc.zone, Details: details}
+		dropOffSeasonOffsets(flight)
+		leg := flightLegs("flight", flight.Details)[0]
+		for i, got := range []string{hotel.StartTime, hotel.EndTime, flight.StartTime, flight.EndTime, leg.DepartureTime, leg.ArrivalTime} {
+			if got != tc.want {
+				t.Errorf("%s, time %d: %q, want %q", tc.name, i, got, tc.want)
+			}
+		}
+	}
+}
