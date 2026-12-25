@@ -1128,7 +1128,7 @@ func (s *Service) parseWithAI(ctx context.Context, rawText string, typeHint stri
 	req := &ai.ChatRequest{
 		SystemPrompt: `You are a booking confirmation parser. Extract structured booking information from the text provided.
 Return a JSON object with these fields:
-- type: one of "flight", "hotel", "vacation_rental", "car_rental", "train", "tour", "activity", "restaurant", "ferry", "bus", "cruise", "transfer", "other". Use "hotel" for traditional hotels, hostels, B&Bs, inns, and resorts (commercial properties with a front desk). Use "vacation_rental" for whole-property rentals such as houses, cabins, villas, apartments, condos, cottages — typically from VRBO, Airbnb, or similar platforms where a guest rents an entire dwelling.
+- type: one of "flight", "hotel", "vacation_rental", "car_rental", "train", "tour", "activity", "restaurant", "ferry", "bus", "cruise", "transfer", "other", or "none" for text that books nothing and is about nothing booked, such as an advert or a newsletter. Any mail about something already booked, a receipt, a reminder or a cancellation included, has the type of what is booked. Use "hotel" for traditional hotels, hostels, B&Bs, inns, and resorts (commercial properties with a front desk). Use "vacation_rental" for whole-property rentals such as houses, cabins, villas, apartments, condos, cottages — typically from VRBO, Airbnb, or similar platforms where a guest rents an entire dwelling.
 - confirmation_code: the booking/confirmation number
 - provider: the company name (airline, hotel chain, ferry operator, bus company, etc.)
 - title: a brief description of what is booked, not of the mail and without its confirmation code, but starting with "Cancelled: " if the text says that the booking is cancelled
@@ -1199,6 +1199,10 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 		return nil, fmt.Errorf("unmarshal AI response: %w", err)
 	}
 
+	if parsed.booksNothing() {
+		return nil, ErrNotABooking
+	}
+
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
 	parsed.Type = normalizeBookingType(parsed.Type)
@@ -1209,6 +1213,18 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 	dropOffSeasonOffsets(&parsed)
 
 	return &parsed, nil
+}
+
+// ErrNotABooking is for text that no booking can be read from.
+var ErrNotABooking = errors.New("no booking found in the text")
+
+// booksNothing reports whether the parser says that a text books nothing, and
+// nothing else in its answer says otherwise: a real booking would be lost.
+func (p ParsedBooking) booksNothing() bool {
+	details := strings.TrimSpace(string(p.Details))
+	return strings.EqualFold(strings.TrimSpace(p.Type), "none") &&
+		p.ConfirmationCode+p.StartTime+p.EndTime == "" && p.MailKind != mailCancellation &&
+		(details == "" || details == "null" || details[0] == '{' && len(saidIn(p.Details)) == 0)
 }
 
 // validBookingTypes is the set of booking types supported by the system.

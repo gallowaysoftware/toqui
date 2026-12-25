@@ -300,6 +300,7 @@
     "added": "Added: {{title}}.",
     "updated": "Updated a booking you already had: {{title}}.",
     "addError": "That couldn't be read as a booking. Check the text, or try again in a moment.",
+    "addNotABooking": "There's no booking in that text, so nothing was added.",
     "addNotAllowed": "Only the trip's owner and editors can add bookings.",
     "deleteLabel": "Delete {{title}}",
     "deleteError": "\"{{title}}\" couldn't be deleted. Please try again.",

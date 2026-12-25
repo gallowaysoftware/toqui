@@ -14,7 +14,7 @@ This test verifies the backend handles errors gracefully without data corruption
 5. **Double delete** — DeleteTrip twice. First should succeed, second should return NotFound (not 500).
 
 ### Phase 2: Booking Error Handling
-6. **Ingest garbage text** — IngestBooking with "asdfghjkl random nonsense text 12345". The AI parser should still return a booking (probably type "other") rather than erroring.
+6. **Ingest garbage text** — IngestBooking with "asdfghjkl random nonsense text 12345". It should answer 400 "no booking found in the text" and store nothing. A booking of type "other" is what the parser gives when it does not say so; a 500 is a bug.
 7. **Ingest extremely long text** — IngestBooking with 5000 chars of repeated booking-like text. Should not OOM or timeout.
 8. **ExtractBookingField with nonsense question** — ask "What color is the airplane's left wing?" for a hotel booking. Should return "not found in booking" rather than hallucinating.
 
