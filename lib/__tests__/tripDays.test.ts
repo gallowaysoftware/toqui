@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { create } from "@bufbuild/protobuf";
 import {
@@ -132,6 +133,30 @@ describe("tripDays", () => {
       "tea",
       "nap",
     ]);
+  });
+
+  // The server stores a day in the order this file expects (TestInClockOrder).
+  const cases: {
+    name: string;
+    items: {
+      title: string;
+      order: number | null;
+      start?: string;
+      zone?: string;
+      local?: string;
+    }[];
+    shown: string[];
+  }[] = JSON.parse(
+    readFileSync("backend/internal/trip/testdata/day_order.json", "utf8"),
+  );
+  it.each(cases)("orders a day as the server does: $name", (day) => {
+    const items = day.items.map((i) => ({
+      ...item(i.title, "activity", i.start, i.order ?? 0),
+      timezone: i.zone ?? "",
+      localStartTime: i.local ?? "",
+    }));
+    const { days } = tripDays(mexico, plan([{ dayNumber: 1, items }]));
+    expect(days[0].items.map((i) => i.id)).toEqual(day.shown);
   });
 
   it("marks a day with a flight as a travel day and drops the server's default summary", () => {

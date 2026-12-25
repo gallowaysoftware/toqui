@@ -172,7 +172,7 @@ func (d *planDraft) editItems(edits []ItemEdit) error {
 			retimed = append(retimed, it)
 		}
 	}
-	d.byClock(retimed)
+	d.settle(retimed, nil)
 	return nil
 }
 

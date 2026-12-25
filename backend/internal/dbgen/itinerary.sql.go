@@ -575,9 +575,12 @@ func (q *Queries) ListBookingItems(ctx context.Context, arg ListBookingItemsPara
 const listItineraryItemsByTrip = `-- name: ListItineraryItemsByTrip :many
 SELECT id, trip_id, day_number, order_in_day, type, title, description, location, start_time, end_time, metadata, created_at, estimated_cost_cents, cost_currency, booking_id, timezone, location_name, location_checked_at, booking_part, booking_date, local_start_time, local_end_time FROM itinerary_items
 WHERE trip_id = $1
-ORDER BY day_number, order_in_day, start_time, local_start_time, id
+ORDER BY day_number, COALESCE(order_in_day, 0), order_in_day, start_time, local_start_time, id
 `
 
+// An item with no position counts as at 0, after those that are: the app gets
+// both as 0 and sorts by it. NULLs last would have a plan edit, which numbers a
+// day in this order, send the first items of the day to its end.
 func (q *Queries) ListItineraryItemsByTrip(ctx context.Context, tripID uuid.UUID) ([]ItineraryItem, error) {
 	rows, err := q.db.Query(ctx, listItineraryItemsByTrip, tripID)
 	if err != nil {
