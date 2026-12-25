@@ -1,6 +1,7 @@
 package trip
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -103,9 +104,14 @@ func (s *Service) FollowBookings(
 	if err != nil {
 		return fmt.Errorf("lock trip: %w", err)
 	}
+	before, err := qtx.ListItineraryItemsByTrip(ctx, tripID)
+	if err != nil {
+		return fmt.Errorf("list itinerary: %w", err)
+	}
 	if err := change(ctx, qtx, tr); err != nil {
 		return err
 	}
+	var planShift int32
 	if DatesFollowBookings(tr) {
 		bookings, err := qtx.ListBookingTimesOfTrip(ctx, pgtype.UUID{Bytes: tripID, Valid: true})
 		if err != nil {
@@ -115,13 +121,13 @@ func (s *Service) FollowBookings(
 		if !counted {
 			err = clearDates(ctx, qtx, tr)
 		} else {
-			err = followDates(ctx, qtx, tr, first, last)
+			planShift, err = followDates(ctx, qtx, tr, first, last)
 		}
 		if err != nil {
 			return err
 		}
 	}
-	if err := numberDays(ctx, qtx, tr); err != nil {
+	if err := placeArrivals(ctx, qtx, tripID, before, planShift); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -130,43 +136,36 @@ func (s *Service) FollowBookings(
 	return nil
 }
 
-// numberDays numbers the items of each day 1..n, as a plan edit leaves them,
-// in the order they are shown in. A booked item at position 0, the mark of one
-// new to its day, goes after the last item that starts no later than it does,
-// or first.
-func numberDays(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
-	items, err := q.ListItineraryItemsByTrip(ctx, tr.ID)
+// placeArrivals gives a place on its day to each booked item that joined it
+// since before, the plan as this transaction found it: after the last item that
+// starts no later, or first. One that starts at another time than before goes
+// where the clock allows, no further than it must. Every other item keeps the
+// order it was shown in. Each day is then numbered 1..n, as a plan edit leaves
+// the days it touches; when no item came, went, changed days or start, nothing
+// is written. planShift is how far the plan's day numbers moved.
+func placeArrivals(ctx context.Context, q *dbgen.Queries, tripID uuid.UUID, before []dbgen.ItineraryItem, planShift int32) error {
+	items, err := q.ListItineraryItemsByTrip(ctx, tripID)
 	if err != nil {
 		return fmt.Errorf("list itinerary: %w", err)
 	}
-	days := make(map[int32][]dbgen.ItineraryItem)
-	var arrived []dbgen.ItineraryItem
-	for _, it := range items {
-		switch {
-		case it.DayNumber.Int32 < 1:
-		case it.BookingID.Valid && it.OrderInDay.Int32 == 0:
-			arrived = append(arrived, it)
-		default:
-			days[it.DayNumber.Int32] = append(days[it.DayNumber.Int32], it)
-		}
+	was := make(map[uuid.UUID]dbgen.ItineraryItem, len(before))
+	for _, it := range before {
+		was[it.ID] = it
 	}
-	for _, it := range arrived {
-		day, at := days[it.DayNumber.Int32], 0
-		for i, other := range day {
-			if startsBy(tr, other, it) {
-				at = i + 1
-			}
-		}
-		days[it.DayNumber.Int32] = slices.Insert(day, at, it)
+	if len(before) == len(items) && !slices.ContainsFunc(items, func(it dbgen.ItineraryItem) bool {
+		old, ok := was[it.ID]
+		return !ok || old.DayNumber != it.DayNumber || !sameStart(old, it)
+	}) {
+		return nil
 	}
-	params := dbgen.PlaceItineraryItemsParams{TripID: tr.ID}
-	for number, day := range days {
+	params := dbgen.PlaceItineraryItemsParams{TripID: tripID}
+	for number, day := range arrange(before, items, planShift) {
 		for i, it := range day {
 			if it.OrderInDay.Int32 == int32(i+1) {
 				continue
 			}
 			params.Ids = append(params.Ids, it.ID)
-			params.DayNumbers = append(params.DayNumbers, number)
+			params.DayNumbers = append(params.DayNumbers, int32(number))
 			params.Orders = append(params.Orders, int32(i+1))
 		}
 	}
@@ -179,14 +178,101 @@ func numberDays(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 	return nil
 }
 
-// startsBy reports whether other is known to start no later than it: by the
-// instant where both have one, else by the clock at the place.
-func startsBy(tr dbgen.Trip, other, it dbgen.ItineraryItem) bool {
-	if other.StartTime.Valid && it.StartTime.Valid {
-		return !other.StartTime.Time.After(it.StartTime.Time)
+func sameStart(a, b dbgen.ItineraryItem) bool {
+	return a.StartTime.Valid == b.StartTime.Valid && a.StartTime.Time.Equal(b.StartTime.Time) && a.Timezone == b.Timezone
+}
+
+// arrange is each day of items, from day 1, in the order placeArrivals gives it.
+func arrange(before, items []dbgen.ItineraryItem, planShift int32) map[int][]dbgen.ItineraryItem {
+	type place struct {
+		day, at int
+		row     dbgen.ItineraryItem
 	}
-	theirs, own := ItemTimes(tr, other).Start, ItemTimes(tr, it).Start
-	return theirs.Valid() && own.Valid() && theirs.Minute() <= own.Minute()
+	was := make(map[uuid.UUID]place, len(before))
+	had := byDay(before)
+	for day, held := range had {
+		for i, it := range InClockOrder(held) {
+			was[it.ID] = place{day, i, it}
+		}
+	}
+	days := byDay(items)
+	var rows []dbgen.ItineraryItem
+	var joined, retimed []uuid.UUID
+	for day, held := range days {
+		// Items that came to a day together, with nothing else on it, joined nothing.
+		from := was[held[0].ID].day
+		together := from >= 1 && !slices.ContainsFunc(held, func(it dbgen.ItineraryItem) bool { return was[it.ID].day != from })
+		same := together && len(held) == len(had[from])
+		for _, it := range held {
+			old := was[it.ID]
+			switch {
+			case it.BookingID.Valid && !together && (old.day < 1 || old.day+int(planShift) != day):
+				joined = append(joined, it.ID)
+			case old.day >= 1 && !sameStart(old.row, it):
+				retimed = append(retimed, it.ID)
+				same = false
+			}
+		}
+		if !same {
+			// Read again without an item that has a time, or with it at another,
+			// the day could be shown with the others in another order.
+			slices.SortStableFunc(held, func(a, b dbgen.ItineraryItem) int {
+				if was[a.ID].day < 1 || was[b.ID].day < 1 {
+					return cmp.Compare(was[b.ID].day, was[a.ID].day)
+				}
+				return cmp.Compare(was[a.ID].at, was[b.ID].at)
+			})
+		}
+		rows = append(rows, held...)
+	}
+
+	d := newPlanDraft(rows, 0, slices.Concat(joined, retimed)...)
+	var arriving, moved []*draftItem
+	for _, id := range joined {
+		it := d.byID[id]
+		d.take(it)
+		arriving = append(arriving, it)
+	}
+	for _, id := range retimed {
+		moved = append(moved, d.byID[id])
+	}
+	d.settle(moved, nil)
+	for _, it := range slices.Backward(arriving) {
+		if !startClock(it.row).Valid() {
+			d.days[it.day] = slices.Insert(d.days[it.day], 0, it)
+		}
+	}
+	for _, it := range arriving {
+		if !startClock(it.row).Valid() {
+			continue
+		}
+		at := 0
+		for i, other := range d.days[it.day] {
+			if startClock(other.row).Valid() && compareStarts(other.row, it.row) <= 0 {
+				at = i + 1
+			}
+		}
+		d.days[it.day] = slices.Insert(d.days[it.day], at, it)
+		// The app shows it before a planned item at the same time.
+		d.settle([]*draftItem{it}, nil)
+	}
+	for day := range d.touched {
+		days[day] = days[day][:0]
+		for _, it := range d.days[day] {
+			days[day] = append(days[day], it.row)
+		}
+	}
+	return days
+}
+
+func byDay(items []dbgen.ItineraryItem) map[int][]dbgen.ItineraryItem {
+	days := make(map[int][]dbgen.ItineraryItem)
+	for _, it := range items {
+		if day := int(it.DayNumber.Int32); day >= 1 {
+			days[day] = append(days[day], it)
+		}
+	}
+	return days
 }
 
 // clearDates takes back the dates of a trip none of whose bookings count any
@@ -208,40 +294,41 @@ func clearDates(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 
 // followDates gives the trip the dates its bookings span, first to last,
 // fitted to its plan (datesWithPlan), and puts every item on its day under
-// them. Bookings that span more than MaxFollowedDays move nothing.
-func followDates(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, first, last time.Time) error {
+// them. Bookings that span more than MaxFollowedDays move nothing. planShift is
+// how far the plan's day numbers moved.
+func followDates(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, first, last time.Time) (planShift int32, err error) {
 	if daysBetween(first, last) > MaxFollowedDays {
-		return nil
+		return 0, nil
 	}
 	plan, err := q.PlanDayBounds(ctx, tr.ID)
 	if err != nil {
-		return fmt.Errorf("read plan days: %w", err)
+		return 0, fmt.Errorf("read plan days: %w", err)
 	}
 	start, end, shift := datesWithPlan(tr, first, last, plan.FirstDay, plan.LastDay)
 	if sameDate(tr.StartDate, start) && sameDate(tr.EndDate, end) {
-		return nil
+		return 0, nil
 	}
 	if _, err := q.SetTripDatesFromBookings(ctx, dbgen.SetTripDatesFromBookingsParams{
 		ID:        tr.ID,
 		StartDate: pgtype.Date{Time: start, Valid: true},
 		EndDate:   pgtype.Date{Time: end, Valid: true},
 	}); err != nil {
-		return fmt.Errorf("set trip dates: %w", err)
+		return 0, fmt.Errorf("set trip dates: %w", err)
 	}
 	if sameDate(tr.StartDate, start) {
-		return nil
+		return 0, nil
 	}
 	if shift != 0 {
 		lowest, err := q.ShiftPlanDays(ctx, dbgen.ShiftPlanDaysParams{TripID: tr.ID, Days: shift})
 		if err != nil {
-			return fmt.Errorf("shift plan days: %w", err)
+			return 0, fmt.Errorf("shift plan days: %w", err)
 		}
 		if lowest < 1 {
 			// An item put on an earlier day since the plan was read.
-			return fmt.Errorf("shift plan days: an item would land on day %d", lowest)
+			return 0, fmt.Errorf("shift plan days: an item would land on day %d", lowest)
 		}
 	}
-	return redayBookedItems(ctx, q, tr, start, shift)
+	return shift, redayBookedItems(ctx, q, tr, start)
 }
 
 // datesWithPlan fits a trip's plan, the items no booking places, on days
@@ -282,10 +369,9 @@ func datesWithPlan(tr dbgen.Trip, first, last time.Time, firstDay, lastDay int32
 // the trip's new start: by its date each one that has it, and on the calendar
 // date it is shown on each one from before those were kept. A trip that had no
 // start showed it on none, and a start that moves further than any trip runs
-// was a wrong one: either leaves that item the day number it has. planShift is
-// how far the plan's day numbers have moved.
-func redayBookedItems(ctx context.Context, q *dbgen.Queries, before dbgen.Trip, start time.Time, planShift int32) error {
-	if err := q.RedayBookedItems(ctx, dbgen.RedayBookedItemsParams{TripID: before.ID, StartDate: &start, PlanShift: planShift}); err != nil {
+// was a wrong one: either leaves that item the day number it has.
+func redayBookedItems(ctx context.Context, q *dbgen.Queries, before dbgen.Trip, start time.Time) error {
+	if err := q.RedayBookedItems(ctx, dbgen.RedayBookedItemsParams{TripID: before.ID, StartDate: &start}); err != nil {
 		return fmt.Errorf("move booked items: %w", err)
 	}
 	if !before.StartDate.Valid {
@@ -295,7 +381,7 @@ func redayBookedItems(ctx context.Context, q *dbgen.Queries, before dbgen.Trip, 
 	if max(earlier, -earlier) > MaxFollowedDays {
 		return nil
 	}
-	if err := q.KeepUnplacedItems(ctx, dbgen.KeepUnplacedItemsParams{TripID: before.ID, Days: earlier, PlanShift: planShift}); err != nil {
+	if err := q.KeepUnplacedItems(ctx, dbgen.KeepUnplacedItemsParams{TripID: before.ID, Days: earlier}); err != nil {
 		return fmt.Errorf("move items of bookings with no date kept: %w", err)
 	}
 	return nil
@@ -327,10 +413,14 @@ func (s *Service) updateStartDate(ctx context.Context, params dbgen.UpdateTripPa
 		return nil, fmt.Errorf("update trip: %w", err)
 	}
 	if !sameDate(before.StartDate, updated.StartDate.Time) {
-		if err := redayBookedItems(ctx, qtx, before, updated.StartDate.Time, 0); err != nil {
+		plan, err := qtx.ListItineraryItemsByTrip(ctx, params.ID)
+		if err != nil {
+			return nil, fmt.Errorf("list itinerary: %w", err)
+		}
+		if err := redayBookedItems(ctx, qtx, before, updated.StartDate.Time); err != nil {
 			return nil, err
 		}
-		if err := numberDays(ctx, qtx, updated); err != nil {
+		if err := placeArrivals(ctx, qtx, params.ID, plan, 0); err != nil {
 			return nil, err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	toquiv1 "github.com/gallowaysoftware/toqui/backend/gen/toqui/v1"
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
@@ -805,6 +807,87 @@ func TestPlanEdit_OnATripThatFollowsItsBookings(t *testing.T) {
 	moveBooked("Market", 6, 3)
 	book(activity("Market", "2027-03-17T09:00:00"))
 	e.wantStored("a date corrected to the day the item was moved to", "0: Idea@7 | 1: Motel | 2: Resort | 4: Show Cruise | 5: Gala Lunch | 6: Hike Museum Market | 11: Late Early")
+}
+
+// Position 0 is where a booked item is made, and where many still are. A mail
+// about one booking must not take the others for new.
+func TestPlanEdit_ABookingWriteLeavesTheOtherItemsAsTheyAreShown(t *testing.T) {
+	e := newPlanEnv(t, 0, "4: E C Tour D B | 8: Boat Pass")
+	env := &TestEnv{Pool: e.pool}
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, sql, e.trip.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	book := func(title, start string) {
+		t.Helper()
+		pasteBooking(t, env, e.owner.ID, e.trip.ID, fmt.Sprintf(`{"type":"activity","confirmation_code":%q,"provider":"Marina","title":%q,"start_time":%q,"timezone":"America/Cancun"}`, "C-"+title, title, start))
+	}
+	book("Cruise", "2027-03-13T10:00:00")
+	for _, name := range []string{"Tour", "Boat", "Pass"} {
+		e.bookItem(name)
+	}
+	// Without a time those bookings say nothing of the trip's dates.
+	exec(`UPDATE bookings SET start_time = NULL WHERE trip_id = $1 AND confirmation_code LIKE 'BK%'`)
+	exec(`UPDATE itinerary_items SET order_in_day = CASE title WHEN 'B' THEN 4 WHEN 'E' THEN NULL WHEN 'Boat' THEN 1 ELSE 0 END,
+		local_start_time = CASE title WHEN 'D' THEN '14:00'::time WHEN 'B' THEN '15:00'::time END,
+		start_time = CASE title WHEN 'Boat' THEN '2027-03-20T15:00:00Z'::timestamptz END WHERE trip_id = $1 AND day_number > 1`)
+	day := func(number int32) (shown string, stored []pgtype.Int4) {
+		t.Helper()
+		items, err := e.tripSvc.GetItinerary(ctx, e.trip.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		items = slices.DeleteFunc(items, func(it dbgen.ItineraryItem) bool { return it.DayNumber.Int32 != number })
+		var names []string
+		for _, it := range trip.InClockOrder(items) {
+			names = append(names, it.Title.String)
+			stored = append(stored, it.OrderInDay)
+		}
+		return strings.Join(names, " "), stored
+	}
+	want := func(what string, number int32, order string) {
+		t.Helper()
+		if got, _ := day(number); got != order {
+			t.Errorf("%s: day %d is shown as %q, want %q", what, number, got, order)
+		}
+	}
+	shown, stored := day(4)
+
+	book("Cruise", "2027-03-13T10:00:00")
+	if got, now := day(4); got != shown || !slices.Equal(now, stored) {
+		t.Errorf("a mail that changes no item: %q at %v, was %q at %v", got, now, shown, stored)
+	}
+	book("Show", "2027-03-14T20:00:00")
+	want("a booking on another day", 4, shown)
+
+	// The plan's numbers move with the start, and the show joins day 5.
+	exec(`UPDATE itinerary_items SET booking_date = '2027-03-16' WHERE trip_id = $1 AND title = 'Show'`)
+	book("Cruise", "2027-03-12T10:00:00")
+	withShow := strings.Replace(shown, "B", "B Show", 1)
+	want("a start moved by a booking", 5, withShow)
+	want("a start moved by a booking", 9, "Pass Boat")
+
+	// The plan keeps its numbers, and what is booked keeps its date.
+	start := time.Date(2027, 3, 11, 0, 0, 0, 0, time.UTC)
+	if _, err := e.tripSvc.Update(ctx, e.owner.ID, e.trip.ID, "", "", "", &start, nil, nil, "", "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	rest := strings.Join(slices.DeleteFunc(strings.Fields(shown), func(name string) bool { return name == "Tour" }), " ")
+	want("a start moved by hand", 5, rest)
+	want("a start moved by hand", 10, "Pass Boat")
+
+	book("Dive", "2027-03-15T14:30:00")
+	want("a booking on that day", 5, strings.Replace(rest, "D", "D Dive", 1))
+	book("Dive", "2027-03-15T13:00:00")
+	want("that booking at another time", 5, strings.Replace(rest, "D", "Dive D", 1))
+	deleteBooking(t, env, e.owner.ID, bookingID(t, env, e.trip.ID, "C-Dive"))
+	want("that booking deleted", 5, rest)
+	if _, left := day(5); slices.ContainsFunc(left, func(at pgtype.Int4) bool { return at.Int32 > int32(len(left)) }) {
+		t.Errorf("that booking deleted: day 5 is stored at %v, want 1 to %d", left, len(left))
+	}
 }
 
 // A write that reaches fewer rows than the change worked out means the plan

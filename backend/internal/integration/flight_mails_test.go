@@ -1332,7 +1332,7 @@ func TestBookingItemStatements_ReachOnlyTheItemsTheyAreGiven(t *testing.T) {
 		t.Errorf("dropped: %s, want %s", got, want)
 	}
 	reset(nil)
-	if err := queries.KeepUnplacedItems(ctx, dbgen.KeepUnplacedItemsParams{TripID: tripID, Days: 2, PlanShift: 0}); err != nil {
+	if err := queries.KeepUnplacedItems(ctx, dbgen.KeepUnplacedItemsParams{TripID: tripID, Days: 2}); err != nil {
 		t.Fatalf("keep: %v", err)
 	}
 	if got, want := items(), "changed - 7, elsewhere - 5, kept - 7"; got != want {

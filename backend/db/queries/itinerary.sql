@@ -118,25 +118,20 @@ SELECT COALESCE(MIN(day_number), 1)::int AS lowest_day FROM moved;
 -- name: RedayBookedItems :exec
 -- A date before the trip starts has no day of its own, nor has any date on a
 -- trip with no start (a NULL start_date): day 1, as trip.DayNumber.
--- plan_shift is how far the plan's day numbers moved: an item that moved
--- otherwise joins other items, and position 0 has trip.numberDays place it.
+-- trip.placeArrivals places what it moves.
 -- No access check of its own: only under a lock on the trip.
 UPDATE itinerary_items
-SET day_number = GREATEST(1, booking_date - sqlc.arg(start_date)::date + 1),
-    order_in_day = CASE WHEN GREATEST(1, booking_date - sqlc.arg(start_date)::date + 1) = day_number + sqlc.arg(plan_shift)::int
-                        THEN order_in_day ELSE 0 END
+SET day_number = GREATEST(1, booking_date - sqlc.arg(start_date)::date + 1)
 WHERE trip_id = sqlc.arg(trip_id)
   AND booking_id IS NOT NULL AND booking_date IS NOT NULL;
 
 -- name: KeepUnplacedItems :exec
 -- An item of a booking from before its part and date were kept: the trip's
 -- start moves days earlier and it keeps the calendar date it is shown on, or
--- day 1 if that is now before the start. plan_shift as in RedayBookedItems.
+-- day 1 if that is now before the start. trip.placeArrivals places it.
 -- No access check of its own: only under a lock on the trip.
 UPDATE itinerary_items
-SET day_number = GREATEST(1, day_number + sqlc.arg(days)::int),
-    order_in_day = CASE WHEN GREATEST(1, day_number + sqlc.arg(days)::int) = day_number + sqlc.arg(plan_shift)::int
-                        THEN order_in_day ELSE 0 END
+SET day_number = GREATEST(1, day_number + sqlc.arg(days)::int)
 WHERE trip_id = sqlc.arg(trip_id) AND day_number >= 1
   AND booking_id IS NOT NULL AND booking_part IS NULL AND booking_date IS NULL;
 
@@ -159,10 +154,7 @@ SET booking_part = sqlc.arg(booking_part),
     timezone = sqlc.narg(timezone),
     booking_date = sqlc.narg(booking_date),
     day_number = CASE WHEN i.booking_date IS DISTINCT FROM sqlc.narg(booking_date)::date
-                      THEN sqlc.arg(day_number)::int ELSE i.day_number END,
-    order_in_day = CASE WHEN i.booking_date IS DISTINCT FROM sqlc.narg(booking_date)::date
-                             AND i.day_number IS DISTINCT FROM sqlc.arg(day_number)::int
-                        THEN 0 ELSE i.order_in_day END
+                      THEN sqlc.arg(day_number)::int ELSE i.day_number END
 WHERE i.id = sqlc.arg(id);
 
 -- name: ReleaseBookingItems :exec

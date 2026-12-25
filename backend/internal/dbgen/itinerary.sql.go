@@ -495,25 +495,22 @@ func (q *Queries) GetItineraryItemByID(ctx context.Context, arg GetItineraryItem
 
 const keepUnplacedItems = `-- name: KeepUnplacedItems :exec
 UPDATE itinerary_items
-SET day_number = GREATEST(1, day_number + $1::int),
-    order_in_day = CASE WHEN GREATEST(1, day_number + $1::int) = day_number + $2::int
-                        THEN order_in_day ELSE 0 END
-WHERE trip_id = $3 AND day_number >= 1
+SET day_number = GREATEST(1, day_number + $1::int)
+WHERE trip_id = $2 AND day_number >= 1
   AND booking_id IS NOT NULL AND booking_part IS NULL AND booking_date IS NULL
 `
 
 type KeepUnplacedItemsParams struct {
-	Days      int32     `json:"days"`
-	PlanShift int32     `json:"plan_shift"`
-	TripID    uuid.UUID `json:"trip_id"`
+	Days   int32     `json:"days"`
+	TripID uuid.UUID `json:"trip_id"`
 }
 
 // An item of a booking from before its part and date were kept: the trip's
 // start moves days earlier and it keeps the calendar date it is shown on, or
-// day 1 if that is now before the start. plan_shift as in RedayBookedItems.
+// day 1 if that is now before the start. trip.placeArrivals places it.
 // No access check of its own: only under a lock on the trip.
 func (q *Queries) KeepUnplacedItems(ctx context.Context, arg KeepUnplacedItemsParams) error {
-	_, err := q.db.Exec(ctx, keepUnplacedItems, arg.Days, arg.PlanShift, arg.TripID)
+	_, err := q.db.Exec(ctx, keepUnplacedItems, arg.Days, arg.TripID)
 	return err
 }
 
@@ -677,26 +674,22 @@ func (q *Queries) PlanDayBounds(ctx context.Context, tripID uuid.UUID) (PlanDayB
 
 const redayBookedItems = `-- name: RedayBookedItems :exec
 UPDATE itinerary_items
-SET day_number = GREATEST(1, booking_date - $1::date + 1),
-    order_in_day = CASE WHEN GREATEST(1, booking_date - $1::date + 1) = day_number + $2::int
-                        THEN order_in_day ELSE 0 END
-WHERE trip_id = $3
+SET day_number = GREATEST(1, booking_date - $1::date + 1)
+WHERE trip_id = $2
   AND booking_id IS NOT NULL AND booking_date IS NOT NULL
 `
 
 type RedayBookedItemsParams struct {
 	StartDate *time.Time `json:"start_date"`
-	PlanShift int32      `json:"plan_shift"`
 	TripID    uuid.UUID  `json:"trip_id"`
 }
 
 // A date before the trip starts has no day of its own, nor has any date on a
 // trip with no start (a NULL start_date): day 1, as trip.DayNumber.
-// plan_shift is how far the plan's day numbers moved: an item that moved
-// otherwise joins other items, and position 0 has trip.numberDays place it.
+// trip.placeArrivals places what it moves.
 // No access check of its own: only under a lock on the trip.
 func (q *Queries) RedayBookedItems(ctx context.Context, arg RedayBookedItemsParams) error {
-	_, err := q.db.Exec(ctx, redayBookedItems, arg.StartDate, arg.PlanShift, arg.TripID)
+	_, err := q.db.Exec(ctx, redayBookedItems, arg.StartDate, arg.TripID)
 	return err
 }
 
@@ -825,10 +818,7 @@ SET booking_part = $1,
     timezone = $5,
     booking_date = $6,
     day_number = CASE WHEN i.booking_date IS DISTINCT FROM $6::date
-                      THEN $7::int ELSE i.day_number END,
-    order_in_day = CASE WHEN i.booking_date IS DISTINCT FROM $6::date
-                             AND i.day_number IS DISTINCT FROM $7::int
-                        THEN 0 ELSE i.order_in_day END
+                      THEN $7::int ELSE i.day_number END
 WHERE i.id = $8
 `
 
