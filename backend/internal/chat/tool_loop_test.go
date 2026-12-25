@@ -246,7 +246,7 @@ func runLoopInto(t *testing.T, ctx context.Context, mode string, spent time.Dura
 	outCh := make(chan StreamEvent, 1024)
 	start := time.Now()
 	turnCtx, endTurn := turnContext(ctx, start.Add(svc.limits.turn-spent))
-	returned, whole := svc.processEventsWithToolLoop(ctx, turnCtx, req, outCh, extraTools, uuid.New(), "trip", "session", nil, nil)
+	returned, whole := svc.processEventsWithToolLoop(ctx, turnCtx, req, outCh, extraTools, uuid.New(), "trip", "session", nil, nil, nil)
 	took := time.Since(start)
 	synctest.Wait()
 	abandoned := provider.cancelled

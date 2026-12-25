@@ -47,6 +47,18 @@ func (e *NothingToMoveError) Error() string {
 	return fmt.Sprintf("nothing to move on the %d days from day %d", e.Count, e.FromDay)
 }
 
+// DaysHeldError is returned for a DisplacedAsk move of whole days onto count
+// days from Day that hold Items items it would neither move nor leave alone
+// because they are booked. Journeys is what a swap would ask as well.
+type DaysHeldError struct {
+	FromDay, Day, Count, Items int
+	Journeys                   *JourneyNeededError
+}
+
+func (e *DaysHeldError) Error() string {
+	return fmt.Sprintf("the %d days from day %d hold %d items", e.Count, e.Day, e.Items)
+}
+
 // DayOutOfRangeError is a day the trip does not have. LastDay is the trip's
 // final day, or 0 when the trip has no known length and the day is simply
 // not a day number. SentBack is set when it is where a swap would have put
@@ -98,11 +110,26 @@ type PlanEdit struct {
 	// ByClock are the items with a time that are where their time puts them
 	// and not where the change asked.
 	ByClock []dbgen.ItineraryItem
+	// Between are the journeys a swap kept where its two runs of days meet
+	// (linksAt). Each is in Moved or Unchanged as well.
+	Between []dbgen.ItineraryItem
+	// LinkDay is set when nobody said that the one in Between belongs there: the
+	// day it would have gone to with the rest of its own.
+	LinkDay int
+	// TripEnds are the journeys that opened or closed the plan and that a swap
+	// carried off with their days. Each is in Moved as well.
+	TripEnds []TripEndJourney
 	// Days are the days whose items the change touched, ascending. 0 is the
 	// unscheduled.
 	Days []int
 	// Plan is every item the trip has now, by day and position.
 	Plan []dbgen.ItineraryItem
+}
+
+type TripEndJourney struct {
+	Item dbgen.ItineraryItem
+	// Closed is false for one that opened the plan.
+	Closed bool
 }
 
 type MovedItem struct {
@@ -113,9 +140,9 @@ type MovedItem struct {
 // MoveItineraryItems puts the named items on targetDay, which is 1 or more,
 // in the order given: from targetPos when it is 1 or more, otherwise after
 // what the day holds; a position past the end is the end. An item with a time
-// goes no further than the clock lets it (settle). With DisplacedRemove, what the day held besides them is deleted,
-// except items that belong to a booking, which are returned in
-// PlanEdit.Booked. Every day it touches is renumbered 1..n. Only items of
+// goes no further than the clock lets it (settle). With DisplacedRemove, what
+// the day held besides them is deleted, except items that belong to a booking,
+// which are returned in PlanEdit.Booked. Every day it touches is renumbered 1..n. Only items of
 // tripID are moved; the caller must be the trip's owner or an accepted editor.
 func (s *Service) MoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, targetDay, targetPos int, displaced Displaced) (*PlanEdit, error) {
 	return s.editPlan(ctx, userID, tripID, func(d *planDraft) error {
@@ -156,13 +183,14 @@ func (s *Service) MoveItineraryItem(ctx context.Context, userID, tripID, itemID 
 // Displaced is what a move does with the items its destination already
 // holds: they stay and what arrives goes after them, they swap back to the
 // days the run left (see SwappedDays; only a move of whole days can), or they
-// are deleted.
+// are deleted. DisplacedAsk, for whole days too, is a caller that did not say.
 type Displaced int
 
 const (
 	DisplacedStay Displaced = iota
 	DisplacedSwap
 	DisplacedRemove
+	DisplacedAsk
 )
 
 // MoveItineraryDays moves what is on count days starting at fromDay to the
@@ -172,10 +200,13 @@ const (
 // neither moved nor removed, and are returned in PlanEdit.Booked. On a dated
 // trip nothing is put on a day past the last one, by a swap's way back either;
 // a day past it can be moved from while it holds something. A swap or a
-// removal with nothing to move is refused with a NothingToMoveError.
-func (s *Service) MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced Displaced) (*PlanEdit, error) {
+// removal with nothing to move is refused with a NothingToMoveError, and with
+// DisplacedAsk a move onto unbooked items with a DaysHeldError. between is
+// the answer to a JourneyNeededError, which a swap is refused with when it is
+// not clear which journey goes between its two runs; otherwise it is ignored.
+func (s *Service) MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced Displaced, between JourneysBetween) (*PlanEdit, error) {
 	return s.editPlan(ctx, userID, tripID, func(d *planDraft) error {
-		return d.moveDays(fromDay, toDay, count, displaced)
+		return d.moveDays(fromDay, toDay, count, displaced, between)
 	})
 }
 
@@ -309,7 +340,13 @@ func (e *PlanEdit) readBack(stored []dbgen.ItineraryItem) {
 			e.Edited[i].Item = row
 		}
 	}
+	for i := range e.TripEnds {
+		if row, ok := byID[e.TripEnds[i].Item.ID]; ok {
+			e.TripEnds[i].Item = row
+		}
+	}
 	now(e.Unchanged)
+	now(e.Between)
 	now(e.Booked)
 	now(e.Kept)
 	now(e.ByClock)
@@ -331,6 +368,10 @@ type planDraft struct {
 	kept    []*draftItem
 	clocked []*draftItem
 	edited  []itemEditing
+	between []*keptJourney
+	linkDay int
+	opened  []*draftItem
+	closed  []*draftItem
 }
 
 type draftItem struct {
@@ -554,7 +595,7 @@ func SwappedDays(from, to, count int) (first, last, shift int) {
 	}
 }
 
-func (d *planDraft) moveDays(from, to, count int, displaced Displaced) error {
+func (d *planDraft) moveDays(from, to, count int, displaced Displaced, between JourneysBetween) error {
 	// A count is whatever the caller sent; the cap keeps the sums below in range.
 	count = min(max(count, 1), math.MaxInt32)
 	if to < 1 {
@@ -596,7 +637,23 @@ func (d *planDraft) moveDays(from, to, count int, displaced Displaced) error {
 	if err := collect(from, from+count-1, to-from); err != nil {
 		return err
 	}
-	if displaced != DisplacedStay && len(leaving) == 0 {
+	if displaced == DisplacedAsk && len(leaving) > 0 {
+		held := 0
+		for day, items := range d.days {
+			for _, it := range items {
+				if day >= to && day <= to+count-1 && !moving[it] && !it.row.BookingID.Valid {
+					held++
+				}
+			}
+		}
+		if held > 0 {
+			problem := &DaysHeldError{FromDay: from, Day: to, Count: count, Items: held}
+			_, _, _, err := d.linksAt(from, to, count, between)
+			errors.As(err, &problem.Journeys)
+			return problem
+		}
+	}
+	if (displaced == DisplacedSwap || displaced == DisplacedRemove) && len(leaving) == 0 {
 		return &NothingToMoveError{FromDay: from, Count: count, Booked: draftRows(d.booked), Plan: d.plan()}
 	}
 	if displaced == DisplacedSwap {
@@ -627,8 +684,26 @@ func (d *planDraft) moveDays(from, to, count int, displaced Displaced) error {
 		it.removed = true
 	}
 	d.named = append(d.named, going...)
+	guessed := false
+	if displaced == DisplacedSwap {
+		closing, opening, alone, err := d.linksAt(from, to, count, between)
+		if err != nil {
+			return err
+		}
+		guessed = alone
+		d.between = d.keepBetween(from, to, count, closing, opening)
+		d.opened, d.closed = d.journeysAtTripEnds(func(it *draftItem) bool {
+			return moving[it] && !slices.ContainsFunc(d.between, func(k *keptJourney) bool { return k.it == it })
+		})
+	}
 	var landed []*draftItem
 	for _, l := range leaving {
+		if i := slices.IndexFunc(d.between, func(k *keptJourney) bool { return k.it == l.it }); i >= 0 {
+			if guessed {
+				d.linkDay = l.to
+			}
+			l.to = d.between[i].day
+		}
 		d.take(l.it)
 		l.it.day = l.to
 		d.days[l.to] = append(d.days[l.to], l.it)
@@ -636,7 +711,31 @@ func (d *planDraft) moveDays(from, to, count int, displaced Displaced) error {
 		landed = append(landed, l.it)
 	}
 	d.named = append(d.named, landed...)
-	d.settle(landed, nil)
+	var keeping []*draftItem
+	for _, k := range d.between {
+		d.take(k.it)
+		keeping = append(keeping, k.it)
+	}
+	// The rest first: a journey with a time goes among them by the clock, and
+	// they do not move for it.
+	d.settle(slices.DeleteFunc(landed, func(it *draftItem) bool { return slices.Contains(keeping, it) }), nil)
+	for i, k := range d.between {
+		held := d.days[k.day]
+		at := len(held)
+		if !k.last {
+			at = 0
+			for booked := k.ahead; booked > 0 && at < len(held); at++ {
+				if held[at].row.BookingID.Valid {
+					booked--
+				}
+			}
+			if i > 0 && !d.between[i-1].last {
+				at = max(at, 1+slices.Index(held, d.between[i-1].it))
+			}
+		}
+		d.days[k.day] = slices.Insert(held, at, k.it)
+	}
+	d.settle(keeping, nil)
 	return nil
 }
 
@@ -730,6 +829,16 @@ func (d *planDraft) finish() (edit *PlanEdit, placed []dbgen.ItineraryItem) {
 		} else {
 			edit.Unchanged = append(edit.Unchanged, e.it.row)
 		}
+	}
+	edit.LinkDay = d.linkDay
+	for _, k := range d.between {
+		edit.Between = append(edit.Between, k.it.row)
+	}
+	for _, it := range d.opened {
+		edit.TripEnds = append(edit.TripEnds, TripEndJourney{Item: it.row})
+	}
+	for _, it := range d.closed {
+		edit.TripEnds = append(edit.TripEnds, TripEndJourney{Item: it.row, Closed: true})
 	}
 	edit.Booked = draftRows(d.booked)
 	edit.Kept = draftRows(d.kept)

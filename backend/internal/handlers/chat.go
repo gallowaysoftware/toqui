@@ -410,6 +410,9 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 		// ownership-vs-editor gating rules (#263).
 		if mode == "planning" || mode == "companion" {
 			if tripID, err := uuid.Parse(req.Msg.TripId); err == nil {
+				params.CurrentPlan = func(ctx context.Context) (chat.PlanSnapshot, error) {
+					return h.planSnapshot(ctx, userID, tripID)
+				}
 				onItineraryCreated := func(items []dbgen.ItineraryItem) {
 					mu.Lock()
 					itineraryItems = append(itineraryItems, items...)
@@ -757,6 +760,13 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 		}
 	}
 
+	if why := chat.HoldFor(userMessage); why != chat.HoldNothing {
+		held := &questionHold{}
+		for i, tool := range planTools {
+			planTools[i] = &planQuestionGate{inner: tool, why: why, hold: held, tripSvc: h.tripSvc, tripID: tripID, userID: userID}
+		}
+	}
+
 	if isOwner || isEditor {
 		out = append(out, planTools...)
 	}
@@ -1013,7 +1023,7 @@ func planEditingHead(listed bool) string {
 	return "\n\nCHANGING WHAT IS ON THE PLAN: nothing is on the plan yet. Every item you add gets a ref, which the tool's answer shows in square brackets in front of it."
 }
 
-const planEditingContext = " To remove items call delete_itinerary_items with their refs, or with days to clear whole days. To move anything call move_itinerary_items: with items for single items, or with from_day for everything on a day or a run of days, in one call however many items that is. For \"put X after Y\" or \"X before Y\" send one call with X in items and after or before set to the ref of Y. Its existing argument says what happens to what the destination day already holds: it stays unless the traveler asks otherwise, it swaps back when they ask to swap or flip days (one call does both ways), and it is removed when they ask to drop or replace what was there. To change anything else about an item, its time of day, title, description, place, type or cost, call edit_itinerary_items with its ref and only what changes. NEVER delete and re-create an item to move or change it. What is only in your reply is not on the plan: when you settle a detail of an item that is there, such as which cafe it is, save it with edit_itinerary_items before you say it is saved. An item's time is its start_time, not words in its title; give one only when the traveler gave it or it really is fixed, and never make times up to fill a day. What a booking says of an item marked (booked) cannot be changed here. Each of these tools answers with plan_now, the days it touched as they are stored afterwards: when you tell the traveler what changed, say what plan_now shows and nothing else. Refs are for tool calls only; never show a ref to the traveler."
+const planEditingContext = " To remove items call delete_itinerary_items with their refs, or with days to clear whole days. To move anything call move_itinerary_items: with items for single items, or with from_day for everything on a day or a run of days, in one call however many items that is. For \"put X after Y\" or \"X before Y\" send one call with X in items and after or before set to the ref of Y. Its existing argument says what happens to what the destination day already holds, and with from_day it must be given when there is anything: it stays unless the traveler asks otherwise, it swaps back when they ask to swap or flip days (one call does both ways), and it is removed when they ask to drop or replace what was there. To change anything else about an item, its time of day, title, description, place, type or cost, call edit_itinerary_items with its ref and only what changes. NEVER delete and re-create an item to move or change it. Asked to cut down, clear or rearrange a day that has nothing planned, change nothing: say the day is empty and ask which day they mean. What is only in your reply is not on the plan: when you settle a detail of an item that is there, such as which cafe it is, save it with edit_itinerary_items before you say it is saved. An item's time is its start_time, not words in its title; give one only when the traveler gave it or it really is fixed, and never make times up to fill a day. What a booking says of an item marked (booked) cannot be changed here. Each of these tools answers with plan_now, the days it touched as they are stored afterwards: when you tell the traveler what changed, say what plan_now shows and nothing else. Refs are for tool calls only; never show a ref to the traveler."
 
 // planCurrent heads the itinerary listing. A long conversation holds older
 // states of the plan, in its replies and tool results, and the plan is also
@@ -1025,8 +1035,10 @@ const planCurrent = "This is the plan as it is stored right now. It overrides an
 const maxContextItems = 60
 
 // withRefs puts each item's ref in front of it, for someone who is given the
-// tools that take one.
-func planListing(items []dbgen.ItineraryItem, start *time.Time, withRefs bool) string {
+// tools that take one. lastDay is the trip's final day, or 0 when not known.
+// Days with nothing planned are listed too: asked to cut down a day that was
+// simply missing from the list, the model removed items from another.
+func planListing(items []dbgen.ItineraryItem, start *time.Time, lastDay int, withRefs bool) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "\nExisting itinerary (%d items). %s", len(items), planCurrent)
 	if withRefs {
@@ -1048,14 +1060,25 @@ func planListing(items []dbgen.ItineraryItem, start *time.Time, withRefs bool) s
 	for _, d := range days {
 		ordered = append(ordered, planDayItems(items, d)...)
 	}
+	reached := 0 // the last numbered day written
+	emptyUpTo := func(day int) {
+		if day > reached {
+			fmt.Fprintf(&sb, "  %s: nothing planned\n", emptyDaysLabel(reached+1, day, start))
+			reached = day
+		}
+	}
 	shown, day, position := 0, -1, 0
 	for _, item := range ordered {
 		if shown == maxContextItems {
 			fmt.Fprintf(&sb, "  ... (%d more items not shown)\n", len(items)-shown)
-			break
+			return sb.String()
 		}
 		if d := planItemDay(item); d != day || shown == 0 {
 			day, position = d, 0
+			if day > 0 {
+				emptyUpTo(day - 1)
+				reached = day
+			}
 			switch {
 			case day > 0 && start != nil:
 				fmt.Fprintf(&sb, "  Day %d (%s):\n", day, tripDayLabel(*start, day))
@@ -1075,7 +1098,37 @@ func planListing(items []dbgen.ItineraryItem, start *time.Time, withRefs bool) s
 		}
 		fmt.Fprintf(&sb, "    %d. %s\n", position, label)
 	}
+	emptyUpTo(lastDay)
 	return sb.String()
+}
+
+func emptyDaysLabel(first, last int, start *time.Time) string {
+	label := daySpan(first, last)
+	if start == nil {
+		return label
+	}
+	if first == last {
+		return fmt.Sprintf("%s (%s)", label, tripDayLabel(*start, first))
+	}
+	return fmt.Sprintf("%s (%s to %s)", label, tripDayLabel(*start, first), tripDayLabel(*start, last))
+}
+
+// planSnapshot is the plan as the chat loop hands it to the model during a
+// turn. Access is checked again: it can end while the turn runs.
+func (h *ChatHandler) planSnapshot(ctx context.Context, userID, tripID uuid.UUID) (chat.PlanSnapshot, error) {
+	t, role, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer)
+	if err != nil {
+		return chat.PlanSnapshot{}, err
+	}
+	items, err := h.tripSvc.GetItinerary(ctx, tripID)
+	if err != nil {
+		return chat.PlanSnapshot{}, err
+	}
+	plan := chat.PlanSnapshot{Listing: planListing(items, dateOrNil(t.StartDate), trip.LastDay(*t), role != trip.RoleViewer)}
+	for _, it := range items {
+		plan.Titles = append(plan.Titles, planTitle(it))
+	}
+	return plan, nil
 }
 
 // buildTripContext returns system prompt context for planning/companion mode:
@@ -1157,7 +1210,7 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	}
 
 	if len(itineraryItems) > 0 {
-		sb.WriteString(planListing(itineraryItems, start, !readOnly))
+		sb.WriteString(planListing(itineraryItems, start, tripDays(start, end), !readOnly))
 	}
 
 	// Bookings summary (rich detail so AI can answer questions about bookings)

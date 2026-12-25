@@ -267,7 +267,7 @@ func TestPlan_ShowsADayInTheOrderOfTheClock(t *testing.T) {
 	for i := range plan {
 		plan[i].OrderInDay = pgtype.Int4{Int32: int32(i + 1), Valid: true}
 	}
-	if got := planListing(plan, nil, false); !strings.Contains(got, "1. Tea (15:00)\n    2. Stroll\n    3. Dinner (19:00)") {
+	if got := planListing(plan, nil, 0, false); !strings.Contains(got, "1. Tea (15:00)\n    2. Stroll\n    3. Dinner (19:00)") {
 		t.Errorf("listing = %s", got)
 	}
 	result := planEditResult(&trip.PlanEdit{Plan: plan, Days: []int{2}, Moved: []trip.MovedItem{{Item: plan[0], FromDay: 1}}}, false)

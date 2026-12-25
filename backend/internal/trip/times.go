@@ -2,7 +2,6 @@ package trip
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"slices"
 	"time"
@@ -112,23 +111,6 @@ func InClockOrder(day []dbgen.ItineraryItem) []dbgen.ItineraryItem {
 		}
 	}
 	return out
-}
-
-// PlaceByClock settles items just created: those with a time go where it falls
-// among the timed items of their day, and each day they joined is stored in the
-// order the app shows.
-func (s *Service) PlaceByClock(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID) (*PlanEdit, error) {
-	return s.editPlan(ctx, userID, tripID, func(d *planDraft) error {
-		items, err := d.find(itemIDs)
-		if err != nil {
-			return err
-		}
-		for _, it := range items {
-			d.touched[it.day] = true
-		}
-		d.settle(items, nil)
-		return nil
-	}, itemIDs...)
 }
 
 // settle moves each of items that has a time and is where the app would not
