@@ -173,7 +173,7 @@ func TestMove_ATimedItemLandsByItsClockWhateverPositionIsGiven(t *testing.T) {
 	}
 
 	f = planOf(t, 0, "1: Tea Walk | 2: Lunch Shop Dinner Bar").timed(times)
-	if err := f.draft.moveDays(1, 2, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(1, 2, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ = finished(f.draft)

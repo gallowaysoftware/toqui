@@ -474,7 +474,7 @@ func TestChat_KeepsTheShownOrderOfADayStoredWithoutOne(t *testing.T) {
 			"an item moved next to another": {tool: "move_itinerary_items", args: func(e *planEnv) string {
 				return fmt.Sprintf(`{"items":[%q],"after":%q}`, e.ref("Walk"), e.ref(tc.Shown[len(tc.Shown)-1]))
 			}},
-			"the whole day moved": {tool: "move_itinerary_items", args: func(*planEnv) string { return `{"from_day":3,"to_day":4}` },
+			"the whole day moved": {tool: "move_itinerary_items", args: func(*planEnv) string { return `{"from_day":3,"to_day":4,"existing":"keep"}` },
 				named: func(it dbgen.ItineraryItem) bool {
 					return !it.BookingID.Valid && !strings.HasSuffix(it.Title.String, "2")
 				}},

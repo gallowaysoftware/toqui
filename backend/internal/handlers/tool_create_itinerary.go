@@ -476,7 +476,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	for i, c := range created {
 		entry := map[string]any{
 			"ref":   refs[c.item.ID],
-			"title": c.item.Title.String,
+			"title": planTitle(c.item),
 		}
 		if c.item.DayNumber.Valid {
 			entry["day_number"] = c.item.DayNumber.Int32
@@ -532,7 +532,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	if chosenCreated > 0 {
 		result["day_chosen_by_tool_count"] = chosenCreated
-		msg += fmt.Sprintf(" %d of the added items came with no day_number, so the tool put them on %s. Tell the user which day they are on, and that they can ask to move them.", chosenCreated, describeDays(chosenAdded))
+		msg += fmt.Sprintf(" %d of the added items came with no day_number, so the tool put them on %s. That day is the tool's choice, not the user's. If the user named a day, or the item belongs beside something on another day, move it there now by its ref. Otherwise tell the user that no day was given and which day the tool chose, and ask whether it suits them.", chosenCreated, describeDays(chosenAdded))
 	}
 	if len(outside) > 0 {
 		result["outside_trip_count"] = len(outside)
@@ -591,7 +591,7 @@ func (t *CreateItineraryTool) placeAndRead(ctx context.Context, tripID uuid.UUID
 	for i, c := range created {
 		ids[i] = c.item.ID
 	}
-	edit, err := t.tripSvc.PlaceByClock(ctx, t.callerID, tripID, ids)
+	edit, err := t.tripSvc.SeatNewItems(ctx, t.callerID, tripID, ids)
 	if err != nil {
 		slog.Warn("create_itinerary_items: could not settle the new items", "trip_id", tripID, "error", err)
 	} else {

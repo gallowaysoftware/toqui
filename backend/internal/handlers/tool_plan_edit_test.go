@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +34,17 @@ func wantCalls(t *testing.T, what string, plan *fakePlan, want ...fakePlanCall) 
 	}
 }
 
+// planned is the days that hold something.
+func planned(days []planDay) []int {
+	var out []int
+	for _, d := range days {
+		if len(d.Items) > 0 {
+			out = append(out, d.Day)
+		}
+	}
+	return out
+}
+
 func TestPlanTools_TakeRefsAndDaysAndNothingElse(t *testing.T) {
 	plan := &fakePlan{}
 	del := NewDeleteItineraryTool(plan, uuid.New(), uuid.New()).Definition()
@@ -46,7 +58,7 @@ func TestPlanTools_TakeRefsAndDaysAndNothingElse(t *testing.T) {
 		required string
 	}{
 		{del.Name, del.Parameters, "delete_itinerary_items", "[days items]", "[]"},
-		{move.Name, move.Parameters, "move_itinerary_items", "[after before day_count existing from_day items position to_day]", "[]"},
+		{move.Name, move.Parameters, "move_itinerary_items", "[after before day_count existing from_day items journey_between position to_day]", "[]"},
 		{edit.Name, edit.Parameters, "edit_itinerary_items", "[items]", "[items]"},
 	} {
 		var schema struct {
@@ -184,8 +196,8 @@ func TestDeleteItineraryTool_ActsOnWhatResolvesAndNamesWhatDoesNot(t *testing.T)
 	if !strings.Contains(out.Message, "NOT DONE") || !strings.HasSuffix(out.Message, planNowWhole) {
 		t.Errorf("message = %q, want it to say what was not done and that plan_now is the whole plan", out.Message)
 	}
-	if len(out.PlanNow) != 2 || out.PlanNow[1].Day != 7 {
-		t.Errorf("plan_now = %+v, want the whole plan: days 3 and 7", out.PlanNow)
+	if fmt.Sprint(planned(out.PlanNow)) != "[3 7]" {
+		t.Errorf("plan_now = %+v, want the whole plan: items on days 3 and 7", out.PlanNow)
 	}
 	noDatabaseText(t, "unknown ref", raw)
 }
@@ -211,7 +223,7 @@ func TestDeleteItineraryTool_NothingResolvedRemovesNothing(t *testing.T) {
 		if !strings.Contains(out.Message, "NOTHING WAS REMOVED") || !strings.Contains(out.Message, tc.says) || !strings.HasSuffix(out.Message, planNowWhole) {
 			t.Errorf("%s: message = %q", name, out.Message)
 		}
-		if len(out.PlanNow) != 2 || len(out.PlanNow[0].Items) != 3 || out.PlanNow[0].Items[2] != "[d9486f84] Onsen or sento soak" {
+		if fmt.Sprint(planned(out.PlanNow)) != "[3 7]" || out.PlanNow[1].Day != 3 || len(out.PlanNow[1].Items) != 3 || out.PlanNow[1].Items[2] != "[d9486f84] Onsen or sento soak" {
 			t.Errorf("%s: plan_now = %+v, want the whole plan with refs to pick from", name, out.PlanNow)
 		}
 	}
@@ -282,10 +294,10 @@ func TestPlanTools_ReadArgumentsTheWayModelsWriteThem(t *testing.T) {
 		args string
 		want fakePlanCall
 	}{
-		{`{"from_day":"6","to_day":"7"}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1}},
-		{`{"from_day":6.0,"to_day":7.0,"day_count":"2"}`, fakePlanCall{op: "days", from: 6, to: 7, count: 2}},
-		{`{"from_day":6,"to_day":" 7 ","day_count":null,"items":null}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1}},
-		{`{"from_day":1e1,"to_day":7}`, fakePlanCall{op: "days", from: 10, to: 7, count: 1}},
+		{`{"from_day":"6","to_day":"7"}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1, displaced: trip.DisplacedAsk}},
+		{`{"from_day":6.0,"to_day":7.0,"day_count":"2"}`, fakePlanCall{op: "days", from: 6, to: 7, count: 2, displaced: trip.DisplacedAsk}},
+		{`{"from_day":6,"to_day":" 7 ","day_count":null,"items":null}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1, displaced: trip.DisplacedAsk}},
+		{`{"from_day":1e1,"to_day":7}`, fakePlanCall{op: "days", from: 10, to: 7, count: 1, displaced: trip.DisplacedAsk}},
 		{`{"items":"04fa2fc7","to_day":4}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4}},
 		{`{"items":["04fa2fc7"],"to_day":"4","position":"2"}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4, pos: 2}},
 		{`{"items":["[04fa2fc7] Hike: Kurama to Kibune"],"to_day":4}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 4}},
@@ -517,14 +529,16 @@ func TestMoveItineraryTool_PassesPositionAndWhatBecomesOfTheRest(t *testing.T) {
 		{`{"items":["04fa2fc7"],"to_day":7,"existing":" Remove "}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 7, displaced: trip.DisplacedRemove}},
 		{`{"items":["04fa2fc7"],"from_day":3,"to_day":7}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 7}},
 		{`{"items":["04fa2fc7"],"to_day":0}`, fakePlanCall{op: "move", ids: ids(hikeID), day: 0}},
-		{`{"from_day":3,"to_day":0}`, fakePlanCall{op: "days", from: 3, to: 0, count: 1}},
+		{`{"from_day":3,"to_day":0}`, fakePlanCall{op: "days", from: 3, to: 0, count: 1, displaced: trip.DisplacedAsk}},
 		{`{"from_day":0,"to_day":3,"existing":"remove"}`, fakePlanCall{op: "days", from: 0, to: 3, count: 1, displaced: trip.DisplacedRemove}},
-		{`{"from_day":3,"to_day":7}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1}},
-		{`{"from_day":3,"to_day":7,"day_count":0}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1}},
+		{`{"from_day":3,"to_day":7}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1, displaced: trip.DisplacedAsk}},
+		{`{"from_day":3,"to_day":7,"existing":"keep"}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1}},
+		{`{"from_day":3,"to_day":7,"existing":" "}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1, displaced: trip.DisplacedAsk}},
+		{`{"from_day":3,"to_day":7,"day_count":0}`, fakePlanCall{op: "days", from: 3, to: 7, count: 1, displaced: trip.DisplacedAsk}},
 		{`{"from_day":1,"to_day":5,"day_count":4,"existing":"swap"}`, fakePlanCall{op: "days", from: 1, to: 5, count: 4, displaced: trip.DisplacedSwap}},
 		{`{"from_day":6,"to_day":7,"existing":"remove"}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1, displaced: trip.DisplacedRemove}},
-		{`{"items":[],"from_day":6,"to_day":7,"position":1}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1}},
-		{`{"from_day":6,"to_day":7,"day_count":9223372036854775807}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1<<31 - 1}},
+		{`{"items":[],"from_day":6,"to_day":7,"position":1}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1, displaced: trip.DisplacedAsk}},
+		{`{"from_day":6,"to_day":7,"day_count":9223372036854775807}`, fakePlanCall{op: "days", from: 6, to: 7, count: 1<<31 - 1, displaced: trip.DisplacedAsk}},
 	} {
 		plan := &fakePlan{items: kyoto()}
 		tripID, userID := uuid.New(), uuid.New()
@@ -622,7 +636,7 @@ func TestMoveItineraryTool_RefusesWhatItCannotMakeSenseOf(t *testing.T) {
 		if out.Error != tc.code || out.MovedCount == nil || *out.MovedCount != 0 || !strings.Contains(out.Message, "NOTHING WAS MOVED") || !strings.Contains(out.Message, tc.says) {
 			t.Errorf("%s: result = %s, want error %s saying %q", name, raw, tc.code, tc.says)
 		}
-		if tc.code == "no_such_item" && (len(out.PlanNow) != 2 || !strings.HasSuffix(out.Message, planNowWhole)) {
+		if tc.code == "no_such_item" && (fmt.Sprint(planned(out.PlanNow)) != "[3 7]" || !strings.HasSuffix(out.Message, planNowWhole)) {
 			t.Errorf("%s: result = %s, want the whole plan to take refs from", name, raw)
 		}
 	}
@@ -640,8 +654,8 @@ func TestMoveItineraryTool_ActsOnWhatResolvesAndNamesWhatDoesNot(t *testing.T) {
 	}
 	// The move touched no day the fake reports, so only the whole plan can
 	// account for these: the model needs every ref to find the one it meant.
-	if len(out.PlanNow) != 2 || out.PlanNow[0].Day != 3 || out.PlanNow[1].Day != 7 {
-		t.Errorf("plan_now = %+v, want the whole plan: days 3 and 7", out.PlanNow)
+	if fmt.Sprint(planned(out.PlanNow)) != "[3 7]" {
+		t.Errorf("plan_now = %+v, want the whole plan: items on days 3 and 7", out.PlanNow)
 	}
 }
 
@@ -722,7 +736,7 @@ func TestPlanTools_AnEntryThatNamesMoreThanItsItemIsNotActedOn(t *testing.T) {
 			case len(plan.calls) != 0 || out.Error != "no_such_item" || !strings.Contains(out.Message, "holds more than a ref"):
 				t.Errorf("move %s, existing %s: calls = %+v, result = %s, want it refused as more than a ref", items, existing, plan.calls, raw)
 			}
-			if len(out.PlanNow) != 2 {
+			if fmt.Sprint(planned(out.PlanNow)) != "[3 7]" {
 				t.Errorf("move %s, existing %s: plan_now = %+v, want the whole plan", items, existing, out.PlanNow)
 			}
 		}
@@ -850,5 +864,175 @@ func TestMoveItineraryTool_RemembersWhatItPutWhereForTheRestOfTheTurn(t *testing
 
 	if got, want := fmt.Sprint(turn.placedSoFar()), fmt.Sprint(ids(hikeID, lunchID, hikeID, lunchID)); got != want {
 		t.Errorf("placed = %s, want %s", got, want)
+	}
+}
+
+func TestMoveItineraryTool_SaysWhatASwapDidWithJourneys(t *testing.T) {
+	journey := func(id string, day int32, title string) dbgen.ItineraryItem {
+		it := planItem(id, day, 1, title)
+		it.Type = pgtype.Text{String: "transport", Valid: true}
+		return it
+	}
+	train, bus, flight := journey(hikeID, 5, "Train"), journey(lunchID, 2, "Bus"), journey(dinnerID, 5, "Narita to Ueno")
+	walk := planItem(onsenID, 1, 1, "Walk")
+	hotel, asakusa, ueno := booked(planItem("0a000000-0000-4000-8000-000000000001", 4, 1, "Tokyo hotel")), planItem("0a000000-0000-4000-8000-000000000002", 5, 3, "Asakusa"), planItem("0a000000-0000-4000-8000-000000000003", 6, 1, "Ueno")
+	moved := []trip.MovedItem{{Item: walk, FromDay: 5}, {Item: bus, FromDay: 6}, {Item: flight, FromDay: 1}, {Item: asakusa, FromDay: 1}, {Item: ueno, FromDay: 2}}
+	plan := []dbgen.ItineraryItem{walk, bus, hotel, train, flight, asakusa, ueno}
+	swap := func(args string, edit *trip.PlanEdit) string {
+		edit.Trip, edit.Moved, edit.Plan = octoberTrip, moved, plan
+		out, _ := runPlanTool(t, NewMoveItineraryTool(&fakePlan{edit: edit}, uuid.New(), uuid.New()), args)
+		return out.Message
+	}
+	const (
+		sideBySide = `{"from_day":5,"to_day":1,"day_count":4,"existing":"swap"}`
+		carried    = "Journeys that moved with their days: [d41d16ab] Bus, now on Day 2."
+		apart      = "The days swapped are not next to each other, so no journey was kept between them."
+	)
+
+	got := swap(sideBySide, &trip.PlanEdit{
+		Between:  []dbgen.ItineraryItem{train},
+		TripEnds: []trip.TripEndJourney{{Item: flight}},
+	})
+	const right = ` is now on Day 5, which is its right place: that is where the traveler goes from the first part of the trip to the second. Do not move it, delete it or add another. It now runs the other way, from where "Walk" is to where "Asakusa" is, so make its title, place and description say that, with one edit_itinerary_items call on that ref. Moved `
+	if want := `[04fa2fc7] "Train"` + right; !strings.HasPrefix(got, want) {
+		t.Errorf("a swap that kept the train says %q", got)
+	}
+	if want := `[1992b136] "Narita to Ueno", which opened the trip, is now on Day 5. If it arrives in the country or the first city, do not turn it round: check with the traveler whether it changes.`; !strings.Contains(got, want) {
+		t.Errorf("of the arrival it says %q, want %q", got, want)
+	}
+	if !strings.Contains(got, carried) || strings.Contains(got, apart) {
+		t.Errorf("of the rest it says %q", got)
+	}
+
+	got = swap(sideBySide, &trip.PlanEdit{
+		Between:  []dbgen.ItineraryItem{bus, journey(hikeID, 2, "Train")},
+		TripEnds: []trip.TripEndJourney{{Item: flight, Closed: true}},
+	})
+	if want := `[d41d16ab] "Bus" and [04fa2fc7] "Train" are now on Day 2, which is their right place: that is where the traveler goes from the first part of the trip to the second. Do not move them, delete them or add others. They now run the other way, from where "Walk" is to where "Asakusa" is, so make their titles, places and descriptions say that, with one edit_itinerary_items call on those refs. Moved `; !strings.HasPrefix(got, want) || strings.Contains(got, "moved with their days") {
+		t.Errorf("a swap that kept two journeys says %q", got)
+	}
+	if !strings.Contains(got, `which closed the trip, is now on Day 5. If it leaves the country or the last city, do not turn it round`) {
+		t.Errorf("of the departure it says %q", got)
+	}
+
+	if got := swap(`{"from_day":6,"to_day":2,"existing":"swap"}`, &trip.PlanEdit{}); !strings.Contains(got, "[d41d16ab] Bus, now on Day 2") || !strings.Contains(got, apart) {
+		t.Errorf("a swap of days apart says %q", got)
+	}
+	if got := swap(`{"from_day":6,"to_day":2}`, &trip.PlanEdit{}); strings.Contains(got, "Journeys that moved") {
+		t.Errorf("a plain move says %q", got)
+	}
+}
+
+// Without existing, the model that was asked to flip two cities piled one on
+// the other.
+func TestMoveItineraryTool_AsksWhatBecomesOfTheDaysMovedOnto(t *testing.T) {
+	for _, tc := range []struct {
+		held trip.DaysHeldError
+		says string
+	}{
+		{trip.DaysHeldError{Day: 1, Count: 4, Items: 8}, "NOTHING WAS MOVED. There is already something on Days 1-4 (8 items)"},
+		{trip.DaysHeldError{Day: 2, Count: 1, Items: 1}, "NOTHING WAS MOVED. There is already something on Day 2 (1 item)"},
+	} {
+		out, raw := runPlanTool(t, NewMoveItineraryTool(&fakePlan{editErr: &tc.held}, uuid.New(), uuid.New()), `{"from_day":5,"to_day":1,"day_count":4}`)
+		if out.Error != "existing_needed" || !strings.HasPrefix(out.Message, tc.says) {
+			t.Errorf("result = %s, want it to say %q", raw, tc.says)
+		}
+		for name := range displacedByName {
+			if name != "" && !strings.Contains(out.Message, `"`+name+`" to `) {
+				t.Errorf("message = %q, want it to offer %q", out.Message, name)
+			}
+		}
+	}
+}
+
+func TestMoveItineraryTool_AsksWhichJourneyGoesBetweenTheParts(t *testing.T) {
+	journey := func(id string, day, pos int32, title string) dbgen.ItineraryItem {
+		it := planItem(id, day, pos, title)
+		it.Type = pgtype.Text{String: "train", Valid: true}
+		return it
+	}
+	plan := []dbgen.ItineraryItem{journey(lunchID, 4, 1, "Flight home"), journey(hikeID, 5, 1, "Shinkansen")}
+	one := &trip.JourneyNeededError{FromDay: 5, ToDay: 1, Count: 4, Journeys: plan[:1], Plan: plan}
+	const (
+		call = `{"from_day":5,"day_count":4,"to_day":1,"existing":"swap","journey_between":`
+		asks = `Where the two parts meet there is [d41d16ab] "Flight home" on Day 4.`
+	)
+	for _, tc := range []struct {
+		code string
+		err  error
+		says []string
+	}{
+		{"journey_needed", one, []string{asks, call + `["d41d16ab"]}`, call + `["none"]}`}},
+		{"journey_needed", &trip.JourneyNeededError{FromDay: 5, ToDay: 1, Count: 4, Journeys: plan, Plan: plan, Blocker: &plan[0]},
+			[]string{`"Flight home" on Day 4 and [04fa2fc7] "Shinkansen" on Day 5.`, call + `["REF"]}`, call + `["none"]}`, `"Flight home" stands between`}},
+		{"existing_needed", &trip.DaysHeldError{FromDay: 5, Day: 1, Count: 4, Items: 1, Journeys: one},
+			[]string{"(1 item)", "(from_day 5, day_count 4, to_day 1)", `For "swap": ` + asks, call + `["none"]}`}},
+	} {
+		out, raw := runPlanTool(t, NewMoveItineraryTool(&fakePlan{editErr: tc.err}, uuid.New(), uuid.New()), `{"from_day":5,"to_day":1,"day_count":4}`)
+		if out.Error != tc.code || !strings.HasPrefix(out.Message, "NOTHING WAS MOVED.") {
+			t.Errorf("result = %s, want %s", raw, tc.code)
+		}
+		for _, want := range tc.says {
+			if !strings.Contains(out.Message, want) {
+				t.Errorf("%s: message = %q, want %q in it", tc.code, out.Message, want)
+			}
+		}
+	}
+}
+
+func TestMoveItineraryTool_ReadsWhichJourneyGoesBetween(t *testing.T) {
+	for args, want := range map[string]trip.JourneysBetween{
+		`"existing":"swap"`:                                             {},
+		`"existing":"swap","journey_between":[""]`:                      {},
+		`"existing":"swap","journey_between":["none"]`:                  {Said: true},
+		`"existing":"swap","journey_between":"None"`:                    {Said: true},
+		`"existing":"swap","journey_between":["[04fa2fc7]","d41d16ab"]`: {Said: true, IDs: ids(hikeID, lunchID)},
+		`"existing":"swap","journey_between":["ffffffff"]`:              {Said: true, IDs: []uuid.UUID{uuid.Nil}},
+		`"existing":"swap","journey_between":["none","04fa2fc7"]`:       {Said: true, IDs: append(ids(hikeID), uuid.Nil)},
+		`"journey_between":["none"]`:                                    {Said: true},
+		`"existing":"keep","journey_between":["04fa2fc7"]`:              {},
+	} {
+		plan := &fakePlan{items: kyoto()}
+		runPlanTool(t, NewMoveItineraryTool(plan, uuid.New(), uuid.New()), `{"from_day":5,"to_day":1,`+args+`}`)
+		if len(plan.calls) != 1 || !reflect.DeepEqual(plan.calls[0].between, want) {
+			t.Errorf("%s: calls = %+v, want %+v", args, plan.calls, want)
+		}
+	}
+}
+
+func TestMoveItineraryTool_SaysWhereARideInsideOneCityBelongs(t *testing.T) {
+	metro := planItem(hikeID, 5, 1, "Metro")
+	for day, want := range map[int]bool{0: false, 1: true} {
+		edit := &trip.PlanEdit{Trip: octoberTrip, Plan: []dbgen.ItineraryItem{metro}, Between: []dbgen.ItineraryItem{metro}, LinkDay: day}
+		out, _ := runPlanTool(t, NewMoveItineraryTool(&fakePlan{edit: edit}, uuid.New(), uuid.New()), `{"from_day":5,"to_day":1,"day_count":4,"existing":"swap"}`)
+		if got := strings.Contains(out.Message, "an airport train: that belongs with the rest of its day, on Day 1, so move it there"); got != want {
+			t.Errorf("LinkDay %d: message = %q", day, out.Message)
+		}
+	}
+}
+
+// The answers to a wrong ref left out the empty days at the end of the trip.
+func TestPlanTools_AWrongRefIsAnsweredWithTheWholeTrip(t *testing.T) {
+	plan := &fakePlan{items: kyoto(), trip: octoberTrip}
+	plan.trip.EndDate = pgtype.Date{Time: octoberTrip.StartDate.Time.AddDate(0, 0, 8), Valid: true}
+	for name, call := range map[string]struct {
+		tool planTool
+		args string
+	}{
+		"move":             {NewMoveItineraryTool(plan, uuid.New(), uuid.New()), `{"items":["ffffffff"],"to_day":3}`},
+		"move and replace": {NewMoveItineraryTool(plan, uuid.New(), uuid.New()), `{"items":["ffffffff","04fa2fc7"],"to_day":3,"existing":"remove"}`},
+		"delete":           {NewDeleteItineraryTool(plan, uuid.New(), uuid.New()), `{"items":["ffffffff"]}`},
+		"edit":             {NewEditItineraryTool(plan, uuid.New(), uuid.New()), `{"items":[{"ref":"ffffffff","title":"Tea"}]}`},
+	} {
+		if _, raw := runPlanTool(t, call.tool, call.args); !strings.Contains(raw, `{"day":8,"through_day":9,"date":"Sat Oct 23 2027 to Sun Oct 24 2027","items":[]}`) {
+			t.Errorf("%s: %s, want the days with nothing planned up to the last", name, raw)
+		}
+	}
+}
+
+func TestBuildTripContext_ListsTheEmptyDaysAtTheEndOfTheTrip(t *testing.T) {
+	got := buildTripContext(testToday, "Kyoto", "", "JP", nil, pgDay(t, "2027-10-16"), pgDay(t, "2027-10-24"), "planning", nil, kyoto(), nil, 0, nil, "", trip.RoleOwner)
+	if want := "  Days 8-9 (Sat Oct 23 2027 to Sun Oct 24 2027): nothing planned\n"; !strings.Contains(got, want) {
+		t.Errorf("the prompt has no %q:\n%s", want, got)
 	}
 }

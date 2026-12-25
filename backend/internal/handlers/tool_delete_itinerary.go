@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 )
@@ -92,7 +91,7 @@ func (t *DeleteItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		return planResultJSON(map[string]any{
 			"error":         code,
 			"removed_count": 0,
-			"plan_now":      planWholeNow(items, pgtype.Date{}),
+			"plan_now":      planAsItIs(ctx, t.tripSvc, t.userID, t.tripID, items),
 			"message":       message + " " + planNowWhole,
 		})
 	}
@@ -111,7 +110,7 @@ func (t *DeleteItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	if len(edit.Removed) == 0 {
 		message = append(message, "NOTHING WAS REMOVED: there was nothing to remove there.")
 	} else {
-		message = append(message, fmt.Sprintf("Removed %s; removed lists each one.", plural(len(edit.Removed), "item", "items")))
+		message = append(message, fmt.Sprintf("Removed %s; removed lists each one. If the traveler did not ask for one of them to go, say in your reply that it is gone.", plural(len(edit.Removed), "item", "items")))
 	}
 	if len(edit.Booked) > 0 {
 		message = append(message, fmt.Sprintf("%s stayed (left_in_place). %s", plural(len(edit.Booked), "booked item", "booked items"), bookedStay))

@@ -145,6 +145,9 @@ type SendMessageParams struct {
 	// changes it, and the persona prompt drops its rules for such tools.
 	ReadOnly bool
 
+	// CurrentPlan reads the trip's plan as it is stored when it is called.
+	CurrentPlan PlanReader
+
 	// PersonaSwitchCh is an optional buffered channel (size 1) that signals
 	// a mid-turn persona handoff. When suggest_expert fires, the handler
 	// writes the new expert to this channel; the chat service drains it
@@ -285,7 +288,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 			m.ToolResults = append(m.ToolResults, ai.ToolResult{
 				ToolCallID: tr.ToolCallID,
 				Name:       tr.Name,
-				Content:    tr.Content,
+				Content:    earlierToolResult(tr),
 			})
 		}
 		messages = append(messages, m)
@@ -351,6 +354,16 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 	tierCfg := ai.ConfigForTier(tier)
 	aiReq.MaxTokens = tierCfg.MaxTokens
 
+	// After the tier is chosen: it goes by the length of the traveler's message.
+	if n := len(messages); n > 0 && messages[n-1].Role == "user" {
+		question := ReadsAsQuestion(params.Content)
+		if n > 1 || question {
+			if plan, ok := params.CurrentPlan.now(turnCtx, sessionID); ok {
+				withPlanNote(&messages[n-1], plan.Listing, question)
+			}
+		}
+	}
+
 	slog.Info("chat request classified",
 		"mode", params.Mode,
 		"tier", tier,
@@ -403,7 +416,7 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 				}
 			}
 		}()
-		responseText, whole := s.processEventsWithToolLoop(ctx, turnCtx, aiReq, outCh, extraToolsMap, params.UserID, storeTripID, sessionID, params.PersonaSwitchCh, buildPrompt)
+		responseText, whole := s.processEventsWithToolLoop(ctx, turnCtx, aiReq, outCh, extraToolsMap, params.UserID, storeTripID, sessionID, params.PersonaSwitchCh, buildPrompt, params.CurrentPlan)
 
 		// Clean up on AI failure: only delete the session if it was freshly
 		// created and the AI produced zero response text. We no longer delete
@@ -538,7 +551,7 @@ func planEdited(calls []ai.ToolCall, results []ai.ToolResult) bool {
 //
 // ctx ends when the client goes; turnCtx, from turnContext, also ends at the
 // turn's deadline.
-func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq *ai.ChatRequest, outCh chan<- StreamEvent, extraTools map[string]tools.Tool, userID uuid.UUID, tripID, sessionID string, personaSwitchCh <-chan *persona.Persona, buildPrompt func(*persona.Persona) string) (reply string, whole bool) {
+func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq *ai.ChatRequest, outCh chan<- StreamEvent, extraTools map[string]tools.Tool, userID uuid.UUID, tripID, sessionID string, personaSwitchCh <-chan *persona.Persona, buildPrompt func(*persona.Persona) string, currentPlan PlanReader) (reply string, whole bool) {
 	// Sends go by the client's context: the turn's own deadline must not drop
 	// the events that close it.
 	emit := func(event StreamEvent) { sendOrDrop(outCh, ctx, event) }
@@ -557,8 +570,23 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var emptyStreamRetried bool // provider returned no events
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
+	var held bool               // a plan call was held for confirmation (HeldStatus)
+	steps := maxToolLoopIterations
 
+	// The model can say it made a change that was held and that it never made.
+	unchanged := func(passages []string) bool {
+		saidSo := len(passages) > 0 && strings.HasSuffix(passages[len(passages)-1], nothingDone)
+		return held && !saidSo && !planWasChanged(work) && !tripWasChanged(work)
+	}
 	complete := func(passages []string, modelCalls int) string {
+		if unchanged(passages) {
+			delta := nothingChangedNote
+			if streamed || len(passages) > 0 {
+				delta = "\n\n" + delta
+			}
+			emit(StreamEvent{Type: "text_delta", Text: delta})
+			passages = append(passages, nothingChangedNote)
+		}
 		text := replyText(passages)
 		s.completeTurn(ctx, emit, userID, tripID, sessionID, text)
 		s.logUsage(ctx, userID, aiReq.ModelTier, modelCalls, totalInputTokens, totalOutputTokens)
@@ -573,7 +601,11 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		if nothingToKeep() {
 			return "", false
 		}
-		text := replyText(append(said, closingNote(interruptedLead, work)))
+		passages := slices.Concat(said, []string{closingNote(interruptedLead, work)})
+		if unchanged(passages) {
+			passages = append(passages, nothingChangedNote)
+		}
+		text := replyText(passages)
 		s.storeReply(ctx, userID, tripID, sessionID, text)
 		return text, false
 	}
@@ -591,7 +623,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		return complete(s.appendClosingNote(emit, said, streamed, lead, work), modelCalls), false
 	}
 
-	for iteration := 0; iteration < maxToolLoopIterations; iteration++ {
+	for iteration := 0; iteration < steps; iteration++ {
 		if ctx.Err() != nil {
 			slog.Info("tool loop: client disconnected, stopping", "iteration", iteration)
 			return interrupted()
@@ -612,7 +644,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			"iteration", iteration,
 			"messages", len(aiReq.Messages),
 		)
-		turn, streamErr := s.runStream(turnCtx, aiReq, emit, streamOpts{extraTools: extraTools, paragraphBreak: streamed})
+		turn, streamErr := s.runStream(withModelCall(turnCtx, iteration), aiReq, emit, streamOpts{extraTools: extraTools, paragraphBreak: streamed})
 		turnText, toolCalls, toolResults := turn.text, turn.toolCalls, turn.toolResults
 		streamed = streamed || turnText != ""
 		said = addPassage(said, turnText)
@@ -645,8 +677,16 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			return fail(streamErr, lead, iteration+1)
 		}
 
+		// A held call asks the model something, so it is never the last step:
+		// the turn goes on, and has a step more to make the call again in.
+		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return heldForQuestion(tr.Content) })
+		if heldNow && !held {
+			held = true
+			steps++
+		}
+
 		// If the AI stopped for tool use and we have results, continue the loop
-		if turn.stopReason == "tool_use" && len(toolCalls) > 0 {
+		if (turn.stopReason == "tool_use" || heldNow) && len(toolCalls) > 0 {
 			slog.Info("tool loop: continuing after tool use",
 				"iteration", iteration+1,
 				"tools_called", len(toolCalls),
@@ -770,15 +810,17 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// we still have iteration budget — most of these recover on the
 		// second attempt.
 		if responseText == "" && len(toolCalls) == 0 {
-			if !emptyStreamRetried && iteration < maxToolLoopIterations-1 {
+			if !emptyStreamRetried && iteration < steps-1 {
 				emptyStreamRetried = true
 				slog.Warn("tool loop: empty turn detected — retrying with nudge",
 					"session_id", sessionID,
 					"iteration", iteration,
 				)
-				aiReq.Messages = append(aiReq.Messages,
-					ai.Message{Role: "user", Content: "(Automated follow-up: your last turn produced no output. Please answer my previous message — call any tools you need and reply with text.)"},
-				)
+				nudge := "(Automated follow-up: your last turn produced no output. Please answer my previous message — call any tools you need and reply with text.)"
+				if held && !planWasChanged(work) {
+					nudge = "(Automated follow-up: your last turn produced no output. The change you were going to make to my plan was held, because my message does not plainly ask for it. If I asked for that change or agreed to it, make the same call again now. If I only asked something, answer it with text and change nothing.)"
+				}
+				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})
 				continue
 			}
 			slog.Warn("suppressing empty assistant turn — no content and no tool calls",
@@ -786,6 +828,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				"iteration", iteration,
 				"tools_run", len(work),
 			)
+			if held && len(work) == 0 {
+				return complete(said, iteration+1), false
+			}
 			return fail(errors.New("no response from AI — please try again"), cutShortLead, iteration+1)
 		}
 
@@ -814,11 +859,23 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// get the call written out as text.
 		_, canCreateItems := extraTools["create_itinerary_items"]
 		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone {
+			// Neither asks for anything to be saved, so only a claim to have
+			// saved something is held against the reply.
+			plainQuestion := onlyAsksWhatIsPlanned(latestUserMsg)
+			nothingToSave := plainQuestion || wantsOnlyIdeas(latestUserMsg)
 			triggered := ""
 			switch {
 			case planChanged:
 				if impliesItemsAdded(responseText) {
 					triggered = "added_after_plan_change"
+				}
+			case plainQuestion:
+				if claimsANewSave(responseText, func() (PlanSnapshot, bool) { return currentPlan.now(turnCtx, sessionID) }) {
+					triggered = "claimed_a_save"
+				}
+			case nothingToSave:
+				if claimsASave(responseText) {
+					triggered = "claimed_a_save"
 				}
 			case impliesItineraryCreation(responseText):
 				triggered = "past_tense_claim"
@@ -847,6 +904,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				nudge := "(Automated follow-up: you described an itinerary but did not actually call create_itinerary_items. Please call it now — pass the exact items you just described as a structured list. Do not reply with text; just call the tool.)"
 				if fabricationRetries >= 2 {
 					nudge = "(Automated follow-up: IMPORTANT — please call create_itinerary_items now with all the items you described. Output ONLY the tool call, no text.)"
+				}
+				if held || nothingToSave {
+					nudge = "(Automated follow-up: nothing was saved in this reply. If I asked for something to be put on the plan, or agreed to it, call create_itinerary_items now with those items. If I only asked a question or for ideas, call no tool and give your answer again, without saying that anything was saved.)"
 				}
 				if planChanged {
 					nudge = "(Automated follow-up: you said you added or saved something, but create_itinerary_items was not called, so nothing new is on the plan. If you meant new items, call it now with those items only. What you moved is already on the plan, and so is every item you changed: do not add any of it again. If there was nothing new, call no tool and say again what you changed, without saying you added or saved anything.)"
@@ -892,10 +952,11 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 
 	slog.Warn("tool loop: hit max iterations",
 		"session_id", sessionID,
-		"iterations", maxToolLoopIterations,
+		"iterations", steps,
 	)
 
-	summary, usage, summaryErr := s.summariseWork(turnCtx, aiReq, emit, streamed)
+	plan, planRead := currentPlan.now(turnCtx, sessionID)
+	summary, usage, summaryErr := s.summariseWork(turnCtx, aiReq, emit, streamed, plan.Listing)
 	said = addPassage(said, summary)
 	if usage != nil {
 		totalInputTokens += usage.InputTokens
@@ -907,9 +968,16 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			"session_id", sessionID,
 			"cause", streamFailure(summaryErr),
 		)
-		return complete(s.appendClosingNote(emit, said, streamed, capLead, work), maxToolLoopIterations+1), false
+		return complete(s.appendClosingNote(emit, said, streamed, capLead, work), steps+1), false
 	}
-	return complete(said, maxToolLoopIterations+1), true
+	// The summary is still the model's word. What is gone is not left to it.
+	if planRead {
+		if note := goneNote(work, plan); note != "" {
+			emit(StreamEvent{Type: "text_delta", Text: "\n\n" + note})
+			said = append(said, note)
+		}
+	}
+	return complete(said, steps+1), true
 }
 
 // completeTurn ends a turn: text is stored as its assistant message and sent,
@@ -993,15 +1061,24 @@ const (
 	turnLimitLead   = "This reply ran out of time before I could finish."
 	interruptedLead = "The connection closed before I could finish."
 
+	nothingDone = "Nothing was changed, so please ask again."
+
+	capSummaryPlan = "\n\n(Automated follow-up: my plan as it is stored now, after everything above. Say that something is on it only if this list shows it.\n"
+
 	capSummaryNudge = "(Automated follow-up: this reply has used every tool call it is allowed, and no more can run. Do not call a tool. In two to four sentences, tell me what you changed in my trip during this reply and what is still left to do, going only by the tool results above. Do not repeat what you have already told me.)"
 )
 
 // summariseWork asks the model, with tools withheld, to close a turn that ran
-// out of iterations. Whatever it says is streamed as it arrives.
-func (s *Service) summariseWork(ctx context.Context, aiReq *ai.ChatRequest, emit func(StreamEvent), paragraphBreak bool) (string, *ai.Usage, error) {
+// out of iterations. Whatever it says is streamed as it arrives. listing is
+// the stored plan, or "" when it is not known.
+func (s *Service) summariseWork(ctx context.Context, aiReq *ai.ChatRequest, emit func(StreamEvent), paragraphBreak bool, listing string) (string, *ai.Usage, error) {
 	req := *aiReq
 	req.Tools = nil
-	req.Messages = append(slices.Clone(aiReq.Messages), ai.Message{Role: "user", Content: capSummaryNudge})
+	nudge := capSummaryNudge
+	if listing != "" {
+		nudge += capSummaryPlan + listing + ")"
+	}
+	req.Messages = append(slices.Clone(aiReq.Messages), ai.Message{Role: "user", Content: nudge})
 	turn, err := s.runStream(ctx, &req, emit, streamOpts{withholdTools: true, paragraphBreak: paragraphBreak})
 	return turn.text, turn.usage, err
 }
@@ -1092,7 +1169,7 @@ func closingNote(lead string, work []toolRun) string {
 	}
 
 	if len(order) == 0 {
-		return lead + " Nothing was changed, so please ask again."
+		return lead + " " + nothingDone
 	}
 
 	var b strings.Builder
@@ -1260,10 +1337,15 @@ type turnResult struct {
 	usage       *ai.Usage
 }
 
+// work is the tool calls that were carried out, or tried. One that was held
+// was not.
 func (t turnResult) work() []toolRun {
 	// processOneTurn appends a call and its result together, so they pair by position.
 	runs := make([]toolRun, 0, len(t.toolResults))
 	for i, tr := range t.toolResults {
+		if heldForQuestion(tr.Content) {
+			continue
+		}
 		runs = append(runs, toolRun{name: t.toolCalls[i].Name, result: tr.Content})
 	}
 	return runs
@@ -1744,7 +1826,8 @@ func mostRecentUserContent(messages []ai.Message) string {
 		if m.Content == "" && len(m.ToolResults) > 0 {
 			continue
 		}
-		return m.Content
+		said, _, _ := strings.Cut(m.Content, planNoteHead)
+		return said
 	}
 	return ""
 }
@@ -2090,7 +2173,9 @@ Examples:
 "Add a day trip to Pompeii" → YES
 "Tell me about the food in Tokyo" → NO
 "Plan my entire 7-day trip" → YES
-"How do I get from the airport?" → NO`,
+"How do I get from the airport?" → NO
+"What's on Tuesday?" → NO
+"Which day is the museum on?" → NO`,
 		Messages: []ai.Message{
 			{Role: "user", Content: fmt.Sprintf("User message: %s\n\nAI response (no tool call made): %s", userMsg, aiResponse[:min(len(aiResponse), 200)])},
 		},

@@ -361,7 +361,7 @@ func TestRemove_AnUnscheduledItemTouchesTheUnscheduledAndWritesNoOtherRow(t *tes
 
 func TestMoveDays_OneDayOntoAnotherGoesAfterWhatIsThere(t *testing.T) {
 	f := planOf(t, 0, "2: A B | 5: C D")
-	if err := f.draft.moveDays(2, 5, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(2, 5, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -378,7 +378,7 @@ func TestMoveDays_OneDayOntoAnotherGoesAfterWhatIsThere(t *testing.T) {
 
 func TestMoveDays_ARunOfDaysKeepsItsShape(t *testing.T) {
 	f := planOf(t, 0, "1: A B | 2: C | 3: D | 6: X")
-	if err := f.draft.moveDays(1, 5, 3, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(1, 5, 3, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -389,7 +389,7 @@ func TestMoveDays_ARunOfDaysKeepsItsShape(t *testing.T) {
 
 func TestMoveDays_SwapTradesTheTwoRuns(t *testing.T) {
 	f := planOf(t, 8, "1: A B | 2: C | 4: D | 5: E | 6: F G | 8: H")
-	if err := f.draft.moveDays(1, 5, 4, DisplacedSwap); err != nil {
+	if err := f.draft.moveDays(1, 5, 4, DisplacedSwap, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -403,7 +403,7 @@ func TestMoveDays_SwapTradesTheTwoRuns(t *testing.T) {
 
 func TestMoveDays_WithoutSwapTheDestinationKeepsWhatItHad(t *testing.T) {
 	f := planOf(t, 0, "1: A | 5: E")
-	if err := f.draft.moveDays(1, 5, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(1, 5, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -412,9 +412,41 @@ func TestMoveDays_WithoutSwapTheDestinationKeepsWhatItHad(t *testing.T) {
 	}
 }
 
+func TestMoveDays_NotToldWhatBecomesOfTheDestinationItAsks(t *testing.T) {
+	for _, tc := range []struct {
+		name, plan      string
+		from, to, count int
+		items           int // held at the destination; 0 when it moves
+		want            string
+	}{
+		{"onto days with items", "1: A B | 3: C | 5: D", 5, 1, 3, 3, "1: A B | 3: C | 5: D"},
+		{"onto empty days", "1: A | 5: D", 1, 6, 1, 0, "5: D | 6: A"},
+		{"onto a booked item", "1: A | 5: Hotel*", 1, 5, 1, 0, "5: Hotel A"},
+		{"onto a booked item and another", "1: A | 5: Hotel* D", 1, 5, 1, 1, "1: A | 5: Hotel D"},
+		{"onto days that move on themselves", "3: A | 4: B", 3, 4, 2, 0, "4: A | 5: B"},
+		{"onto itself and a day behind it", "3: A | 4: B | 5: C", 3, 4, 2, 1, "3: A | 4: B | 5: C"},
+		{"from an empty day", "5: D", 1, 5, 1, 0, "5: D"},
+	} {
+		f := planOf(t, 0, tc.plan)
+		err := f.draft.moveDays(tc.from, tc.to, tc.count, DisplacedAsk, JourneysBetween{})
+		var held *DaysHeldError
+		if errors.As(err, &held) != (tc.items > 0) || (err != nil && held == nil) {
+			t.Errorf("%s: err = %v", tc.name, err)
+			continue
+		}
+		if held != nil && (held.Day != tc.to || held.Count != tc.count || held.Items != tc.items || held.Journeys != nil) {
+			t.Errorf("%s: held = %+v, want %d items", tc.name, *held, tc.items)
+		}
+		edit, _ := finished(f.draft)
+		if got := layout(t, edit.Plan); got != tc.want {
+			t.Errorf("%s: plan = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestMoveDays_BookedItemsStayAndAreReported(t *testing.T) {
 	f := planOf(t, 0, "1: A Flight* B | 5: Hotel* E")
-	if err := f.draft.moveDays(1, 5, 1, DisplacedSwap); err != nil {
+	if err := f.draft.moveDays(1, 5, 1, DisplacedSwap, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -431,7 +463,7 @@ func TestMoveDays_BookedItemsStayAndAreReported(t *testing.T) {
 
 func TestMoveDays_ShiftingARunOntoItselfMovesEachDayOnce(t *testing.T) {
 	f := planOf(t, 0, "3: A | 4: B | 5: C")
-	if err := f.draft.moveDays(3, 4, 3, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(3, 4, 3, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -461,7 +493,7 @@ func TestMoveDays_RefusesWhatItCannotDo(t *testing.T) {
 		{name: "source run past the end, removing what is there", from: 6, to: 1, count: 3, how: DisplacedRemove, outsideDay: 8},
 	} {
 		f := planOf(t, 7, "1: A | 2: B | 3: C | 6: D")
-		err := f.draft.moveDays(tc.from, tc.to, tc.count, tc.how)
+		err := f.draft.moveDays(tc.from, tc.to, tc.count, tc.how, JourneysBetween{})
 		var outside *DayOutOfRangeError
 		if !errors.As(err, &outside) || outside.Day != tc.outsideDay || outside.LastDay != 7 {
 			t.Errorf("%s: err = %v, want day %d outside a trip of 7", tc.name, err, tc.outsideDay)
@@ -494,7 +526,7 @@ func TestMoveDays_ADayPastTheEndThatHoldsItemsCanBeMovedFrom(t *testing.T) {
 		{name: "onto itself from inside", from: 7, to: 8, count: 1, outsideDay: 8},
 	} {
 		f := planOf(t, 7, plan)
-		err := f.draft.moveDays(tc.from, tc.to, tc.count, tc.how)
+		err := f.draft.moveDays(tc.from, tc.to, tc.count, tc.how, JourneysBetween{})
 		edit, placed := finished(f.draft)
 		if tc.outsideDay == 0 {
 			if got := layout(t, edit.Plan); err != nil || got != tc.want {
@@ -519,7 +551,7 @@ func TestMoveDays_ADayPastTheEndThatHoldsItemsCanBeMovedFrom(t *testing.T) {
 // is no reason to refuse the swap.
 func TestMoveDays_ABookedItemThatASwapWouldSendPastTheEndDoesNotStopIt(t *testing.T) {
 	f := planOf(t, 7, "6: F* | 7: G H | 8: I")
-	if err := f.draft.moveDays(7, 6, 2, DisplacedSwap); err != nil {
+	if err := f.draft.moveDays(7, 6, 2, DisplacedSwap, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -553,7 +585,7 @@ func TestMoveDays_SwapOfRunsThatOverlapMovesTheRunAndClosesUpBehindIt(t *testing
 		{"one day later, past its neighbour", 2, 3, 2, "1: A A2 | 2: D | 3: B | 4: C | 5: E E2 | 6: F | 7: G | 8: H"},
 	} {
 		f := planOf(t, 8, "1: A A2 | 2: B | 3: C | 4: D | 5: E E2 | 6: F | 7: G | 8: H")
-		if err := f.draft.moveDays(tc.from, tc.to, tc.count, DisplacedSwap); err != nil {
+		if err := f.draft.moveDays(tc.from, tc.to, tc.count, DisplacedSwap, JourneysBetween{}); err != nil {
 			t.Fatalf("%s: moveDays: %v", tc.name, err)
 		}
 		edit, _ := finished(f.draft)
@@ -590,23 +622,23 @@ func TestSwappedDays(t *testing.T) {
 func TestMoveDays_ADayPastWhatTheColumnHoldsIsRefused(t *testing.T) {
 	f := planOf(t, 0, "1: A | 2: B")
 	var outside *DayOutOfRangeError
-	if err := f.draft.moveDays(1, 1<<31, 1, DisplacedStay); !errors.As(err, &outside) {
+	if err := f.draft.moveDays(1, 1<<31, 1, DisplacedStay, JourneysBetween{}); !errors.As(err, &outside) {
 		t.Errorf("a move to day 2^31: err = %v, want a DayOutOfRangeError", err)
 	}
-	if err := f.draft.moveDays(1, 1<<31-1, 2, DisplacedStay); !errors.As(err, &outside) {
+	if err := f.draft.moveDays(1, 1<<31-1, 2, DisplacedStay, JourneysBetween{}); !errors.As(err, &outside) {
 		t.Errorf("a run whose second day lands on day 2^31: err = %v, want a DayOutOfRangeError", err)
 	}
 	if err := f.draft.place(f.id("A"), 1<<31, 0, DisplacedStay); !errors.As(err, &outside) {
 		t.Errorf("an item sent to day 2^31: err = %v, want a DayOutOfRangeError", err)
 	}
-	if err := f.draft.moveDays(1, 1<<31-1, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(1, 1<<31-1, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Errorf("the last day the column holds: %v", err)
 	}
 }
 
 func TestMoveDays_AdjacentRunsSwap(t *testing.T) {
 	f := planOf(t, 4, "1: A | 2: B | 3: C | 4: D")
-	if err := f.draft.moveDays(1, 3, 2, DisplacedSwap); err != nil {
+	if err := f.draft.moveDays(1, 3, 2, DisplacedSwap, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -617,7 +649,7 @@ func TestMoveDays_AdjacentRunsSwap(t *testing.T) {
 
 func TestMoveDays_ToTheSameDayChangesNothing(t *testing.T) {
 	f := planOf(t, 0, "1: Flight* A B")
-	if err := f.draft.moveDays(1, 1, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(1, 1, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, placed := finished(f.draft)
@@ -630,7 +662,7 @@ func TestMoveDays_ToTheSameDayChangesNothing(t *testing.T) {
 
 	for _, how := range []Displaced{DisplacedSwap, DisplacedRemove} {
 		f := planOf(t, 0, "1: Flight* A B")
-		if err := f.draft.moveDays(1, 1, 1, how); err != nil {
+		if err := f.draft.moveDays(1, 1, 1, how, JourneysBetween{}); err != nil {
 			t.Fatalf("moveDays %v: %v", how, err)
 		}
 		edit, placed := finished(f.draft)
@@ -643,7 +675,7 @@ func TestMoveDays_ToTheSameDayChangesNothing(t *testing.T) {
 func TestMoveDays_ACountBelowOneIsOneDay(t *testing.T) {
 	for _, count := range []int{0, -5} {
 		f := planOf(t, 8, "2: A B | 3: C | 5: D")
-		if err := f.draft.moveDays(2, 5, count, DisplacedStay); err != nil {
+		if err := f.draft.moveDays(2, 5, count, DisplacedStay, JourneysBetween{}); err != nil {
 			t.Fatalf("count %d: %v", count, err)
 		}
 		edit, _ := finished(f.draft)
@@ -656,7 +688,7 @@ func TestMoveDays_ACountBelowOneIsOneDay(t *testing.T) {
 func TestMoveDays_AHugeCountIsOnlyTheDaysThatExist(t *testing.T) {
 	f := planOf(t, 0, "1: A | 2: B")
 	done := make(chan error, 1)
-	go func() { done <- f.draft.moveDays(1, 10, 1<<40, DisplacedStay) }()
+	go func() { done <- f.draft.moveDays(1, 10, 1<<40, DisplacedStay, JourneysBetween{}) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -673,7 +705,7 @@ func TestMoveDays_AHugeCountIsOnlyTheDaysThatExist(t *testing.T) {
 
 func TestMoveDays_RemoveDeletesWhatTheDestinationHeldAndNothingElse(t *testing.T) {
 	f := planOf(t, 0, "5: X | 6: Hike Lunch | 7: Villa Dinner* Shop | 8: Y")
-	if err := f.draft.moveDays(6, 7, 1, DisplacedRemove); err != nil {
+	if err := f.draft.moveDays(6, 7, 1, DisplacedRemove, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -693,7 +725,7 @@ func TestMoveDays_RemoveDeletesWhatTheDestinationHeldAndNothingElse(t *testing.T
 
 func TestMoveDays_RemoveSparesWhatIsItselfMovingOn(t *testing.T) {
 	f := planOf(t, 0, "3: A | 4: B | 5: C")
-	if err := f.draft.moveDays(3, 4, 2, DisplacedRemove); err != nil {
+	if err := f.draft.moveDays(3, 4, 2, DisplacedRemove, JourneysBetween{}); err != nil {
 		t.Fatalf("moveDays: %v", err)
 	}
 	edit, _ := finished(f.draft)
@@ -721,7 +753,7 @@ func TestMoveDays_RemoveOrSwapWithNothingToMoveIsRefusedWhole(t *testing.T) {
 		{"swap with a day that holds only a booking", 3, DisplacedSwap, "Dinner"},
 	} {
 		f := planOf(t, 8, plan)
-		err := f.draft.moveDays(tc.from, 7, 1, tc.how)
+		err := f.draft.moveDays(tc.from, 7, 1, tc.how, JourneysBetween{})
 		var empty *NothingToMoveError
 		if !errors.As(err, &empty) || empty.FromDay != tc.from || empty.Count != 1 {
 			t.Fatalf("%s: err = %v, want a NothingToMoveError for day %d", tc.name, err, tc.from)
@@ -736,7 +768,7 @@ func TestMoveDays_RemoveOrSwapWithNothingToMoveIsRefusedWhole(t *testing.T) {
 	}
 
 	f := planOf(t, 8, plan)
-	if err := f.draft.moveDays(5, 7, 1, DisplacedStay); err != nil {
+	if err := f.draft.moveDays(5, 7, 1, DisplacedStay, JourneysBetween{}); err != nil {
 		t.Errorf("an empty day moved onto another: err = %v, want none: nothing is lost by it", err)
 	}
 }
@@ -744,7 +776,7 @@ func TestMoveDays_RemoveOrSwapWithNothingToMoveIsRefusedWhole(t *testing.T) {
 func TestMoveDays_StayAndSwapRemoveNothing(t *testing.T) {
 	for _, how := range []Displaced{DisplacedStay, DisplacedSwap} {
 		f := planOf(t, 0, "6: Hike | 7: Villa Shop")
-		if err := f.draft.moveDays(6, 7, 1, how); err != nil {
+		if err := f.draft.moveDays(6, 7, 1, how, JourneysBetween{}); err != nil {
 			t.Fatalf("moveDays: %v", err)
 		}
 		edit, _ := finished(f.draft)

@@ -327,6 +327,8 @@ type recordingAIProvider struct {
 	mu      sync.Mutex
 	turns   [][]ai.Event
 	prompts []string
+	// said is the last message of each request.
+	said    []string
 	offered [][]string
 }
 
@@ -340,6 +342,7 @@ func (p *recordingAIProvider) ChatStream(_ context.Context, req *ai.ChatRequest)
 	turn := p.turns[min(len(p.prompts), len(p.turns)-1)]
 	p.prompts = append(p.prompts, req.SystemPrompt)
 	p.offered = append(p.offered, names)
+	p.said = append(p.said, req.Messages[len(req.Messages)-1].Content)
 	ch := make(chan ai.Event, len(turn))
 	for _, ev := range turn {
 		ch <- ev

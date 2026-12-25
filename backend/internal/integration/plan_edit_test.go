@@ -252,10 +252,10 @@ func TestPlanEdit_ADatedTripHasALastDayAndAnUndatedOneDoesNot(t *testing.T) {
 			t.Errorf("a move to day %d of a 3-day trip: err = %v, want day %d outside days 1 to 3", day, err, day)
 		}
 	}
-	if _, err := dated.tripSvc.MoveItineraryDays(ctx, dated.owner.ID, dated.trip.ID, 1, 4, 1, trip.DisplacedStay); err == nil {
+	if _, err := dated.tripSvc.MoveItineraryDays(ctx, dated.owner.ID, dated.trip.ID, 1, 4, 1, trip.DisplacedStay, trip.JourneysBetween{}); err == nil {
 		t.Error("a day moved past the trip's end was accepted")
 	}
-	if _, err := dated.tripSvc.MoveItineraryDays(ctx, dated.owner.ID, dated.trip.ID, 1, 3, 2, trip.DisplacedStay); err == nil {
+	if _, err := dated.tripSvc.MoveItineraryDays(ctx, dated.owner.ID, dated.trip.ID, 1, 3, 2, trip.DisplacedStay, trip.JourneysBetween{}); err == nil {
 		t.Error("a run of days that ends past the trip's end was accepted")
 	}
 	dated.wantStored("refused moves", "1: Hike Lunch | 3: Museum")
@@ -287,7 +287,7 @@ func TestPlanEdit_OnlyTheOwnerAndEditorsChangeThePlan(t *testing.T) {
 			return err
 		},
 		"move days": func(userID uuid.UUID) error {
-			_, err := e.tripSvc.MoveItineraryDays(ctx, userID, e.trip.ID, 1, 2, 1, trip.DisplacedSwap)
+			_, err := e.tripSvc.MoveItineraryDays(ctx, userID, e.trip.ID, 1, 2, 1, trip.DisplacedSwap, trip.JourneysBetween{})
 			return err
 		},
 		"remove items": func(userID uuid.UUID) error {
@@ -405,7 +405,7 @@ func TestPlanEdit_WholeDayChangesLeaveBookedItemsAndNamingOneDoesNot(t *testing.
 	ctx := context.Background()
 	e.bookItem("Flight")
 
-	edit, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedStay)
+	edit, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedStay, trip.JourneysBetween{})
 	if err != nil {
 		t.Fatalf("move day 1: %v", err)
 	}
@@ -415,14 +415,14 @@ func TestPlanEdit_WholeDayChangesLeaveBookedItemsAndNamingOneDoesNot(t *testing.
 	}
 
 	var empty *trip.NothingToMoveError
-	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedSwap); !errors.As(err, &empty) {
+	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedSwap, trip.JourneysBetween{}); !errors.As(err, &empty) {
 		t.Fatalf("a swap from a day that holds only a booking: err = %v, want a NothingToMoveError", err)
 	}
-	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedRemove); !errors.As(err, &empty) {
+	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 1, 2, 1, trip.DisplacedRemove, trip.JourneysBetween{}); !errors.As(err, &empty) {
 		t.Fatalf("a removal by a day that holds only a booking: err = %v, want a NothingToMoveError", err)
 	}
 	e.wantStored("after the refused swap and removal", "1: Flight | 2: Museum Hike Lunch")
-	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 2, 1, 1, trip.DisplacedSwap); err != nil {
+	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 2, 1, 1, trip.DisplacedSwap, trip.JourneysBetween{}); err != nil {
 		t.Fatalf("swap days 2 and 1: %v", err)
 	}
 	e.wantStored("days swapped", "1: Flight Museum Hike Lunch")
@@ -456,7 +456,7 @@ func TestPlanEdit_WholeDayChangesLeaveBookedItemsAndNamingOneDoesNot(t *testing.
 
 func TestPlanEdit_SwappingTheTwoHalvesOfATrip(t *testing.T) {
 	e := newPlanEnv(t, 8, "1: A1 A2 A3 | 2: B1 B2 | 3: C1 | 4: D1 D2 | 5: E1 E2 | 6: F1 | 7: G1 G2 G3 | 8: H1")
-	edit, err := e.tripSvc.MoveItineraryDays(context.Background(), e.editor.ID, e.trip.ID, 1, 5, 4, trip.DisplacedSwap)
+	edit, err := e.tripSvc.MoveItineraryDays(context.Background(), e.editor.ID, e.trip.ID, 1, 5, 4, trip.DisplacedSwap, trip.JourneysBetween{})
 	if err != nil {
 		t.Fatalf("swap: %v", err)
 	}
@@ -474,7 +474,7 @@ func TestPlanEdit_AMoveThatRemovesWhatWasThereDeletesOnlyThat(t *testing.T) {
 	ctx := context.Background()
 	e.bookItem("Dinner")
 
-	edit, err := e.tripSvc.MoveItineraryDays(ctx, e.editor.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove)
+	edit, err := e.tripSvc.MoveItineraryDays(ctx, e.editor.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove, trip.JourneysBetween{})
 	if err != nil {
 		t.Fatalf("move day 6 onto day 7: %v", err)
 	}
@@ -498,7 +498,7 @@ func TestPlanEdit_AMoveThatRemovesWhatWasThereDeletesOnlyThat(t *testing.T) {
 	if _, err := e.tripSvc.MoveItineraryItems(ctx, e.owner.ID, e.trip.ID, []uuid.UUID{e.id("Lunch")}, 8, 0, trip.DisplacedSwap); !errors.Is(err, trip.ErrSwapNeedsDays) {
 		t.Errorf("a swap of a named item: err = %v, want ErrSwapNeedsDays", err)
 	}
-	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.viewer.ID, e.trip.ID, 7, 8, 1, trip.DisplacedRemove); !errors.Is(err, trip.ErrNotOwnerOrEditor) {
+	if _, err := e.tripSvc.MoveItineraryDays(ctx, e.viewer.ID, e.trip.ID, 7, 8, 1, trip.DisplacedRemove, trip.JourneysBetween{}); !errors.Is(err, trip.ErrNotOwnerOrEditor) {
 		t.Errorf("a viewer's replacing move: err = %v, want ErrNotOwnerOrEditor", err)
 	}
 	e.wantStored("after the refused moves", "5: Inari | 7: Dinner Lunch | 8: Hike")
@@ -675,7 +675,7 @@ func TestPlanEdit_EditsToOneTripTakeTurns(t *testing.T) {
 				case 0:
 					_, err = e.tripSvc.MoveItineraryItems(ctx, e.owner.ID, e.trip.ID, []uuid.UUID{e.id(names[r.Intn(16)]), e.id(names[r.Intn(16)])}, 1+r.Intn(5), r.Intn(4), trip.DisplacedStay)
 				case 1:
-					_, err = e.tripSvc.MoveItineraryDays(ctx, e.editor.ID, e.trip.ID, 1+r.Intn(5), 1+r.Intn(5), 1+r.Intn(2), trip.Displaced(r.Intn(2)))
+					_, err = e.tripSvc.MoveItineraryDays(ctx, e.editor.ID, e.trip.ID, 1+r.Intn(5), 1+r.Intn(5), 1+r.Intn(2), trip.Displaced(r.Intn(2)), trip.JourneysBetween{Said: true})
 				case 2:
 					_, err = e.tripSvc.MoveItineraryItem(ctx, e.owner.ID, e.trip.ID, e.id(names[r.Intn(16)]), 1+r.Intn(5), r.Intn(4))
 				}
@@ -905,7 +905,7 @@ func TestPlanEdit_AWriteThatMissesARowUndoesTheWholeChange(t *testing.T) {
 			return err
 		}},
 		"a move that removed rows and then misses one": {"UPDATE", "Lunch", func(e *planEnv) error {
-			_, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove)
+			_, err := e.tripSvc.MoveItineraryDays(ctx, e.owner.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove, trip.JourneysBetween{})
 			return err
 		}},
 		"a reorder that misses a row": {"UPDATE", "Hike", func(e *planEnv) error {
@@ -934,7 +934,7 @@ func TestPlanEdit_ADeadlockAtAnyWriteIsThePlanChangedUnderneath(t *testing.T) {
 	} {
 		e := newPlanEnv(t, 8, plan)
 		install(e)
-		_, err := e.tripSvc.MoveItineraryDays(context.Background(), e.owner.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove)
+		_, err := e.tripSvc.MoveItineraryDays(context.Background(), e.owner.ID, e.trip.ID, 6, 7, 1, trip.DisplacedRemove, trip.JourneysBetween{})
 		if !errors.Is(err, trip.ErrPlanChangedUnderneath) {
 			t.Errorf("%s: err = %v, want ErrPlanChangedUnderneath", name, err)
 		}
@@ -1239,7 +1239,7 @@ func TestChat_ClearingADayAfterMovingOntoItKeepsWhatWasMoved(t *testing.T) {
 // to call create_itinerary_items: with copies of the items it had just moved.
 func TestChat_AfterAMoveOrADeleteTheModelIsNotAskedToCreateWhatItDescribed(t *testing.T) {
 	for name, tc := range map[string]struct{ call, args, said, stored string }{
-		"a move":   {"move_itinerary_items", `{"from_day":6,"to_day":7}`, "Done! I've updated your itinerary: the hike and lunch are on Day 7 now, after the villa.", "7: Villa Hike Lunch"},
+		"a move":   {"move_itinerary_items", `{"from_day":6,"to_day":7,"existing":"keep"}`, "Done! I've updated your itinerary: the hike and lunch are on Day 7 now, after the villa.", "7: Villa Hike Lunch"},
 		"a delete": {"delete_itinerary_items", `{"days":[7]}`, "Done. Your itinerary now has a free Day 7; I've removed the villa.", "6: Hike Lunch"},
 	} {
 		e := newPlanEnv(t, 8, "6: Hike Lunch | 7: Villa")
@@ -1309,7 +1309,7 @@ func TestChat_TwoItemsInOneStringChangeNothing(t *testing.T) {
 // goes on showing them.
 func TestChat_ADayPastTheEndOfAShortenedTripCanBeEmptied(t *testing.T) {
 	for args, want := range map[string]struct{ call, stored, code string }{
-		`{"from_day":8,"to_day":7}`:                   {"move_itinerary_items", "6: Hike | 7: Villa Market", ""},
+		`{"from_day":8,"to_day":7,"existing":"keep"}`: {"move_itinerary_items", "6: Hike | 7: Villa Market", ""},
 		`{"days":[8]}`:                                {"delete_itinerary_items", "6: Hike | 7: Villa", ""},
 		`{"days":[6,8]}`:                              {"delete_itinerary_items", "7: Villa", ""},
 		`{"from_day":7,"to_day":8}`:                   {"move_itinerary_items", "6: Hike | 7: Villa | 8: Market", "day_outside_trip"},
@@ -1511,7 +1511,7 @@ func TestChat_EachTurnListsThePlanAsItIsStoredThen(t *testing.T) {
 	if want := "  Day 1:\n    1. " + hike + "\n    2. " + lunch + "\n  Day 2:\n    1. " + museum + "\n"; !strings.Contains(before, want) {
 		t.Errorf("the first turn's prompt lacks the plan as it was:\n%s", want)
 	}
-	if want := "  Day 1:\n    1. " + lunch + "\n    2. " + museum + "\n  Day 3:\n    1. " + hike + "\n"; !strings.Contains(after, want) {
+	if want := "  Day 1:\n    1. " + lunch + "\n    2. " + museum + "\n  Day 2: nothing planned\n  Day 3:\n    1. " + hike + "\n"; !strings.Contains(after, want) {
 		t.Errorf("the second turn's prompt lacks the plan as edited outside the chat:\n%s", want)
 	}
 	for i, prompt := range []string{before, after} {

@@ -307,7 +307,7 @@ func (t *EditItineraryTool) Execute(ctx context.Context, args json.RawMessage) (
 		return planResultJSON(map[string]any{
 			"error":         "no_such_item",
 			"changed_count": 0,
-			"plan_now":      planWholeNow(items, pgtype.Date{}),
+			"plan_now":      planAsItIs(ctx, t.tripSvc, t.userID, t.tripID, items),
 			"message":       "NOTHING WAS CHANGED. " + strings.Join(problems, ". ") + ". " + planNowWhole,
 		})
 	}

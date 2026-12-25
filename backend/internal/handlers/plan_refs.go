@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -80,9 +81,10 @@ func (p *planTurn) placedSoFar() []uuid.UUID {
 // built when a turn starts, and access can end before they run.
 type planEditor interface {
 	GetItineraryForOwnerOrEditor(ctx context.Context, callerID, tripID uuid.UUID) ([]dbgen.ItineraryItem, error)
+	GetByIDOrCollaborator(ctx context.Context, userID, tripID uuid.UUID) (*dbgen.Trip, error)
 	MoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, targetDay, targetPos int, displaced trip.Displaced) (*trip.PlanEdit, error)
 	MoveItineraryItemsBeside(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, anchor uuid.UUID, after bool) (*trip.PlanEdit, error)
-	MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced trip.Displaced) (*trip.PlanEdit, error)
+	MoveItineraryDays(ctx context.Context, userID, tripID uuid.UUID, fromDay, toDay, count int, displaced trip.Displaced, between trip.JourneysBetween) (*trip.PlanEdit, error)
 	RemoveItineraryItems(ctx context.Context, userID, tripID uuid.UUID, itemIDs []uuid.UUID, days []int, keep []uuid.UUID) (*trip.PlanEdit, error)
 	EditItineraryItems(ctx context.Context, userID, tripID uuid.UUID, edits []trip.ItemEdit) (*trip.PlanEdit, error)
 }
@@ -263,7 +265,9 @@ func timesText(t trip.Times) string {
 // position in the day is its place in Items. Day 0 holds the items with no
 // day.
 type planDay struct {
-	Day         int      `json:"day"`
+	Day int `json:"day"`
+	// ThroughDay ends a run of days with nothing on them.
+	ThroughDay  int      `json:"through_day,omitempty"`
 	Unscheduled bool     `json:"unscheduled,omitempty"`
 	Date        string   `json:"date,omitempty"`
 	Items       []string `json:"items"`
@@ -310,7 +314,10 @@ func planDaysNow(plan []dbgen.ItineraryItem, start pgtype.Date, days []int) []pl
 	return out
 }
 
-func planWholeNow(plan []dbgen.ItineraryItem, start pgtype.Date, also ...int) []planDay {
+// planWholeNow is every day of the plan up to lastDay, or up to the last one
+// planned when lastDay is 0. Days with nothing on them are given as runs,
+// except those in also, which a change just touched.
+func planWholeNow(plan []dbgen.ItineraryItem, start pgtype.Date, lastDay int, also ...int) []planDay {
 	days := slices.Clone(also)
 	for _, it := range plan {
 		if day := planItemDay(it); !slices.Contains(days, day) {
@@ -318,7 +325,41 @@ func planWholeNow(plan []dbgen.ItineraryItem, start pgtype.Date, also ...int) []
 		}
 	}
 	slices.Sort(days)
-	return planDaysNow(plan, start, days)
+	var out []planDay
+	reached := 0
+	emptyUpTo := func(day int) {
+		if day <= reached {
+			return
+		}
+		run := planDaysNow(nil, start, []int{reached + 1})[0]
+		if day > run.Day {
+			run.ThroughDay = day
+			if start.Valid {
+				run.Date += " to " + tripDayLabel(start.Time, day)
+			}
+		}
+		out = append(out, run)
+	}
+	for _, d := range planDaysNow(plan, start, days) {
+		if d.Day > 0 {
+			emptyUpTo(d.Day - 1)
+			reached = d.Day
+		}
+		out = append(out, d)
+	}
+	emptyUpTo(lastDay)
+	return out
+}
+
+// planAsItIs is planWholeNow for an answer to a call that changed nothing. A
+// trip that cannot be read leaves out its dates and the empty days at its end.
+func planAsItIs(ctx context.Context, tripSvc planEditor, userID, tripID uuid.UUID, items []dbgen.ItineraryItem) []planDay {
+	t, err := tripSvc.GetByIDOrCollaborator(ctx, userID, tripID)
+	if err != nil {
+		slog.Warn("could not read the trip for its dates", "trip_id", tripID, "error", err)
+		return planWholeNow(items, pgtype.Date{}, 0)
+	}
+	return planWholeNow(items, t.StartDate, trip.LastDay(*t))
 }
 
 func planItemEntry(it dbgen.ItineraryItem, ref string) map[string]any {
@@ -350,7 +391,7 @@ func planEditResult(edit *trip.PlanEdit, whole bool) map[string]any {
 	refsBefore := planRefs(append(slices.Clone(edit.Plan), edit.Removed...))
 	result := map[string]any{"plan_now": planDaysNow(edit.Plan, edit.Trip.StartDate, edit.Days)}
 	if whole {
-		result["plan_now"] = planWholeNow(edit.Plan, edit.Trip.StartDate, edit.Days...)
+		result["plan_now"] = planWholeNow(edit.Plan, edit.Trip.StartDate, trip.LastDay(edit.Trip), edit.Days...)
 	}
 	if len(edit.Moved) > 0 {
 		moved := make([]map[string]any, len(edit.Moved))
@@ -427,7 +468,21 @@ func planEditProblem(err error, verb string) map[string]any {
 	var outside *trip.DayOutOfRangeError
 	var empty *trip.NothingToMoveError
 	var unfit *trip.ItemEditError
+	var held *trip.DaysHeldError
+	var needed *trip.JourneyNeededError
 	switch {
+	case errors.As(err, &held):
+		message := fmt.Sprintf("NOTHING WAS %s. There is already something on %s (%s), and the call did not say what happens to it. Make the same call again (from_day %d, day_count %d, to_day %d) with existing: \"swap\" to exchange the days, which is what flipping or swapping two parts of the trip means; \"keep\" to have both on those days; \"remove\" to delete what is there, only if the traveler asked for that.",
+			verb, daySpan(held.Day, held.Day+held.Count-1), plural(held.Items, "item", "items"), held.FromDay, held.Count, held.Day)
+		if held.Journeys != nil {
+			message += " For \"swap\": " + askWhichJourney(held.Journeys)
+		}
+		return map[string]any{"error": "existing_needed", "message": message}
+	case errors.As(err, &needed):
+		return map[string]any{
+			"error":   "journey_needed",
+			"message": fmt.Sprintf("NOTHING WAS %s. %s", verb, askWhichJourney(needed)),
+		}
 	case errors.As(err, &unfit):
 		return map[string]any{
 			"error":   "invalid_edit",
@@ -489,6 +544,27 @@ func planEditProblem(err error, verb string) map[string]any {
 			"message": fmt.Sprintf("NOTHING WAS %s because of a temporary problem. Tell the traveler it did not go through and they can ask again.", verb),
 		}
 	}
+}
+
+// askWhichJourney gives the call to make in full: asked for the one argument,
+// the model sent it and left out day_count.
+func askWhichJourney(needed *trip.JourneyNeededError) string {
+	refs := planRefs(needed.Plan)
+	names := make([]string, len(needed.Journeys))
+	for i, it := range needed.Journeys {
+		names[i] = fmt.Sprintf("[%s] %q on %s", refs[it.ID], planTitle(it), planDayName(planItemDay(it)))
+	}
+	call := fmt.Sprintf(`{"from_day":%d,"day_count":%d,"to_day":%d,"existing":"swap","journey_between":`, needed.FromDay, needed.Count, needed.ToDay)
+	example := "REF"
+	if len(needed.Journeys) == 1 {
+		example = refs[needed.Journeys[0].ID]
+	}
+	ask := fmt.Sprintf(`Where the two parts meet there is %s. What takes the traveler from the one part of the trip to the other, such as the train between two cities, stays there; an arrival, a flight home, a day trip or a local ride moves with its day. If one of these stays, call again with %s[%q]}, with the refs of those that stay in journey_between. If none does, call again with %s["none"]}.`,
+		strings.Join(names, " and "), call, example, call)
+	if needed.Blocker != nil {
+		ask += fmt.Sprintf(" %q stands between the one you named and the other part: name both or neither.", planTitle(*needed.Blocker))
+	}
+	return ask
 }
 
 // planResultJSON writes a tool result with &, < and > as they are. The
