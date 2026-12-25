@@ -54,9 +54,9 @@ func TestMergeFlight(t *testing.T) {
 	const thrice = "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 16T08:00>16T12:00, M1 YOW-CUN 21T08:00>21T12:00"
 	const once = "M1 YOW-CUN 13T08:00>13T12:00"
 	const apart = ""
-	// own is which of the booking's fields the mail gives: all of them, those
-	// of a flight that is as it was, or none, where it is of a later flight.
-	const all, same, none = "TUTCadl", "UTCadl", ""
+	// own is which of the booking's fields the mail gives, beside its title
+	// (TestMergeFlight_Title): all, or none where it is of a later flight.
+	const all, none = "UTCadl", ""
 	// Or those of the booking's own flight that is the first now.
 	const turned = "CUNYOW"
 	for _, tc := range []struct {
@@ -67,12 +67,12 @@ func TestMergeFlight(t *testing.T) {
 		{"the way home", round, "M2 CUN-YOW 21T13:00>21T18:00", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 21T13:00>21T18:00", none},
 		{"moved, with no arrival", round, "M2 CUN-YOW 21T13:00>", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 21T13:00>", none},
 		{"as it was, with no arrival", round, "? CUN-YOW 20T12:00>", round, none},
-		{"by a number spaced another way", round, "m2 Cancun-Ottawa 21>", "M1 YOW-CUN 13T08:00>13T12:00, M2 Cancun-Ottawa 21>", none},
+		{"by a number spaced another way", round, "m2 Cancun-Ottawa 21T12:00>", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 21T12:00>", none},
 		{"by its airports, on another flight", round, "M9 CUN-YOW 22T15:00>", "M1 YOW-CUN 13T08:00>13T12:00, M9 CUN-YOW 22T15:00>", none},
 		{"to another airport", round, "M9 CUN-YYZ 20T15:00>20T19:00", apart, none},
 		{"by its number, to another airport", round, "M2 CUN-YYZ 20T15:00>20T19:00", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YYZ 20T15:00>20T19:00", none},
 		{"by its date alone", round, "? Cancun-Ottawa 20T13:00>", apart, none},
-		{"by its time alone", round, "? Cancun-Ottawa 20T12:00>", "M1 YOW-CUN 13T08:00>13T12:00, M2 Cancun-Ottawa 20T12:00>20T17:00", none},
+		{"by its time alone", round, "? Cancun-Ottawa 20T12:00>", round, none},
 		{"two flights for two", connecting, "M4 CUN-YYZ 21T12:00>21T17:00, M5 YYZ-YOW 21T19:00>21T20:00",
 			"M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00, M4 CUN-YYZ 21T12:00>21T17:00, M5 YYZ-YOW 21T19:00>21T20:00", none},
 		{"one flight for two", connecting, "M6 CUN-YOW 20T12:00>20T18:00",
@@ -85,10 +85,10 @@ func TestMergeFlight(t *testing.T) {
 		{"the first flight of the way out", connecting, "M1 YOW-YYZ 13T05:00>13T06:00", strings.Replace(connecting, "13T06:00>13T07:00", "13T05:00>13T06:00", 1), "UTCad"},
 		{"a connection of the way out, another day", connecting, "M3 YYZ-CUN 14T10:00>14T13:00", apart, none},
 		{"a way home not booked before", "M1 YOW-CUN 13T08:00>13T12:00", "M2 CUN-YOW 20T12:00>20T17:00", apart, none},
-		{"the whole trip moved", round, "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", same},
-		{"the whole trip, listed out of order", round, "M2 CUN-YOW 21T12:00>21T17:00, M1 YOW-CUN 14T08:00>14T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", same},
-		{"to one listed out of order", "M2 CUN-YOW 20>, M1 YOW-CUN 13>", "M1 YOW-CUN 14>", "M1 YOW-CUN 14>, M2 CUN-YOW 20>", same},
-		{"the way out", round, "M1 YOW-CUN 14T08:00>14T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 20T12:00>20T17:00", same},
+		{"the whole trip moved", round, "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", all},
+		{"the whole trip, listed out of order", round, "M2 CUN-YOW 21T12:00>21T17:00, M1 YOW-CUN 14T08:00>14T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 21T12:00>21T17:00", all},
+		{"to one listed out of order", "M2 CUN-YOW 20>, M1 YOW-CUN 13>", "M1 YOW-CUN 14T08:00>", "M1 YOW-CUN 14T08:00>, M2 CUN-YOW 20>", all},
+		{"the way out", round, "M1 YOW-CUN 14T08:00>14T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 20T12:00>20T17:00", all},
 		{"the way out, past the way home", round, "M1 YOW-CUN 24T08:00>24T12:00", "M2 CUN-YOW 20T12:00>20T17:00, M1 YOW-CUN 24T08:00>24T12:00", turned},
 		{"flights that overlap", round, "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 13T10:00>13T17:00", apart, none},
 		{"another itinerary, listed out of order", round, "M8 JFK-LHR 28T08:00>, M9 LHR-JFK 25T08:00>", "M9 LHR-JFK 25T08:00>, M8 JFK-LHR 28T08:00>", all},
@@ -97,15 +97,15 @@ func TestMergeFlight(t *testing.T) {
 		{"another flight altogether", round, "M9 LHR-JFK 25>", apart, none},
 		{"another itinerary altogether", round, "M9 LHR-JFK 25T08:00>, M8 JFK-LHR 28T08:00>", "M9 LHR-JFK 25T08:00>, M8 JFK-LHR 28T08:00>", all},
 		{"perhaps another, by its names", round, "M9 London-JFK 25T08:00>, M8 JFK-London 28T08:00>", apart, none},
-		{"one of two alike, by its date", twice, "M1 YOW-CUN 20>", "M1 YOW-CUN 13>, M2 CUN-YOW 16>, M1 YOW-CUN 20>, M2 CUN-YOW 26>", none},
+		{"one of two alike, by its date", twice, "M1 YOW-CUN 20T08:00>", "M1 YOW-CUN 13>, M2 CUN-YOW 16>, M1 YOW-CUN 20T08:00>, M2 CUN-YOW 26>", none},
 		{"one of two alike, as near to each", twice, "M1 YOW-CUN 17>", apart, none},
 		{"one of two alike, half way between", thrice, "M1 YOW-CUN 17T20:00>17T23:00", apart, none},
 		{"all of them moved past each other", thrice, "M1 YOW-CUN 18T08:00>18T12:00, M2 CUN-YOW 21T08:00>21T12:00, M1 YOW-CUN 26T08:00>26T12:00",
-			"M1 YOW-CUN 18T08:00>18T12:00, M2 CUN-YOW 21T08:00>21T12:00, M1 YOW-CUN 26T08:00>26T12:00", same},
+			"M1 YOW-CUN 18T08:00>18T12:00, M2 CUN-YOW 21T08:00>21T12:00, M1 YOW-CUN 26T08:00>26T12:00", all},
 		{"its number and airports before its airports", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 16T08:00>16T12:00, M7 YOW-CUN 23T08:00>23T12:00", "M1 YOW-CUN 20T08:00>20T12:00",
 			"M2 CUN-YOW 16T08:00>16T12:00, M1 YOW-CUN 20T08:00>20T12:00, M7 YOW-CUN 23T08:00>23T12:00", turned},
 		{"two as near to the one", once, "M1 YOW-CUN 10T08:00>10T12:00, M1 YOW-CUN 16T08:00>16T12:00", apart, none},
-		{"the one and one more alike", once, "M1 YOW-CUN 14T08:00>14T12:00, M1 YOW-CUN 20T08:00>20T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M1 YOW-CUN 20T08:00>20T12:00", same},
+		{"the one and one more alike", once, "M1 YOW-CUN 14T08:00>14T12:00, M1 YOW-CUN 20T08:00>20T12:00", "M1 YOW-CUN 14T08:00>14T12:00, M1 YOW-CUN 20T08:00>20T12:00", all},
 		{"the last two flights of three", "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-MIA 13T09:00>13T11:00, M4 MIA-CUN 13T13:00>13T15:00", "M3 YYZ-MIA 13T09:30>13T11:30, M4 MIA-CUN 13T13:30>13T15:30",
 			"M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-MIA 13T09:30>13T11:30, M4 MIA-CUN 13T13:30>13T15:30", none},
 		{"a connection by its airports alone", connecting, "? YYZ-CUN 13T10:00>13T13:00", apart, none},
@@ -113,14 +113,20 @@ func TestMergeFlight(t *testing.T) {
 		{"two that could be one", round, "M1 YOW-CUN 14>, M1 YOW-CUN 20>", apart, none},
 		{"past the next, on whose day it would be part of it", twice, "M1 YOW-CUN 14T08:00>, M2 CUN-YOW 14T20:00>", apart, none},
 		{"the way home, its date alone", round, "M2 CUN-YOW 20>20", round, none},
-		{"the way home, to a date alone", round, "M2 CUN-YOW 21>21", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 21>21", none},
-		{"the way out, to a date alone", round, "M1 YOW-CUN 14>", "M1 YOW-CUN 14>, M2 CUN-YOW 20T12:00>20T17:00", same},
-		{"an arrival on another date, with no time", round, "M2 CUN-YOW 20>21", "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 20T12:00>21", none},
-		{"all of it, dates alone", connecting, "M1 YOW-YYZ 13>, M3 YYZ-CUN 13>, M4 CUN-YYZ 20>, M5 YYZ-YOW 20>20", connecting, same},
+		{"the way home, to a date alone", round, "M2 CUN-YOW 21>21", round, none},
+		{"the way out, to a date alone", round, "M1 YOW-CUN 14>", round, "adl"},
+		{"an arrival on another date, with no time", round, "M2 CUN-YOW 20>21", round, none},
+		{"a date alone where another is known", "M1 YOW-CUN 13>, M2 CUN-YOW 20>", "M1 YOW-CUN 14>, M2 CUN-YOW 21>", "M1 YOW-CUN 13>, M2 CUN-YOW 20>", "adl"},
+		{"a date alone where none is known", "M1 YOW-CUN >", "M1 YOW-CUN 14>", "M1 YOW-CUN 14>", all},
+		{"a date alone where none is known, with no number", "M1 YOW-CUN >", "? YOW-CUN 14>", "M1 YOW-CUN 14>", all},
+		{"a number and a date alone where neither is known", "? YOW-CUN >", "M1 YOW-CUN 14>", "M1 YOW-CUN 14>", all},
+		{"a connection by another airport, dates alone", "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00", "? YOW-YUL 14>, ? YUL-CUN 14>", apart, none},
+		{"another flight on another day, by its date alone", round, "M9 CUN-YOW 21>", round, none},
+		{"all of it, dates alone", connecting, "M1 YOW-YYZ 13>, M3 YYZ-CUN 13>, M4 CUN-YYZ 20>, M5 YYZ-YOW 20>20", connecting, all},
 		{"a connection's ends, its date alone", connecting, "? CUN-YOW 20>", connecting, none},
-		{"a connection's ends, another date alone", connecting, "? CUN-YOW 21>", apart, none},
-		{"a connection's ends, with no time", connecting, "? YOW-CUN >", connecting, same},
-		{"the only flight that day, by its date alone", round, "? Cancun-Ottawa 20>", "M1 YOW-CUN 13T08:00>13T12:00, M2 Cancun-Ottawa 20T12:00>20T17:00", none},
+		{"a connection's ends, another date alone", connecting, "? CUN-YOW 21>", connecting, none},
+		{"a connection's ends, with no time", connecting, "? YOW-CUN >", connecting, all},
+		{"the only flight that day, by its date alone", round, "? Cancun-Ottawa 20>", round, none},
 		{"one of two that day, by its date alone", connecting, "? Cancun-Toronto 20>", apart, none},
 		{"times for a date alone", "M1 YOW-CUN 13>, M2 CUN-YOW 20>", "M2 CUN-YOW 20T12:00>20T17:00", "M1 YOW-CUN 13>, M2 CUN-YOW 20T12:00>20T17:00", none},
 		{"the connection of a flight booked alone", "M3 YYZ-CUN 13T09:00>13T12:00", "M1 YOW-YYZ 13>13, M3 YYZ-CUN 13>13", "M1 YOW-YYZ 13>13, M3 YYZ-CUN 13T09:00>13T12:00", all},
@@ -147,10 +153,14 @@ func TestMergeFlight(t *testing.T) {
 			if got := showLegs(flightLegs("flight", m.mail.Details)); got != tc.want {
 				t.Errorf("legs %s\nwant %s", got, tc.want)
 			}
-			if own := m.mail.Title + m.mail.Timezone + m.mail.Address + m.mail.DepartureLocation + m.mail.ArrivalLocation; own != tc.own {
+			if own := m.mail.Timezone + m.mail.Address + m.mail.DepartureLocation + m.mail.ArrivalLocation; own != tc.own {
 				t.Errorf("the mail gives %q, want %q", own, tc.own)
 			}
-			if kept := strings.Contains(string(m.mail.Details), `"seat":"4A"`); kept != (tc.own != all && tc.own != turned) {
+			first := func(legs string) []FlightLeg {
+				sorted, _, _ := flightAsLegs(withLegs(nil, testLegs(t, legs), false), "", "")
+				return FlightJourneys(sorted)[0]
+			}
+			if kept := strings.Contains(string(m.mail.Details), `"seat":"4A"`); kept != sameFlights(first(tc.booked), first(tc.want)) {
 				t.Errorf("the first flight's seat kept: %v, in %s", kept, m.mail.Details)
 			}
 		})
@@ -174,9 +184,10 @@ func TestMergeFlight_AMailWithNoLegs(t *testing.T) {
 		{"the way out", round, `{"flight_number":"M1"}`, "2027-03-13T09:00", "M1 YOW-CUN 13T09:00>, M2 CUN-YOW 20T12:00>20T17:00", true, true},
 		{"the way out, by one flight for two", connecting, `{"departure_airport":"YOW","arrival_airport":"CUN"}`, "2027-03-13T06:00", connecting, true, false},
 		{"a flight of a connection, with no date", connecting, `{"flight_number":"M3"}`, "", connecting, true, false},
-		{"the way out, now one flight, with no time", connecting, `{"flight_number":"M6","departure_airport":"YOW","arrival_airport":"CUN"}`, "", "", false, false},
+		{"the way out, now one flight, with no time", connecting, `{"flight_number":"M6","departure_airport":"YOW","arrival_airport":"CUN"}`, "", connecting, true, false},
 		{"the way home, now one flight, with no time", "M1 YOW-CUN 13T08:00>13T12:00, M4 CUN-YYZ 20T12:00>20T17:00, M5 YYZ-YOW 20T19:00>20T20:00",
-			`{"flight_number":"M6","departure_airport":"CUN","arrival_airport":"YOW"}`, "", "", false, false},
+			`{"flight_number":"M6","departure_airport":"CUN","arrival_airport":"YOW"}`, "",
+			"M1 YOW-CUN 13T08:00>13T12:00, M4 CUN-YYZ 20T12:00>20T17:00, M5 YYZ-YOW 20T19:00>20T20:00", true, false},
 		{"nothing it can be told by", round, `{"seat":"5B"}`, "2027-03-25T09:00", "", false, false},
 		{"to a flight with no legs", itself, `{"flight_number":"M1"}`, "2027-03-13T09:00", "", true, true},
 		{"to one with no legs, of another", itself, `{"flight_number":"M2","departure_airport":"CUN","arrival_airport":"YOW"}`, "2027-03-20T12:00", "", false, false},
@@ -221,7 +232,7 @@ func TestMergeFlight_ReplacesOnlyUnderOneCode(t *testing.T) {
 		t.Error("a booking was replaced by a mail that does not have its code")
 	}
 	m, ok := mergeFlight(existing, mail, true)
-	if !ok || !m.replaced || m.mail.DepartureLocation != "YUL" || m.mail.ArrivalLocation != "PUJ" || m.mail.Title != "Flight YUL → PUJ (P1)" {
+	if !ok || !m.replaced || m.mail.DepartureLocation != "YUL" || m.mail.ArrivalLocation != "PUJ" || m.mail.Title != "Flight YUL → PUJ and back (P1, P2)" {
 		t.Errorf("replaced = %v, by %+v", ok, m.mail)
 	}
 }
@@ -259,6 +270,7 @@ func TestMergeFlight_HowClose(t *testing.T) {
 		{"a part", "M2 CUN-YOW 20T13:00>", 0, true, true, false},
 		{"and more", round + ", M3 YOW-YYZ 25T08:00>", 0, true, false, true},
 		{"moved", "M1 YOW-CUN 14T08:00>14T12:00, M2 CUN-YOW 18T12:00>18T17:00", 3, false, false, true},
+		{"another flight, its date alone", "M9 YOW-CUN 14>, M2 CUN-YOW 20T12:00>20T17:00", 1, false, false, false},
 		{"by another flight", "M1 YOW-CUN 13T08:00>13T12:00, M9 CUN-YOW 20T12:00>20T17:00", 0, false, false, true},
 	} {
 		m, ok := mergeFlight(dbgen.Booking{Type: "flight", DetailsJson: withLegs(nil, testLegs(t, round), false)},
@@ -290,8 +302,8 @@ func TestMergeFlight_ByThePlacesBesideTheDetails(t *testing.T) {
 // A booking with no zone has its dates in its legs alone.
 func TestMergeFlight_ADateIsNotLostToAMailWithNone(t *testing.T) {
 	existing := dbgen.Booking{Type: "flight", DetailsJson: withLegs(nil, testLegs(t, "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00"), false)}
-	if m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Details: []byte(`{"flight_number":"M6","departure_airport":"YOW","arrival_airport":"CUN"}`)}, true); ok {
-		t.Errorf("merged into %s, with no date for the flight", m.mail.Details)
+	if m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Details: []byte(`{"flight_number":"M6","departure_airport":"YOW","arrival_airport":"CUN"}`)}, true); !ok || !strings.Contains(string(m.mail.Details), "M3") || strings.Contains(string(m.mail.Details), "M6") {
+		t.Errorf("merged = %v into %s, want the flights as they were", ok, m.mail.Details)
 	}
 }
 
@@ -440,7 +452,8 @@ func TestBookedLegs(t *testing.T) {
 		{"a zone of its own", `{"departure_timezone":"America/Cancun"}`, toronto, "2027-03-20T07:00:00", cancun},
 		{"no zone", `{"flight_number":"M1"}`, "", "2027-03-20T14:00:00", ""},
 		{"a time", `{"departure_time":"2027-03-20T09:00"}`, toronto, "2027-03-20T09:00", ""},
-		{"two", `{"flight_number":"M1"},{"flight_number":"M2"}`, toronto, "", ""},
+		{"two", `{"flight_number":"M1"},{"flight_number":"M2"}`, toronto, "2027-03-20T08:00:00", toronto},
+		{"two, the other sooner", `{"flight_number":"M1"},{"flight_number":"M2","departure_time":"2027-03-19T08:00"}`, toronto, "", ""},
 	} {
 		b := dbgen.Booking{Type: "flight", DetailsJson: []byte(`{"legs":[` + tc.legs + `]}`), Timezone: pgtype.Text{String: tc.zone, Valid: true},
 			StartTime: pgtype.Timestamptz{Time: time.Date(2027, 3, 20, 12, 0, 0, 0, time.UTC), Valid: true}}
@@ -469,38 +482,6 @@ func TestMergeFlight_AListedFlightWithNoTime(t *testing.T) {
 	}
 }
 
-func TestRepeatsBooking(t *testing.T) {
-	const round = "M1 YOW-CUN 13T08:00>, M2 CUN-YOW 20T12:00>"
-	for _, tc := range []struct {
-		name, booked, merged, from, to string
-		want                           bool
-	}{
-		{"nothing new", "", "", "", "", true},
-		{"the places again", "", "", "YOW", "CUN", true},
-		{"another place to leave from", "", "", "YUL", "", false},
-		{"another to land at", "", "", "", "MEX", false},
-		{"its one flight as a list", "", "M1 YOW-CUN 13T08:00>", "", "", true},
-		{"a list with no time", "M1 YOW-CUN >", "M1 YOW-CUN 13T08:00>", "", "", true},
-		{"a list with its arrival", "", "M1 YOW-CUN 13T08:00>13T12:00", "", "", false},
-		{"the same list", round, round, "", "", true},
-		{"another time home", round, "M1 YOW-CUN 13T08:00>, M2 CUN-YOW 21T12:00>", "", "", false},
-	} {
-		details := func(legs string) []byte {
-			d := []byte(`{"flight_number":"M1"}`)
-			if legs == "" {
-				return d
-			}
-			return withLegs(d, testLegs(t, legs), false)
-		}
-		start := pgtype.Timestamptz{Time: time.Date(2027, 3, 13, 8, 0, 0, 0, time.UTC), Valid: true}
-		b := dbgen.Booking{Type: "flight", StartTime: start, DetailsJson: details(tc.booked), DepartureLocation: pgtype.Text{String: "YOW", Valid: true}, ArrivalLocation: pgtype.Text{String: "CUN", Valid: true}}
-		mail := ParsedBooking{Type: "flight", DepartureLocation: tc.from, ArrivalLocation: tc.to, Details: details(tc.merged)}
-		if got := repeatsBooking(b, flightMerge{mail: mail}, start, pgtype.Timestamptz{}); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 func TestNamesFlight(t *testing.T) {
 	for _, tc := range []struct {
 		details, from, to string
@@ -512,6 +493,7 @@ func TestNamesFlight(t *testing.T) {
 		{`{"arrival_airport":"CUN"}`, "Ottawa", "", false, true}, {``, "Ottawa", "Cancun", false, true},
 		{`{"arrival_airport":"CUN"}`, "", "", false, false}, {``, "", "Cancun", false, false}, {``, "Ottawa", "", false, false},
 		{``, "", "Cancun", true, true}, {``, "Ottawa", "", true, true},
+		{`{"legs":[{"arrival_airport":"CUN","departure_time":"2027-03-13"}]}`, "", "", false, false},
 	} {
 		if got := namesFlight([]byte(tc.details), tc.from, tc.to, tc.hasStart); got != tc.want {
 			t.Errorf("%s, %q to %q: %v, want %v", tc.details, tc.from, tc.to, got, tc.want)
@@ -522,8 +504,8 @@ func TestNamesFlight(t *testing.T) {
 // The first mail to name the flight of a receipt is taken whole.
 func TestMergeFlight_FillsABookingThatNamesNone(t *testing.T) {
 	existing := dbgen.Booking{Type: "flight", Title: "Receipt", DetailsJson: []byte(`{"seat":"4A"}`)}
-	m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Title: "Out", StartTime: "2027-03-13", Timezone: "UTC", Details: []byte(`{"flight_number":"M1"}`)}, false)
-	if !ok || !m.fills || !m.newTimes || m.mail.Title != "Out" || m.mail.StartTime != "" {
+	m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", MailKind: mailItinerary, Title: "Out", StartTime: "2027-03-13", Timezone: "UTC", Details: []byte(`{"flight_number":"M1"}`)}, false)
+	if !ok || !m.fills || !m.newTimes || m.mail.Title != "Flight M1" || m.mail.StartTime != "" {
 		t.Errorf("merged = %v, %+v", ok, m)
 	}
 	if got := showLegs(flightLegs("flight", m.mail.Details)); got != "M1 - 13>" || !strings.Contains(string(m.mail.Details), "4A") {
@@ -537,18 +519,14 @@ func TestMergeFlight_FillsABookingThatNamesNone(t *testing.T) {
 	}
 }
 
-// A mail with a date and no time leaves a flight with no legs its time, or
-// gives it a date whose time is not known: never midnight.
+// A mail with a date and no time leaves a flight with no legs when it is.
 func TestMergeFlight_ADateAloneToAFlightWithNoLegs(t *testing.T) {
 	existing := dbgen.Booking{Type: "flight", StartTime: pgtype.Timestamptz{Time: time.Date(2027, 3, 13, 13, 0, 0, 0, time.UTC), Valid: true},
 		Timezone: pgtype.Text{String: "America/Toronto", Valid: true}, DetailsJson: []byte(`{"flight_number":"M1","departure_airport":"YOW","arrival_airport":"CUN"}`)}
-	for _, tc := range []struct {
-		when, legs string
-		moved      bool
-	}{{"2027-03-13", "", false}, {"2027-03-14", "M1 YOW-CUN 14>", true}} {
-		m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", StartTime: tc.when, Timezone: "America/Cancun", Details: []byte(`{"flight_number":"M1"}`)}, true)
-		if got := showLegs(flightLegs("flight", m.mail.Details)); !ok || m.mail.StartTime != "" || m.newTimes != tc.moved || got != tc.legs || (m.mail.Timezone == "") == tc.moved {
-			t.Errorf("%s: merged %v, starts %q in %q, moved %v, legs %q; want no start, moved %v, %q", tc.when, ok, m.mail.StartTime, m.mail.Timezone, m.newTimes, got, tc.moved, tc.legs)
+	for _, when := range []string{"2027-03-13", "2027-03-14"} {
+		m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", StartTime: when, Timezone: "America/Cancun", Details: []byte(`{"flight_number":"M1"}`)}, true)
+		if got := showLegs(flightLegs("flight", m.mail.Details)); !ok || m.mail.StartTime != "" || m.mail.Timezone != "" || m.newTimes || got != "" {
+			t.Errorf("%s: merged %v, starts %q in %q, moved %v, legs %q; want nothing new", when, ok, m.mail.StartTime, m.mail.Timezone, m.newTimes, got)
 		}
 	}
 	// With legs that cannot be read the date has nowhere to go, and says
@@ -577,25 +555,290 @@ func TestMergeFlight_ADateTheTravelerGaveATime(t *testing.T) {
 	}
 }
 
-// Another itinerary known by its dates has no start, and not midnight's.
-func TestMergeFlight_ReplacedByDatesAlone(t *testing.T) {
-	existing := dbgen.Booking{Type: "flight", Title: "Trip", StartTime: pgtype.Timestamptz{Time: time.Date(2027, 3, 13, 13, 0, 0, 0, time.UTC), Valid: true},
-		DetailsJson: []byte(`{"legs":[{"flight_number":"M1","departure_airport":"YOW","arrival_airport":"CUN","departure_time":"2027-03-13T08:00","departure_timezone":"America/Toronto"}]}`)}
-	m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", StartTime: "2027-03-15", Timezone: "Europe/London",
-		Details: []byte(`{"legs":[{"flight_number":"P1","departure_airport":"LHR","arrival_airport":"PUJ","departure_time":"2027-03-15","departure_timezone":"Europe/London"}]}`)}, true)
-	if !ok || !m.replaced || !m.newTimes || m.mail.StartTime != "" {
-		t.Errorf("merged %v, replaced %v, new times %v, starts %q", ok, m.replaced, m.newTimes, m.mail.StartTime)
+// Another itinerary known by its dates alone may be of the day it was bought.
+func TestMergeFlight_ReplacedOnlyByOneWithATime(t *testing.T) {
+	existing := dbgen.Booking{Type: "flight", DetailsJson: withLegs(nil, testLegs(t, "M1 YOW-CUN 13T08:00>"), false)}
+	for mailed, want := range map[string]bool{"P1 LHR-PUJ 15>": false, "P1 LHR-PUJ >": false, "P1 LHR-PUJ 15T08:00>": true} {
+		m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Timezone: "UTC", Details: withLegs(nil, testLegs(t, mailed), false)}, true)
+		if ok != want || m.replaced != want {
+			t.Errorf("%s: merged %v, replaced %v, want %v", mailed, ok, m.replaced, want)
+		}
 	}
 }
 
-// A mail that is the first to say when a booked flight leaves gives it its name
-// too; a reminder does not.
-func TestMergeFlight_TheNameOfTheFirstMailWithADate(t *testing.T) {
-	for booked, want := range map[string]string{"": "Trip flights", `,"departure_time":"2027-03-13"`: ""} {
-		existing := dbgen.Booking{Type: "flight", Title: "Your seat", DetailsJson: []byte(`{"legs":[{"flight_number":"M1"` + booked + `}]}`)}
-		m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Title: "Trip flights", StartTime: "2027-03-13T08:00", Timezone: "UTC", Details: []byte(`{"flight_number":"M1"}`)}, true)
-		if !ok || m.mail.Title != want {
-			t.Errorf("booked %s: merged %v, renamed %q, want %q", existing.DetailsJson, ok, m.mail.Title, want)
+func TestMergeFlight_Title(t *testing.T) {
+	const once, built = "M1 YOW-CUN 13T08:00>13T12:00", "Flight YOW → CUN (M1)"
+	const round = once + ", M2 CUN-YOW 20T12:00>20T17:00"
+	const both = "Flight YOW → CUN and back (M1, M2)"
+	for _, tc := range []struct{ name, booked, title, mailed, want string }{
+		{"a check-in", round, "Trip", once, both},
+		{"another flight for it", round, both, "M7 YOW-CUN 13T08:00>", "Flight YOW → CUN and back (M7, M2)"},
+		{"the way home", once, built, round, both},
+		{"the way home, by another flight", round, both, "M9 CUN-YOW 21T12:00>", "Flight YOW → CUN and back (M1, M9)"},
+		{"another first flight", "M1 YOW-CUN 13T08:00>", built, "M7 YOW-CUN 13T08:00>", "Flight YOW → CUN (M7)"},
+		{"the connection to it", "M3 YYZ-CUN 13T09:00>", "Flight YYZ → CUN (M3)", "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>", "Flight YOW → CUN (M1, M3)"},
+	} {
+		for _, kind := range []string{mailItinerary, mailNotice, ""} {
+			existing := dbgen.Booking{Type: "flight", Title: tc.title, DetailsJson: withLegs(nil, testLegs(t, tc.booked), false)}
+			m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Title: "Mail", MailKind: kind, Timezone: "UTC", Details: withLegs(nil, testLegs(t, tc.mailed), false)}, true)
+			if !ok || m.mail.Title != tc.want {
+				t.Errorf("%s, %q: merged %v, titled %q, want %q", tc.name, kind, ok, m.mail.Title, tc.want)
+			}
+		}
+	}
+}
+
+// A mail certainly older than the booking's latest only adds to it.
+func TestMergeFlight_AnOlderMail(t *testing.T) {
+	const round = "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 20T12:00>20T17:00"
+	const connecting = "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00, M2 CUN-YOW 20T12:00>20T17:00"
+	const superseded, apart = "superseded", ""
+	for _, tc := range []struct{ name, booked, mailed, want string }{
+		{"the way out, moved", round, "M1 YOW-CUN 14T09:00>14T13:00", round},
+		{"the way home, moved", round, "M2 CUN-YOW 22T09:00>", round},
+		{"the whole, moved", round, "M1 YOW-CUN 14T09:00>, M2 CUN-YOW 22T09:00>", round},
+		{"by another flight", round, "M7 YOW-CUN 14T09:00>", round},
+		{"by a connection", round, "M5 YOW-YYZ 13T06:00>13T07:00, M6 YYZ-CUN 13T09:00>", round},
+		{"a time of day it lacks", "M1 YOW-CUN 13>, M2 CUN-YOW 20>", "M1 YOW-CUN 13T08:00>", "M1 YOW-CUN 13T08:00>, M2 CUN-YOW 20>"},
+		{"a date it lacks", "M1 YOW-CUN >", "M1 YOW-CUN 13T08:00>13T12:00", "M1 YOW-CUN 13T08:00>13T12:00"},
+		{"the way home it lacks", "M1 YOW-CUN 13T08:00>13T12:00", "M1 YOW-CUN 12T08:00>12T12:00, M2 CUN-YOW 20T12:00>20T17:00", round},
+		{"the connection it lacks", "M3 YYZ-CUN 13T09:00>13T12:00, M2 CUN-YOW 20T12:00>20T17:00", connecting, connecting},
+		{"another itinerary", round, "P1 LHR-PUJ 14T08:00>, P2 PUJ-LHR 20T08:00>", superseded},
+		{"another itinerary, of more journeys", round, "P1 LHR-PUJ 14T08:00>, P2 PUJ-LHR 20T08:00>, P1 LHR-PUJ 26T08:00>", apart},
+	} {
+		existing := dbgen.Booking{Type: "flight", Title: "Trip", MailIssuedAt: pgtype.Timestamptz{Time: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC), Valid: true},
+			DetailsJson: withLegs(nil, testLegs(t, tc.booked), false)}
+		mail := ParsedBooking{Type: "flight", Title: "Mail", MailKind: mailItinerary, IssuedAt: "2027-02-20", Timezone: "UTC", Details: withLegs(nil, testLegs(t, tc.mailed), false)}
+		m, ok := mergeFlight(existing, mail, true)
+		if tc.want == superseded || tc.want == apart {
+			if ok != (tc.want == superseded) || (ok && !m.superseded) {
+				t.Errorf("%s: merged %v, superseded %v", tc.name, ok, m.superseded)
+			}
+			continue
+		}
+		if got := showLegs(flightLegs("flight", m.mail.Details)); !ok || got != tc.want {
+			t.Errorf("%s: merged %v, legs %s\nwant %s", tc.name, ok, got, tc.want)
+		}
+	}
+}
+
+func TestMergeFlight_AnOlderMailFillsWhatIsEmpty(t *testing.T) {
+	existing := dbgen.Booking{Type: "flight", Title: "New", Provider: pgtype.Text{String: "New Air", Valid: true}, ArrivalLocation: pgtype.Text{String: "CUN", Valid: true},
+		MailIssuedAt: pgtype.Timestamptz{Time: time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC), Valid: true},
+		DetailsJson:  withLegs([]byte(`{"seat":"4A"}`), testLegs(t, "M1 YOW-CUN 13T08:00>"), false)}
+	mail := ParsedBooking{Type: "flight", Title: "Old", MailKind: mailItinerary, Provider: "Old Air", IssuedAt: "2027-02-20", Address: "Gate 1", ArrivalLocation: "Cancun", PriceCents: 100, Currency: "CAD",
+		Details: withLegs([]byte(`{"seat":"9F","meal":"Vegan"}`), testLegs(t, "M1 YOW-CUN 12T08:00>"), false)}
+	check := func(what string, m flightMerge, ok bool, details ...string) {
+		t.Helper()
+		if got := m.mail; !ok || strings.Contains(got.Title, "Old") || got.Provider != "" || got.Address != "Gate 1" || got.ArrivalLocation != "" || got.PriceCents != 100 {
+			t.Errorf("%s: merged %v, %+v; want the address and the price alone", what, ok, got)
+		}
+		for _, d := range details {
+			if !strings.Contains(string(m.mail.Details), d) {
+				t.Errorf("%s: details %s, want %s in them", what, m.mail.Details, d)
+			}
+		}
+	}
+	m, ok := mergeFlight(existing, mail, true)
+	check("legs", m, ok, `"4A"`, `"Vegan"`, "2027-03-13T08:00")
+	existing.PriceCents = pgtype.Int8{Int64: 5, Valid: true}
+	if m, _ := mergeFlight(existing, mail, true); m.mail.PriceCents != 0 || m.mail.Currency != "" {
+		t.Errorf("an older price, %d %s, over the one there is", m.mail.PriceCents, m.mail.Currency)
+	}
+	existing.PriceCents.Valid = false
+	existing.DetailsJson = []byte(`{"flight_number":"M1","legs":"M1, M2"}`)
+	mail.Details = []byte(`{"flight_number":"M1"}`)
+	m, ok = mergeFlight(existing, mail, true)
+	check("legs that cannot be read", m, ok)
+	mail.IssuedAt, mail.MailKind = "", mailNotice
+	if m, ok := mergeFlight(existing, mail, true); !ok || m.mail.Title != "Flight M1" {
+		t.Errorf("legs that cannot be read: merged %v, called %q", ok, m.mail.Title)
+	}
+}
+
+// Legs that cannot be read neither name a list of flights nor change it.
+func TestMergeFlight_UnreadableLegsNameNoList(t *testing.T) {
+	existing := dbgen.Booking{Type: "flight", Title: "Trip", StartTime: pgtype.Timestamptz{Time: time.Date(2027, 3, 13, 8, 0, 0, 0, time.UTC), Valid: true}, Timezone: pgtype.Text{String: "UTC", Valid: true},
+		DetailsJson: withLegs(nil, testLegs(t, "M1 YOW-CUN 13T08:00>, M2 CUN-YOW 20T12:00>"), false)}
+	m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", Title: "Mail", MailKind: mailItinerary, StartTime: "2027-03-13T08:00", Timezone: "UTC", Details: []byte(`{"flight_number":"M1","legs":"M1, M2"}`)}, true)
+	if !ok || m.mail.Title != "" {
+		t.Errorf("merged %v, titled %q", ok, m.mail.Title)
+	}
+}
+
+// A notice's airline is a leg's only where the booking has none.
+func TestMergeFlight_AnAirlineOfALeg(t *testing.T) {
+	for booked, want := range map[string]string{"": "NW", "Northway Air": "Northway Air"} {
+		leg := FlightLeg{FlightNumber: "NW412", Airline: booked, DepartureAirport: "YOW", ArrivalAirport: "CUN", DepartureTime: "2027-03-13T08:00"}
+		noticed := leg
+		noticed.Airline = "NW"
+		m, ok := mergeFlight(dbgen.Booking{Type: "flight", DetailsJson: withLegs(nil, []FlightLeg{leg}, false)},
+			ParsedBooking{Type: "flight", MailKind: mailNotice, Timezone: "UTC", Details: withLegs(nil, []FlightLeg{noticed}, false)}, true)
+		if got := flightLegs("flight", m.mail.Details); !ok || len(got) != 1 || got[0].Airline != want {
+			t.Errorf("booked with %q: merged %v, legs %+v, want %q", booked, ok, got, want)
+		}
+	}
+}
+
+func TestSameMail(t *testing.T) {
+	flight := []byte(`{"flight_number":"M1"}`)
+	for _, tc := range []struct {
+		title, stored string
+		details       []byte
+		want          bool
+	}{{"Trip", "Stored before", flight, true}, {"Bag fee", "Bag fee", nil, true}, {"Bag fee", "Seat fee", nil, false}} {
+		if got := sameMail(ParsedBooking{Type: "flight", Title: tc.title, Details: tc.details}, dbgen.Booking{Type: "flight", Title: tc.stored, DetailsJson: tc.details}); got != tc.want {
+			t.Errorf("%q and %q: %v, want %v", tc.title, tc.stored, got, tc.want)
+		}
+	}
+}
+
+func TestFlightTitle(t *testing.T) {
+	for legs, want := range map[string]string{
+		"M1 YOW-CUN >": "Flight YOW → CUN (M1)", "M1 YOW-YYZ >, M3 YYZ-CUN >": "Flight YOW → CUN (M1, M3)", "M1 YOW-CUN >, M2 CUN-YOW >": "Flight YOW → CUN and back (M1, M2)",
+		"M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00, M4 CUN-YYZ 20T12:00>20T17:00, M5 YYZ-YOW 20T19:00>":         "Flight YOW → CUN and back (M1, M3, M4, M5)",
+		"M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YYZ 20T12:00>":                                                                     "Flight YOW → CUN (M1)",
+		"M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-MEX 16T08:00>16T12:00, M3 MEX-YOW 20T12:00>":                                       "Flight YOW → CUN → MEX → YOW (M1, M2, M3)",
+		"M1 YOW-CUN 13T08:00>13T12:00, M2 MEX-YOW 20T12:00>":                                                                     "Flight YOW → CUN → MEX → YOW (M1, M2)",
+		"M1 YOW-YYZ >, M3 YYZ-CUN >, M4 CUN-YYZ >, M5 YYZ-YOW >":                                                                 "Flight YOW → YYZ → CUN → YYZ → YOW (M1, M3, M4, M5)",
+		"M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 15T08:00>15T12:00, M1 YOW-CUN 20T08:00>20T12:00, M2 CUN-YOW 25T08:00>25T12:00": "Flight YOW → CUN and back (M1, M2, M1, M2)",
+		"M1 YOW-CUN 13T08:00>13T12:00, M2 CUN- 16T08:00>16T12:00, M3 MEX-YOW 20T12:00>":                                          "Flight YOW → CUN → MEX → YOW (M1, M2, M3)",
+		"M1 - >": "Flight M1", "M1 YOW- >": "Flight M1", "? YOW- >": "",
+	} {
+		if got := flightTitle(testLegs(t, legs)); got != want {
+			t.Errorf("%s is called %q, want %q", legs, got, want)
+		}
+	}
+}
+
+// A city names an airport only where one airport of the other side has it.
+func TestWithKnownCodes(t *testing.T) {
+	for _, tc := range []struct {
+		airport string
+		said    []string
+		want    string
+	}{
+		{"Ottawa", []string{"Cancun (CUN)", "Ottawa (YOW)"}, "Ottawa (YOW)"}, {" ottawa ", []string{"Ottawa (YOW)", "Ottawa (YOW)"}, "Ottawa (YOW)"},
+		{"London", []string{"London (LHR)", "London (LGW)"}, "London"}, {"London", []string{"London (LHR)", "London (LGW)", "London (LHR)"}, "London"},
+		{"Ottawa", []string{"Ottawa (YOW)", "Ottawa"}, "Ottawa (YOW)"}, {"Ottawa", []string{"YOW", "Ottawa"}, "Ottawa"}, {"YOW", []string{"Ottawa (YOW)"}, "YOW"},
+		{"Ottawa (YOW)", []string{"Ottawa (YRO)"}, "Ottawa (YOW)"}, {"", []string{"(YOW)", ""}, ""},
+	} {
+		legs := []FlightLeg{{DepartureAirport: tc.airport, ArrivalAirport: tc.airport}}
+		if got := withKnownCodes(legs, tc.said...); got[0].DepartureAirport != tc.want || got[0].ArrivalAirport != tc.want || legs[0].DepartureAirport != tc.airport {
+			t.Errorf("%q beside %q is %+v, want %q, and %+v as it was", tc.airport, tc.said, got[0], tc.want, legs[0])
+		}
+	}
+}
+
+func TestNoTimeToday(t *testing.T) {
+	today := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	for s, want := range map[string]bool{
+		"2026-12-24": true, " 2026-12-24T00:00:00 ": true, "2026-12-24T00:00": true, "2026-12-24 00:00:00.000Z": true, "2026-12-24T00:00:00-05:00": true,
+		"2026-12-24T00:00:01": false, "2026-12-24T09:00:00": false, "2026-12-23T00:00:00": false, "2026-12-23": false, "": false,
+	} {
+		if got := noTimeToday(s, today); got != want {
+			t.Errorf("%q: %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestWithoutCode(t *testing.T) {
+	for _, tc := range []struct{ title, code, want string }{
+		{"Booking QX7T2P: Ottawa to Cancun", "QX7T2P", "Ottawa to Cancun"}, {"Updated itinerary QX7T2P", "QX7T2P", "Updated itinerary"},
+		{"Villa Azul (#qx7t2p)", "QX7T2P", "Villa Azul"}, {"QX7T2P", " QX7T2P ", ""}, {"QX7T2P QX7T2P - Villa", "QX7T2P", "Villa"},
+		{"Villa QX7T2PA", "QX7T2P", "Villa QX7T2PA"}, {"Villa  Azul -", "", "Villa  Azul -"}, {"Villa  Azul -", "QX7T2P", "Villa  Azul -"},
+		{"Tour A.1, two people", "A.1", "Tour, two people"}, {"Tour AB1", "A.1", "Tour AB1"},
+		{"Hotel Noma", "NOMA", "Hotel Noma"}, {"Hotel 1898", "1898", "Hotel 1898"}, {"NOMA", "NOMA", ""}, {"Hotel Noma, booking NOMA", "NOMA", "Hotel Noma"},
+		{"Hotel 1898 (1898)", "1898", "Hotel 1898"}, {"Villa Azul (ref. HB1)", "HB1", "Villa Azul"}, {"Villa Azul (confirmation number: ABCDEF)", "ABCDEF", "Villa Azul"},
+		{"Casino 1898", "1898", "Casino 1898"}, {"Villa Azul (ref HB1, 2 guests)", "HB1", "Villa Azul, 2 guests"}, {"Villa Azul booking (ref #HB1)", "HB1", "Villa Azul"},
+	} {
+		if got := withoutCode(tc.title, tc.code); got != tc.want {
+			t.Errorf("%q without %q is %q, want %q", tc.title, tc.code, got, tc.want)
+		}
+	}
+}
+
+func TestIsJourneyTitle(t *testing.T) {
+	j := []FlightLeg{{FlightNumber: "M1", DepartureAirport: "Ottawa (YOW)", ArrivalAirport: "Cancun (CUN)"}}
+	for title, want := range map[string]bool{
+		"Flight Ottawa → Cancun (M1)": true, "Flight Ottawa (YOW) → Cancun (CUN) (M1)": true, "Flight Ottawa → Cancun (M2)": false, "Home!": false,
+	} {
+		if got := IsJourneyTitle(title, j); got != want {
+			t.Errorf("%q: %v, want %v", title, got, want)
+		}
+	}
+	// A code alone, and a number of three letters after the route, are kept.
+	if got := JourneyTitle([]FlightLeg{{FlightNumber: "ABC", DepartureAirport: "YOW", ArrivalAirport: "(CUN)"}}); got != "Flight YOW → (CUN) (ABC)" {
+		t.Errorf("titled %q", got)
+	}
+}
+
+// With no code to join them, a flight on another date may be another booking.
+func TestMergeFlight_ADateAloneNeedsTheCode(t *testing.T) {
+	existing := dbgen.Booking{Type: "flight", ConfirmationCode: pgtype.Text{String: "PNR1", Valid: true}, DetailsJson: withLegs(nil, testLegs(t, "M1 YOW-CUN 13T08:00>"), false)}
+	for code, want := range map[string]bool{"": false, "PNR1": true} {
+		if _, ok := mergeFlight(existing, ParsedBooking{Type: "flight", ConfirmationCode: code, Details: withLegs(nil, testLegs(t, "M1 YOW-CUN 14>"), false)}, false); ok != want {
+			t.Errorf("code %q: merged %v, want %v", code, ok, want)
+		}
+	}
+}
+
+// Whatever start a mail or a booking has beside a list with no times is that
+// of the first flight of the list, so the two never disagree.
+func TestMergeFlight_AStartBesideAListWithNoTimes(t *testing.T) {
+	const round = "M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 20T12:00>20T17:00"
+	const connecting = "M1 YOW-YYZ 13T06:00>13T07:00, M3 YYZ-CUN 13T09:00>13T12:00, M2 CUN-YOW 20T12:00>20T17:00"
+	for _, tc := range []struct{ name, booked, mailed, start, want string }{
+		{"later that day", round, "M1 YOW-CUN >, M2 CUN-YOW >", "2027-03-13T09:15", "M1 YOW-CUN 13T09:15>, M2 CUN-YOW 20T12:00>20T17:00"},
+		{"another day", round, "M1 YOW-CUN >, M2 CUN-YOW >", "2027-03-15T09:15", "M1 YOW-CUN 15T09:15>, M2 CUN-YOW 20T12:00>20T17:00"},
+		{"another date alone", round, "M1 YOW-CUN >, M2 CUN-YOW >", "2027-03-15", round},
+		{"a connection, that day", connecting, "M1 YOW-YYZ >, M3 YYZ-CUN >", "2027-03-13T05:30", strings.Replace(connecting, "13T06:00>13T07:00", "13T05:30>", 1)},
+		{"a connection, another day", connecting, "M1 YOW-YYZ >, M3 YYZ-CUN >", "2027-03-14T06:00", ""},
+		{"later than one that has a time", round, "M1 YOW-CUN >, M2 CUN-YOW 20T12:00>", "2027-03-25T09:15", round},
+	} {
+		existing := dbgen.Booking{Type: "flight", DetailsJson: withLegs(nil, testLegs(t, tc.booked), false)}
+		m, ok := mergeFlight(existing, ParsedBooking{Type: "flight", StartTime: tc.start, Timezone: "UTC", Details: withLegs(nil, testLegs(t, tc.mailed), false)}, true)
+		if got := showLegs(flightLegs("flight", m.mail.Details)); ok != (tc.want != "") || got != tc.want {
+			t.Errorf("%s: merged %v, legs %s\nwant %s", tc.name, ok, got, tc.want)
+		}
+		if at, _ := legTime(m.mail.StartTime); ok && m.mail.StartTime != "" && !strings.Contains(tc.want, "M1 YOW-"+map[bool]string{true: "YYZ", false: "CUN"}[tc.booked == connecting]+at.Format(" 02T15:04")) {
+			t.Errorf("%s: the booking starts at %s, and its flights are %s", tc.name, m.mail.StartTime, tc.want)
+		}
+	}
+}
+
+func TestIssued(t *testing.T) {
+	at := func(s string) dbgen.Booking {
+		when, err := time.Parse(time.RFC3339, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dbgen.Booking{MailIssuedAt: pgtype.Timestamptz{Time: when, Valid: true}}
+	}
+	for _, tc := range []struct {
+		issued, latest string
+		before         bool
+	}{
+		{"2027-03-01T10:00:00-05:00", "2027-03-01T15:00:01Z", true}, {"2027-03-01T10:00:00-05:00", "2027-03-01T15:00:00Z", false},
+		{"2027-03-01T10:00", "2027-03-01T10:00:01Z", true}, {"2027-03-01", "2027-03-01T23:00:00Z", false}, {"2027-03-01", "2027-03-02T00:00:00Z", true},
+		{"", "2027-03-02T00:00:00Z", false}, {"last week", "2027-03-02T00:00:00Z", false},
+	} {
+		if got := (ParsedBooking{IssuedAt: tc.issued}).issuedBefore(at(tc.latest)); got != tc.before {
+			t.Errorf("%q before %s: %v, want %v", tc.issued, tc.latest, got, tc.before)
+		}
+	}
+	if (ParsedBooking{IssuedAt: "2027-03-01"}).issuedBefore(dbgen.Booking{}) {
+		t.Error("before a booking whose mail says no date")
+	}
+}
+
+func TestClearerAirport(t *testing.T) {
+	for _, tc := range []struct{ mailed, booked, want string }{
+		{"Ottawa", "YOW", "YOW"}, {"Ottawa (YOW)", "YOW", "YOW"}, {"YOW", "Ottawa (YOW)", "Ottawa (YOW)"}, {"YOW", "Ottawa", "YOW"}, {"Ottawa (YOW)", "Ottawa", "Ottawa (YOW)"},
+		{"Ottawa", "Ottawa International", "Ottawa International"}, {"Ottawa International", "Ottawa", "Ottawa International"}, {"YYZ", "YOW", "YYZ"}, {"", "Ottawa", "Ottawa"}, {"Ottawa", "", "Ottawa"},
+	} {
+		if got := clearerAirport(tc.mailed, tc.booked); got != tc.want {
+			t.Errorf("%q over %q is %q, want %q", tc.mailed, tc.booked, got, tc.want)
 		}
 	}
 }

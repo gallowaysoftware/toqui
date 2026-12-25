@@ -131,7 +131,7 @@ func TestIngestEmail_ReturnJourneyGetsItsOwnDay(t *testing.T) {
 		t.Fatalf("create trip: %v", err)
 	}
 
-	parsedJSON := `{"type":"flight","confirmation_code":"AC1234","provider":"Air Canada",
+	parsedJSON := `{"type":"flight","mail_kind":"itinerary","confirmation_code":"AC1234","provider":"Air Canada",
 		"title":"Charlottetown - Mexico City (return from Cancún)",
 		"start_time":"2027-03-20T05:00:00","timezone":"America/Halifax",
 		"details":{"flight_number":"AC 629","legs":[

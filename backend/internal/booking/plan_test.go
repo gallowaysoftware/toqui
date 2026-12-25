@@ -86,7 +86,7 @@ func TestPlanItems(t *testing.T) {
 			b:    roundTrip,
 			want: []want{
 				{"Ottawa to Cancun", "2027-03-13", "2027-03-13T11:10:00Z", "America/Toronto", false},
-				{"Flight Cancun (CUN) → Ottawa (YOW) (MA 1813, MA 468)", "2027-03-21", "2027-03-21T18:55:00Z", "America/Cancun", false},
+				{"Flight Cancun → Ottawa (MA 1813, MA 468)", "2027-03-21", "2027-03-21T18:55:00Z", "America/Cancun", false},
 			},
 		},
 		{

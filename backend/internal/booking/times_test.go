@@ -419,6 +419,23 @@ func TestTimesFromLegs_TheOneWithATimeCounts(t *testing.T) {
 	}
 }
 
+// The parser gives the zone of the arrival as the booking's now and then.
+func TestTimesFromLegs_TheLegKnowsItsZone(t *testing.T) {
+	for _, tc := range []struct{ start, zone, legZone, wantZone, want string }{
+		{"2027-07-13T09:25", "America/Cancun", "America/Toronto", "America/Toronto", "13:25"},
+		{"2027-07-13T09:25:00", "", "America/Toronto", "America/Toronto", "13:25"},
+		{"2027-07-13T10:25", "America/Cancun", "America/Toronto", "America/Cancun", "15:25"},
+		{"2027-07-13T09:25", "America/Cancun", "", "America/Cancun", "14:25"},
+		{"2027-07-13T09:25-04:00", "", "nowhere", "", "13:25"},
+	} {
+		p := ParsedBooking{Type: "flight", StartTime: tc.start, Timezone: tc.zone, Details: withLegs(nil, []FlightLeg{{DepartureTime: "2027-07-13T09:25", DepartureTimezone: tc.legZone}}, false)}
+		timesFromLegs(&p)
+		if got, ok := parseBookingTime(p.StartTime, p.Timezone); !ok || got.UTC().Format("15:04") != tc.want || p.Timezone != tc.wantZone {
+			t.Errorf("%s in %q, its leg in %q: %s %s, want %s in %q", tc.start, tc.zone, tc.legZone, p.StartTime, p.Timezone, tc.want, tc.wantZone)
+		}
+	}
+}
+
 // A mail's date alone is no news of a time the booking has.
 func TestKeepKnownTimes(t *testing.T) {
 	at := func(s string) pgtype.Timestamptz { return bookingTimestamptz(s, "America/Cancun") }

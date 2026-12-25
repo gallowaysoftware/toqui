@@ -374,7 +374,7 @@ func TestIngest_DuplicateConfirmationCodeReturnsExisting(t *testing.T) {
 			if arg.ID != existingID {
 				t.Errorf("MergeBooking called with id=%s, want %s", arg.ID, existingID)
 			}
-			return dbgen.Booking{ID: existingID, Type: "hotel"}, nil
+			return dbgen.Booking{ID: existingID, Type: "hotel", Title: "Merged"}, nil
 		},
 		// createBookingForOwnerOrEditorFn deliberately not set —
 		// triggers fail-loud if duplicate-detection is broken.
@@ -703,7 +703,7 @@ func TestIngest_RaceRecoveryOnUniqueViolation(t *testing.T) {
 			if arg.ID != winnerID {
 				t.Errorf("race recovery merge id=%s, want %s", arg.ID, winnerID)
 			}
-			return dbgen.Booking{ID: winnerID, Type: "hotel"}, nil
+			return dbgen.Booking{ID: winnerID, Type: "hotel", Title: "Merged"}, nil
 		},
 	}
 	p := &stubAIProvider{tb: t, chatStream: streamingResponse(parsedJSON)}
@@ -724,7 +724,7 @@ func TestIngest_RaceRecoveryOnUniqueViolation(t *testing.T) {
 // TestIngest_PreservesUserEditsOnMerge regresses the silent data-loss
 // bug where a re-imported confirmation email overwrote a user's
 // manual edits. The MergeBooking SQL WHERE clause refuses to update
-// rows whose updated_at has moved past created_at + 1s; pgx returns
+// rows a person has edited (edited_by_person); pgx returns
 // ErrNoRows for that case and the service must surface the existing
 // (untouched) record with WasUpdated=false.
 func TestIngest_PreservesUserEditsOnMerge(t *testing.T) {
@@ -733,11 +733,10 @@ func TestIngest_PreservesUserEditsOnMerge(t *testing.T) {
 	parsedJSON := `{"type": "hotel", "confirmation_code": "EDITED", "title": "Hilton Tokyo"}`
 	q := &stubQueries{tb: t,
 		findBookingByConfirmationCodeFn: func(_ context.Context, _ dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error) {
-			return dbgen.Booking{ID: editedID, Type: "hotel", Title: editedTitle}, nil
+			return dbgen.Booking{ID: editedID, Type: "hotel", Title: editedTitle, EditedByPerson: true}, nil
 		},
 		mergeBookingFn: func(_ context.Context, _ dbgen.MergeBookingParams) (dbgen.Booking, error) {
-			// SQL guard rejects the update because updated_at >
-			// created_at + 1s — pgx returns ErrNoRows.
+			// The SQL guard rejects the update: pgx returns ErrNoRows.
 			return dbgen.Booking{}, pgx.ErrNoRows
 		},
 		// createBookingForOwnerOrEditorFn deliberately unset — must NOT
@@ -773,11 +772,11 @@ func TestIngest_PassesTripIDToMerge(t *testing.T) {
 	var capturedMerge dbgen.MergeBookingParams
 	q := &stubQueries{tb: t,
 		findBookingByConfirmationCodeFn: func(_ context.Context, _ dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error) {
-			return dbgen.Booking{ID: existingID, Type: "hotel"}, nil
+			return dbgen.Booking{ID: existingID, Type: "hotel", Title: "Merged"}, nil
 		},
 		mergeBookingFn: func(_ context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error) {
 			capturedMerge = arg
-			return dbgen.Booking{ID: existingID, Type: "hotel"}, nil
+			return dbgen.Booking{ID: existingID, Type: "hotel", Title: "Merged"}, nil
 		},
 	}
 	p := &stubAIProvider{tb: t, chatStream: streamingResponse(parsedJSON)}
@@ -1393,7 +1392,7 @@ func TestStore_LooksAgainAFewTimes(t *testing.T) {
 	if err != nil || got.WasUpdated || got.Booking.ID != existing.ID || merges != storeTries {
 		t.Errorf("a booking that keeps changing: %+v, %v, after %d merges", got, err, merges)
 	}
-	merges, existing.UpdatedAt = 0, existing.CreatedAt.Add(time.Minute)
+	merges, existing.EditedByPerson = 0, true
 	if _, err := svc.store(context.Background(), uuid.New(), trip, mail, "raw", "paste"); err != nil || merges != 1 {
 		t.Errorf("one the traveler edited: %v, after %d merges, want one", err, merges)
 	}

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -76,12 +79,11 @@ func NewService(pool *pgxpool.Pool, aiProvider ai.Provider) *Service {
 }
 
 // IngestResult is the result of an IngestText or IngestEmail call.
-// WasUpdated is true when an existing booking was merged rather than a
-// new one created. WasUpdated is false when (a) a brand-new booking was
-// created, or (b) a duplicate was found but the merge was skipped
-// because the user has manually edited the existing record (we never
-// silently overwrite user edits) or because it is the mail that record was
-// made from. PreviousID is set in every case but (a), to the ID of the
+// WasUpdated is true when an existing booking says something else than it
+// did. WasUpdated is false when (a) a brand-new booking was created, or (b)
+// a booking was found but the mail changed nothing of it, as the user has
+// manually edited it (we never silently overwrite user edits) or as the mail
+// has no news of it. PreviousID is set in every case but (a), to the ID of the
 // booking that was there.
 //
 // Conflicts and CoverageGap are best-effort post-ingest feedback for the
@@ -120,6 +122,113 @@ type ParsedBooking struct {
 	Currency          string          `json:"currency"`
 	Timezone          string          `json:"timezone"`
 	Details           json.RawMessage `json:"details"`
+	MailKind          string          `json:"mail_kind"`
+	IssuedAt          string          `json:"issued_at"`
+}
+
+// mailItinerary is the MailKind of a confirmation or an itinerary, and
+// mailNotice of a mail whose title is not what is booked. A cancellation's
+// title says so, which nothing else in a booking does.
+const (
+	mailItinerary    = "itinerary"
+	mailNotice       = "notice"
+	mailCancellation = "cancellation"
+)
+
+// issued is when a mail was issued, at the earliest and at the latest: a date
+// may have no time of day. A time with no offset is read as UTC.
+func (p ParsedBooking) issued() (from, to time.Time, ok bool) {
+	at, err := parseInstant(strings.TrimSpace(p.IssuedAt))
+	if err != nil {
+		if at, ok = legTime(p.IssuedAt); !ok {
+			return at, at, false
+		}
+	}
+	if onlyDate(p.IssuedAt) {
+		return at, at.Add(24*time.Hour - time.Second), true
+	}
+	return at, at, true
+}
+
+// issuedBefore reports whether a mail is certainly older than the latest one a
+// booking was taken from.
+func (p ParsedBooking) issuedBefore(b dbgen.Booking) bool {
+	_, to, ok := p.issued()
+	return ok && b.MailIssuedAt.Valid && to.Before(b.MailIssuedAt.Time)
+}
+
+func (p ParsedBooking) issuedAt() pgtype.Timestamptz {
+	from, _, ok := p.issued()
+	return pgtype.Timestamptz{Time: from, Valid: ok}
+}
+
+// withoutWhatIsBooked is a mail with only what a booking has nothing of about
+// what is booked, when and where. An end goes with its start.
+func (p ParsedBooking) withoutWhatIsBooked(b dbgen.Booking) ParsedBooking {
+	start, end := bookingTimestamptz(p.StartTime, p.Timezone), bookingTimestamptz(p.EndTime, endTimezone(&p))
+	if p.Type == "flight" && onlyDate(p.StartTime) {
+		start.Valid = false
+	}
+	p.StartTime, p.EndTime = "", ""
+	if start.Valid && !b.StartTime.Valid {
+		p.StartTime = start.Time.Format(time.RFC3339)
+	}
+	if end.Valid && !b.EndTime.Valid && (!b.StartTime.Valid || start.Time.Equal(b.StartTime.Time)) {
+		p.EndTime = end.Time.Format(time.RFC3339)
+	}
+	unless := func(s *string, booked string) {
+		if booked != "" {
+			*s = ""
+		}
+	}
+	unless(&p.Title, b.Title)
+	unless(&p.Timezone, b.Timezone.String)
+	unless(&p.Address, b.Address.String)
+	unless(&p.DepartureLocation, b.DepartureLocation.String)
+	unless(&p.ArrivalLocation, b.ArrivalLocation.String)
+	p.Details = overlay(p.Details, b.DetailsJson)
+	return p
+}
+
+// withoutWhoIsBooked is withoutWhatIsBooked for who it is booked with and for,
+// and at what price.
+func (p ParsedBooking) withoutWhoIsBooked(b dbgen.Booking) ParsedBooking {
+	if b.ConfirmationCode.String != "" {
+		p.ConfirmationCode = ""
+	}
+	p.keepProvider(b)
+	if b.NumGuests.Valid {
+		p.NumGuests = 0
+	}
+	if b.PriceCents.Valid || p.PriceCents <= 0 {
+		p.PriceCents, p.Currency = 0, ""
+	}
+	return p
+}
+
+// keepProvider leaves a booking the provider it has. That of a notice may be a
+// guess from a flight number.
+func (p *ParsedBooking) keepProvider(b dbgen.Booking) {
+	if b.Provider.String != "" {
+		p.Provider = ""
+	}
+}
+
+// mergeOther is what a mail about anything but a flight does to the booking it
+// is about.
+func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
+	m := flightMerge{mail: p, key: key, older: p.issuedBefore(b)}
+	if p.MailKind == mailNotice {
+		m.mail.Title = ""
+		m.mail.keepProvider(b)
+	}
+	if m.older {
+		m.mail = m.mail.withoutWhatIsBooked(b).withoutWhoIsBooked(b)
+	}
+	if p.StartTime == "" && p.MailKind != mailCancellation {
+		m.mail.IssuedAt = ""
+	}
+	return m
 }
 
 func (s *Service) IngestText(ctx context.Context, userID uuid.UUID, tripID string, typeHint string, rawText string) (*IngestResult, error) {
@@ -146,6 +255,11 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	parsed, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, dated))
 	if err != nil {
 		return nil, fmt.Errorf("parse booking: %w", err)
+	}
+	if issued, _, ok := parsed.issued(); ok && (issued.After(today.Add(24*time.Hour)) || noTimeToday(parsed.IssuedAt, today)) {
+		// Misread, or the date the parser was told, and every other mail would
+		// be older.
+		parsed.IssuedAt = ""
 	}
 	timesFromLegs(parsed)
 	if dated {
@@ -239,7 +353,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			Type:             parsed.Type,
 		})
 		if err == nil && parsed.Type != "other" {
-			return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, flightMerge{mail: *parsed}, rawText, via("confirmation_code"), source)
+			return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, mergeOther(existing, *parsed, ""), rawText, via("confirmation_code"), source)
 		}
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, fmt.Errorf("check duplicate booking: %w", err)
@@ -253,7 +367,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			if i := slices.IndexFunc(others, func(b dbgen.Booking) bool {
 				return parsed.Type == "other" && b.Type == "other" && sameOther(*parsed, b)
 			}); i >= 0 {
-				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], flightMerge{mail: *parsed}, rawText, via("confirmation_code"), source)
+				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], mergeOther(others[i], *parsed, ""), rawText, via("confirmation_code"), source)
 			}
 			key = firstKey(parsed.Type)
 			if parsed.Type == "other" {
@@ -278,7 +392,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 		return nil, fmt.Errorf("fuzzy match lookup: %w", err)
 	}
 	if found {
-		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, flightMerge{mail: *parsed, key: key}, rawText, via("fuzzy_match"), source)
+		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, mergeOther(candidate, *parsed, key), rawText, via("fuzzy_match"), source)
 	}
 
 	// Step 3 — no match found, create a new booking.
@@ -303,6 +417,15 @@ func firstBooked(bookings []dbgen.Booking) {
 	})
 }
 
+// noTimeToday reports whether s is today's date with no time of day, or with the
+// midnight that a parser may make of that.
+func noTimeToday(s string, today time.Time) bool {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(s), today.Format(time.DateOnly))
+	return ok && (rest == "" || midnight.MatchString(rest))
+}
+
+var midnight = regexp.MustCompile(`^[T ]00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$`)
+
 // saysWhat reports whether a mail names what is booked, or when or where it is.
 func (p ParsedBooking) saysWhat() bool {
 	return strings.TrimSpace(p.Title+p.StartTime+p.EndTime+p.Address+p.DepartureLocation+p.ArrivalLocation) != ""
@@ -313,7 +436,7 @@ func (p ParsedBooking) saysWhat() bool {
 // the name or by the start, to the minute.
 func sameOther(p ParsedBooking, b dbgen.Booking) bool {
 	start := bookingTimestamptz(p.StartTime, p.Timezone)
-	return strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(b.Title)) || (start.Valid && !onlyDate(p.StartTime) && b.StartTime.Valid && start.Time.Equal(b.StartTime.Time))
+	return sameName(p, b) || (start.Valid && !onlyDate(p.StartTime) && b.StartTime.Valid && start.Time.Equal(b.StartTime.Time))
 }
 
 // likeTypes are the types a parser gives one booking, now one and then the
@@ -332,8 +455,55 @@ func sameByAnotherType(p ParsedBooking, b dbgen.Booking) bool {
 	if like && start.Valid && p.Type != "other" {
 		return true
 	}
-	return (like || p.Type == "other" || b.Type == "other") && strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(b.Title))
+	return (like || p.Type == "other" || b.Type == "other") && sameName(p, b)
 }
+
+// sameName compares a mail's title, which has no confirmation code in it, with
+// a booking's, which had one if it was stored before that was so.
+func sameName(p ParsedBooking, b dbgen.Booking) bool {
+	return strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(withoutCode(b.Title, b.ConfirmationCode.String)))
+}
+
+// unnamed is what a booking is called whose mail gives it no title.
+func (p ParsedBooking) unnamed() string {
+	var d struct {
+		HotelName string `json:"hotel_name"`
+	}
+	_ = json.Unmarshal(p.Details, &d)
+	kind := strings.ReplaceAll(p.Type, "_", " ")
+	return cmp.Or(strings.TrimSpace(d.HotelName), strings.TrimSpace(p.Provider), strings.ToUpper(kind[:1])+kind[1:])
+}
+
+// withoutCode takes a confirmation code out of a title, which everyone who can
+// see the plan reads, and the word that says it is one. A word of the title that
+// only reads the same, "Hotel Noma" booked under NOMA, stays.
+func withoutCode(title, code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return title
+	}
+	marks := `(?:(?:booking|reservation|confirmation|reference|record locator|ref|pnr|code|number|no)\b[.:]?\s*|[#(\[])`
+	if alone := strings.EqualFold(strings.TrimSpace(title), code); alone || (strings.ContainsAny(code, "0123456789") && strings.ContainsFunc(code, unicode.IsLetter)) {
+		marks += `*`
+	} else {
+		marks += `+` // Nothing else says that it is a code.
+	}
+	word := regexp.MustCompile(`(?i)(^|[^\pL\pN])` + marks + regexp.QuoteMeta(code) + `[)\]]*($|[^\pL\pN])`)
+	out := title
+	for word.MatchString(out) {
+		out = word.ReplaceAllString(out, "$1$2")
+	}
+	if out == title {
+		return title
+	}
+	out = spacedMark.ReplaceAllString(out, "$1")
+	if strings.Count(out, ")") > strings.Count(out, "(") {
+		out = strings.Replace(out, ")", "", 1)
+	}
+	return strings.Trim(strings.Join(strings.Fields(out), " "), " -–—:,;/|")
+}
+
+var spacedMark = regexp.MustCompile(`\s+([:,;.])`)
 
 // fill adds to a booking what a mail that does not say what it is about has
 // and the booking does not (FillBooking).
@@ -341,6 +511,11 @@ func (s *Service) fill(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UU
 	var without []string
 	if existing.Type == "flight" {
 		without = append(without, "legs")
+		if parsed.namesFlight() {
+			// It may be another flight than the one booked.
+			without = append(without, "flight_number", "airline", "departure_airport", "arrival_airport")
+			without = append(without, firstFlightOnly...)
+		}
 	}
 	if len(flightLegs(existing.Type, existing.DetailsJson)) > 1 {
 		without = append(without, firstFlightOnly...)
@@ -367,7 +542,33 @@ func (s *Service) fill(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UU
 		return nil, fmt.Errorf("fill booking: %w", err)
 	}
 	slog.InfoContext(ctx, "booking filled", "user_id", userID, "booking_id", filled.ID, "type", filled.Type)
-	return &IngestResult{Booking: &filled, WasUpdated: true, PreviousID: existing.ID.String(), previous: &existing}, nil
+	return &IngestResult{Booking: &filled, WasUpdated: changed(existing, filled), PreviousID: existing.ID.String(), previous: &existing}, nil
+}
+
+// changed reports whether a booking says anything else than it did, whatever
+// mail it was last read from.
+func changed(was, now dbgen.Booking) bool {
+	if !reflect.DeepEqual(saidIn(was.DetailsJson), saidIn(now.DetailsJson)) {
+		return true
+	}
+	now.UpdatedAt, now.RawSource, now.MailIssuedAt, now.DetailsJson = was.UpdatedAt, was.RawSource, was.MailIssuedAt, was.DetailsJson
+	return !reflect.DeepEqual(was, now)
+}
+
+// saidIn is the details without what a merge writes that says nothing: an empty
+// field, and on a leg the airline that the flight has.
+func saidIn(details []byte) map[string]any {
+	var d map[string]any
+	_ = json.Unmarshal(details, &d)
+	empty := func(_ string, v any) bool { return v == nil || v == "" }
+	legs, _ := d["legs"].([]any)
+	for _, l := range legs {
+		if leg, ok := l.(map[string]any); ok {
+			maps.DeleteFunc(leg, func(k string, v any) bool { return empty(k, v) || (k == "airline" && v == d[k]) })
+		}
+	}
+	maps.DeleteFunc(d, empty)
+	return d
 }
 
 func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking, rawText, source, apart string) (*IngestResult, error) {
@@ -380,6 +581,7 @@ func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.
 	// For unattached bookings (tripUUID.Valid == false) the gate is
 	// a no-op — unattached bookings are self-scoped.
 	mail := parsed.asBooked()
+	mail.Title = cmp.Or(strings.TrimSpace(mail.Title), mail.unnamed())
 	parsed = &mail
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
@@ -403,6 +605,7 @@ func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.
 		Currency:          pgtype.Text{String: parsed.Currency, Valid: parsed.Currency != ""},
 		Timezone:          pgtype.Text{String: parsed.Timezone, Valid: parsed.Timezone != ""},
 		ApartKey:          apart,
+		MailIssuedAt:      parsed.issuedAt(),
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -546,10 +749,10 @@ func (s *Service) attachPostIngestAnalysis(ctx context.Context, userID uuid.UUID
 }
 
 // tryMergeOrPreserve runs MergeBooking against an existing record. The
-// SQL WHERE clause refuses to overwrite a booking the user has touched
-// (updated_at > created_at + 1s), so a pgx.ErrNoRows return here means
-// "user-edited, leave it alone" — we surface the existing record with
-// WasUpdated=false. Real DB errors are wrapped and returned.
+// SQL WHERE clause refuses to overwrite a booking the user has edited
+// (edited_by_person), so a pgx.ErrNoRows return for one means "leave it
+// alone" — we surface the existing record with WasUpdated=false. Real DB
+// errors are wrapped and returned.
 //
 // `viaPath` is one of "confirmation_code", "fuzzy_match", or
 // "race_recovery"; `source` is "paste" or "email". Both feed the
@@ -567,6 +770,7 @@ func (s *Service) tryMergeOrPreserve(
 ) (*IngestResult, error) {
 	merged, err := s.mergeIntoExisting(ctx, userID, tripUUID, existing, merge, rawText)
 	if err == nil {
+		updated := changed(existing, *merged)
 		slog.InfoContext(ctx, "booking merged",
 			"user_id", userID,
 			"booking_id", merged.ID,
@@ -581,9 +785,9 @@ func (s *Service) tryMergeOrPreserve(
 			"booking_id", merged.ID,
 			"source", source,
 			"via", viaPath,
-			"was_updated", true,
+			"was_updated", updated,
 		)
-		return &IngestResult{Booking: merged, WasUpdated: true, PreviousID: existing.ID.String(), previous: &existing, merge: merge}, nil
+		return &IngestResult{Booking: merged, WasUpdated: updated, PreviousID: existing.ID.String(), previous: &existing, merge: merge}, nil
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// User has edited this booking since creation (or trip_id
@@ -598,40 +802,10 @@ func (s *Service) tryMergeOrPreserve(
 		)
 		return &IngestResult{
 			Booking: &preserved, WasUpdated: false, PreviousID: existing.ID.String(), previous: &existing,
-			stale: mergeable(existing),
+			stale: !existing.EditedByPerson,
 		}, nil
 	}
 	return nil, err
-}
-
-// repeatsBooking reports whether a merge leaves a booking's name, its times and
-// its flights as they are.
-func repeatsBooking(b dbgen.Booking, merge flightMerge, start, end pgtype.Timestamptz) bool {
-	same := func(now, was pgtype.Timestamptz) bool {
-		return now.Valid == was.Valid && now.Time.Equal(was.Time) || (!now.Valid && !merge.newTimes)
-	}
-	if merge.replaced || (merge.mail.Title != "" && merge.mail.Title != b.Title) || !same(start, b.StartTime) || !same(end, b.EndTime) {
-		return false
-	}
-	if b.Type != "flight" || len(merge.mail.Details) == 0 {
-		return true
-	}
-	was, _, _ := bookedLegs(b, time.UTC)
-	b.DetailsJson = merge.mail.Details
-	b.DepartureLocation.String = cmp.Or(merge.mail.DepartureLocation, b.DepartureLocation.String)
-	b.ArrivalLocation.String = cmp.Or(merge.mail.ArrivalLocation, b.ArrivalLocation.String)
-	now, _, _ := bookedLegs(b, time.UTC)
-	return slices.EqualFunc(was, now, func(a, b FlightLeg) bool {
-		if sameDeparture(a, b) {
-			a.DepartureTime = b.DepartureTime
-		}
-		return a == b
-	})
-}
-
-// mergeable reports whether MergeBooking would still change a booking.
-func mergeable(b dbgen.Booking) bool {
-	return !b.UpdatedAt.After(b.CreatedAt.Add(time.Second))
 }
 
 // mergeIntoExisting updates an existing booking with the parsed fields from
@@ -639,12 +813,15 @@ func mergeable(b dbgen.Booking) bool {
 // preserved when the new import has nothing (COALESCE pattern in SQL).
 //
 // The MergeBooking SQL WHERE clause includes trip_id (defense-in-depth)
-// and an updated_at <= created_at + 1s guard that prevents clobbering
-// user edits — see db/queries/bookings.sql for the rationale. A
-// predicate miss returns pgx.ErrNoRows; the caller (tryMergeOrPreserve)
-// is responsible for distinguishing that from a true error.
+// and an edited_by_person guard that prevents clobbering user edits — see
+// db/queries/bookings.sql for the rationale. A predicate miss returns
+// pgx.ErrNoRows; the caller (tryMergeOrPreserve) is responsible for
+// distinguishing that from a true error.
 func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, existing dbgen.Booking, merge flightMerge, rawText string) (*dbgen.Booking, error) {
 	parsed := &merge.mail
+	if merge.older {
+		rawText = ""
+	}
 	keepKnownTimes(existing, parsed)
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
@@ -662,7 +839,7 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		StartTime:         startTime,
 		EndTime:           endTime,
 		NewTimes:          merge.newTimes,
-		Uncounted:         merge.fills || repeatsBooking(existing, merge, startTime, endTime),
+		MailIssuedAt:      parsed.issuedAt(),
 		ApartKey:          merge.key,
 		Address:           parsed.Address,
 		DepartureLocation: parsed.DepartureLocation,
@@ -741,6 +918,10 @@ func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgt
 	if !names && len(coded) > 0 {
 		return flightMatch{booking: coded[0], adds: true}, nil
 	}
+	about, fills := parsed.fillsOnly(coded)
+	if fills && parsed.numbersFlight() {
+		return flightMatch{booking: about, adds: true}, nil
+	}
 	with := near
 	if len(coded) > 0 {
 		with, m.via = coded, "confirmation_code"
@@ -751,7 +932,7 @@ func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgt
 	tied := false
 	for _, b := range with {
 		merge, ok := mergeFlight(b, *parsed, len(coded) > 0 && named == 1)
-		if !ok || (merge.fills && !mergeable(b)) {
+		if !ok || (merge.fills && b.EditedByPerson) {
 			continue
 		}
 		merge.key = m.key
@@ -763,6 +944,10 @@ func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgt
 		}
 	}
 	if m.found && !tied {
+		m.kept = m.merge.superseded
+		if parsed.MailKind == mailCancellation && !m.merge.fills {
+			return flightMatch{booking: m.booking, adds: true}, nil
+		}
 		return m, nil
 	}
 	for _, b := range bookings {
@@ -775,7 +960,7 @@ func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgt
 			return flightMatch{booking: b, kept: true}, nil
 		}
 	}
-	return flightMatch{key: m.key}, nil
+	return flightMatch{booking: about, adds: fills, key: m.key}, nil
 }
 
 // flightLeaves is when a booked flight leaves, or midnight of the date where
@@ -787,16 +972,23 @@ func flightLeaves(b dbgen.Booking) (time.Time, bool) {
 	return b.StartTime.Time, b.StartTime.Valid
 }
 
-// asBooked is a mail with its times as a booking made from it has them.
+// asBooked is a mail as a booking made from it has it: its times, and for a
+// flight a title that says which it is.
 func (p ParsedBooking) asBooked() ParsedBooking {
-	switch {
-	case p.Type != "flight":
-	case p.namesFlight():
-		dateWithoutTime(&p)
-	default:
+	if p.Type != "flight" {
+		return p
+	}
+	if !p.namesFlight() {
 		// When it was bought, most likely, and never when it leaves: that is
 		// for a mail that says which flight it is.
-		p.StartTime, p.EndTime = "", ""
+		p.StartTime, p.EndTime, p.IssuedAt = "", "", ""
+		return p
+	}
+	dateWithoutTime(&p)
+	legs, _, _ := flightAsLegs(p.Details, p.DepartureLocation, p.ArrivalLocation)
+	p.Title = cmp.Or(flightTitle(legs), p.Title)
+	if p.MailKind == mailCancellation || (p.StartTime == "" && !hasTime(legs[0].DepartureTime)) {
+		p.IssuedAt = "" // An older mail may still say when, or give the flight that took its place.
 	}
 	return p
 }
@@ -809,7 +1001,7 @@ func sameMail(p ParsedBooking, b dbgen.Booking) bool {
 	var mailed, booked any
 	_, _ = json.Unmarshal(p.Details, &mailed), json.Unmarshal(b.DetailsJson, &booked)
 	return reflect.DeepEqual(mailed, booked) &&
-		p.Title == b.Title && bookingTimestamptz(p.StartTime, p.Timezone).Time.Equal(b.StartTime.Time)
+		(p.namesFlight() || p.Title == b.Title) && bookingTimestamptz(p.StartTime, p.Timezone).Time.Equal(b.StartTime.Time)
 }
 
 // findFuzzyMatch checks whether a fuzzy candidate exists for parsed and, if
@@ -932,7 +1124,7 @@ Return a JSON object with these fields:
 - type: one of "flight", "hotel", "vacation_rental", "car_rental", "train", "tour", "activity", "restaurant", "ferry", "bus", "cruise", "transfer", "other". Use "hotel" for traditional hotels, hostels, B&Bs, inns, and resorts (commercial properties with a front desk). Use "vacation_rental" for whole-property rentals such as houses, cabins, villas, apartments, condos, cottages — typically from VRBO, Airbnb, or similar platforms where a guest rents an entire dwelling.
 - confirmation_code: the booking/confirmation number
 - provider: the company name (airline, hotel chain, ferry operator, bus company, etc.)
-- title: a brief description of the booking
+- title: a brief description of what is booked, not of the mail and without its confirmation code, but starting with "Cancelled: " if the text says that the booking is cancelled
 - start_time: ISO 8601 datetime if available. For flights, use the OUTBOUND departure time. For hotels, use check-in date+time. For tours/activities, use the start time. For ferries/buses, use departure time. ALWAYS populate this if any time info is present.
 - end_time: ISO 8601 datetime if available. For flights, use the OUTBOUND arrival time. For hotels, use check-out date+time. For tours, use the end time. For ferries/buses, use arrival time.
 - address: the location/address if available
@@ -942,6 +1134,8 @@ Return a JSON object with these fields:
 - price_cents: total price in the smallest currency unit (e.g. cents). Convert dollars to cents (multiply by 100). If the price is "EUR 45.50", set price_cents to 4550. If no price is found, omit or set to 0.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
+- mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
+- issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
 - timezone: IANA timezone identifier for the booking's local time (e.g. "America/New_York", "Europe/London", "Asia/Tokyo"). Infer from the location if not explicitly stated. If unknown, omit.
 - details: a type-specific JSON object with the following schema based on type:
 
@@ -1001,6 +1195,7 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
 	parsed.Type = normalizeBookingType(parsed.Type)
+	parsed.Title = withoutCode(parsed.Title, parsed.ConfirmationCode)
 	if parsed.Type == "flight" {
 		parsed.Details = dropEmptyLegs(parsed.Details)
 	}

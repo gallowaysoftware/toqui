@@ -78,6 +78,13 @@ func TestCandidates(t *testing.T) {
 			want: []Query{airport("MEX")},
 		},
 		{
+			name: "the return, titled when titles had the codes",
+			item: Item{Title: "Flight Mexico City (MEX) → Toronto (YYZ) (AC 992)", Booking: &dbgen.Booking{Type: "flight", DetailsJson: []byte(`{"legs":[
+				{"flight_number":"AC 991","departure_airport":"Toronto (YYZ)","arrival_airport":"Mexico City (MEX)","departure_time":"2027-03-13T08:00"},
+				{"flight_number":"AC 992","departure_airport":"Mexico City (MEX)","arrival_airport":"Toronto (YYZ)","departure_time":"2027-03-20T12:00"}]}`)}},
+			want: []Query{airport("MEX")},
+		},
+		{
 			name: "a flight with no legs, from the booking's departure",
 			item: Item{Booking: &dbgen.Booking{Type: "flight",
 				DepartureLocation: pgtype.Text{String: "Charlottetown YYG", Valid: true}}},
