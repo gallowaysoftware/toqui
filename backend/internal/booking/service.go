@@ -1206,6 +1206,7 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 	if parsed.Type == "flight" {
 		parsed.Details = dropEmptyLegs(parsed.Details)
 	}
+	dropOffSeasonOffsets(&parsed)
 
 	return &parsed, nil
 }
