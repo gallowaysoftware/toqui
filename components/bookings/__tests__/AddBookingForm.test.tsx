@@ -141,6 +141,10 @@ describe("AddBookingForm", () => {
       "Only the trip's owner and editors can add bookings.",
     ],
     [
+      new ConnectError("no booking found in the text", Code.InvalidArgument),
+      "There's no booking in that text, so nothing was added.",
+    ],
+    [
       new ConnectError("an error occurred", Code.Unavailable),
       "That couldn't be read as a booking. Check the text, or try again in a moment.",
     ],

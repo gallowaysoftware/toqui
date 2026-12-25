@@ -105,7 +105,7 @@ Deleted in the SaaS-to-OSS transition (do not reference): `internal/payment`, `i
 - **AuthService** (9 RPCs) — `EmailRegister` / `EmailLogin` (always available), optional `GoogleLogin` (gated on `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`) and `OIDCLogin` (generic OIDC/SSO — Authelia/Authentik/Keycloak — gated on `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET`), `GetAuthProviders` discovery, `RefreshToken`, `GetCurrentUser`, `DeleteAccount`, `ExportData`. Facebook and Apple OAuth were removed.
 - **TripService** (10 RPCs) — Trip CRUD, `CloneTrip`, itinerary get/update, `ReorderItineraryItem`, `ListTripTemplates`
 - **ChatService** (3 RPCs) — `SendMessage` (server-streaming), `GetChatHistory`, `ListChatSessions`. All three refuse a `trip_id` the caller cannot open (see Trip Access) before anything else happens: no model call, no session row. Chat is each person's own, so a session id that is another member's is `NotFound` "chat session not found"
-- **BookingService** (9 RPCs) — `IngestBooking` (paste), `IngestEmail` (a full/forwarded email — MIME-parsed to plain text via `internal/email`, trip resolved from the subject via `internal/emailimport`), CRUD, `GetTripCostSummary`, `LinkBookingToTrip`, `ExtractBookingField`
+- **BookingService** (9 RPCs) — `IngestBooking` (paste; text with no booking in it is `InvalidArgument`, `booking.ErrNotABooking`, and so is such an email), `IngestEmail` (a full/forwarded email — MIME-parsed to plain text via `internal/email`, trip resolved from the subject via `internal/emailimport`), CRUD, `GetTripCostSummary`, `LinkBookingToTrip`, `ExtractBookingField`
 - **PersonaService** (4 RPCs) — List/get/resolve/set default persona
 - **LocationService** (2 RPCs) — `UpdateLocation`, `GetNearby`
 

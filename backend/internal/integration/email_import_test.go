@@ -252,7 +252,7 @@ func TestIngestEmail_EmptyBodyRejected(t *testing.T) {
 	}
 
 	// Fail-loud AI provider: it must never be called for an empty body.
-	svc := booking.NewService(env.Pool, &cannedAIProvider{json: `{"type":"other"}`})
+	svc := booking.NewService(env.Pool, &cannedAIProvider{json: `{"type":"hotel"}`})
 	h := handlers.NewBookingHandler(svc, queries)
 
 	rawEmail := "From: a@b.com\r\nSubject: nothing\r\nContent-Type: text/html\r\n\r\n<html><head></head><body></body></html>\r\n"
@@ -260,5 +260,27 @@ func TestIngestEmail_EmptyBodyRejected(t *testing.T) {
 	_, err = h.IngestEmail(authCtx, connect.NewRequest(&toquiv1.IngestEmailRequest{RawEmail: rawEmail}))
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Errorf("empty body: got %v, want CodeInvalidArgument", err)
+	}
+}
+
+func TestIngest_AnAdvertIsNoBooking(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	queries := dbgen.New(env.Pool)
+	user := datesTestUser(t, queries, "advert").ID
+	tripID := newTrip(t, env, user)
+	h := handlers.NewBookingHandler(booking.NewService(env.Pool, &cannedAIProvider{json: `{"type":"none","title":"Seat sale"}`}), queries)
+	ctx := auth.ContextWithUserID(context.Background(), user)
+
+	_, pasted := h.IngestBooking(ctx, connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: "30% off"}))
+	_, mailed := h.IngestEmail(ctx, connect.NewRequest(&toquiv1.IngestEmailRequest{RawEmail: "From: a@b.com\r\nSubject: Sale\r\n\r\n30% off\r\n"}))
+	for how, err := range map[string]error{"pasted": pasted, "mailed": mailed} {
+		if connect.CodeOf(err) != connect.CodeInvalidArgument {
+			t.Errorf("%s: %v, want invalid argument", how, err)
+		}
+	}
+	var rows int
+	if err := env.Pool.QueryRow(context.Background(), "SELECT (SELECT count(*) FROM bookings) + (SELECT count(*) FROM itinerary_items)").Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("%d bookings and plan items, want none (%v)", rows, err)
 	}
 }

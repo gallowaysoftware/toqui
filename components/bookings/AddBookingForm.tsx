@@ -42,6 +42,7 @@ export function AddBookingForm({ tripId, autoFocus, disabled }: Props) {
   const failure = (err: unknown) => {
     const code = err instanceof ConnectError ? err.code : undefined;
     if (code === Code.PermissionDenied) return t("bookings.addNotAllowed");
+    if (code === Code.InvalidArgument) return t("bookings.addNotABooking");
     // The server's one answer for text it could not read and for a model that is busy or down.
     if (code === Code.Unavailable) return t("bookings.addError");
     return t("bookings.addFailed");

@@ -282,6 +282,7 @@ const KEYS_USED_IN_APP: string[] = [
   "bookings.notSaved",
   "bookings.signedOut",
   "bookings.addNotAllowed",
+  "bookings.addNotABooking",
   "bookings.emptyTitle",
   "bookings.emptySubtitle",
   "bookings.loadErrorSubtitle",

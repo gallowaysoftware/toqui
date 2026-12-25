@@ -222,6 +222,41 @@ func newTestService(q *stubQueries, p *stubAIProvider) *Service {
 	return &Service{queries: q, trips: &stubTrips{}, aiProvider: p}
 }
 
+// Losing a booking is worse than keeping an advert, so only a plain "none" is
+// taken for one.
+func TestIngest_RefusesOnlyTextWithNoBooking(t *testing.T) {
+	for _, tc := range []struct {
+		answer string
+		stored bool
+	}{
+		{`{"type":"none","title":"Spring seat sale","provider":"Maple Air"}`, false},
+		{`{"type":"None","mail_kind":"notice","timezone":"America/Toronto","details":{"notes":""}}`, false},
+		{`{"type":"none","details":null}`, false},
+		{`{"type":"none","confirmation_code":"QX7RTM"}`, true},
+		{`{"type":"none","start_time":"2027-03-13T09:00:00","timezone":"America/Toronto"}`, true},
+		{`{"type":"none","end_time":"2027-03-13"}`, true},
+		{`{"type":"none","mail_kind":"cancellation","title":"Cancelled: Hotel Sol"}`, true},
+		{`{"type":"none","details":{"legs":[{"flight_number":"MA 451"}]}}`, true},
+		{`{"type":"none","details":"gate code 12"}`, true},
+		{`{"bookings":[{"type":"flight","confirmation_code":"QX7RTM"},{"type":"hotel"}]}`, true},
+		{`{}`, true},
+		{`{"type":"other"}`, true},
+		{`{"type":"visa","title":"Tourist visa"}`, true},
+	} {
+		created := false
+		svc := newTestService(&stubQueries{tb: t,
+			createBookingForOwnerOrEditorFn: func(context.Context, dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error) {
+				created = true
+				return dbgen.Booking{ID: uuid.New(), Type: "other"}, nil
+			},
+		}, &stubAIProvider{tb: t, chatStream: streamingResponse(tc.answer)})
+		_, err := svc.IngestText(context.Background(), uuid.New(), "", "", "text")
+		if created != tc.stored || errors.Is(err, ErrNotABooking) == tc.stored {
+			t.Errorf("%s: stored %v, want %v (%v)", tc.answer, created, tc.stored, err)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // normalizeBookingType
 // ---------------------------------------------------------------------------
