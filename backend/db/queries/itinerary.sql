@@ -40,6 +40,11 @@ SELECT * FROM itinerary_items
 WHERE trip_id = $1
 ORDER BY day_number, COALESCE(order_in_day, 0), order_in_day, start_time, local_start_time, id;
 
+-- name: ListTransferItemsByTrip :many
+-- The items of transfers, whoever booked them: the public view must say of none where it goes.
+SELECT i.id FROM itinerary_items i JOIN bookings b ON b.id = i.booking_id
+WHERE i.trip_id = $1 AND b.type = 'transfer';
+
 -- name: UpdateItineraryItem :one
 UPDATE itinerary_items
 SET day_number = $2, order_in_day = $3, type = $4, title = $5, description = $6,

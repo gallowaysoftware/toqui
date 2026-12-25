@@ -29,7 +29,7 @@ type flightMerge struct {
 	became []int
 	// replaced is set for another itinerary altogether, fills for the first to
 	// name the flight of a booking, and newTimes where the first journey leaves
-	// at another time than it did.
+	// at another time than it did, and for a transfer.
 	replaced, fills, newTimes bool
 	// older is set for a mail issued before the latest one the booking was
 	// taken from, which adds what that has nothing of, and superseded for an

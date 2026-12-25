@@ -168,7 +168,8 @@ LIMIT 1;
 -- values from the new import overwrite the stored values; existing data is
 -- preserved when the new import omits a field (COALESCE pattern). new_times is
 -- for a flight that leaves at another time now: the start and end it had are
--- not its, even where the import has none. apart_key goes with the code.
+-- not its, even where the import has none. It is also for a transfer, whose
+-- import comes with the times it is to have. apart_key goes with the code.
 --
 -- The WHERE clause locks the merge to five invariants:
 --   id + user_id  — base ownership check;

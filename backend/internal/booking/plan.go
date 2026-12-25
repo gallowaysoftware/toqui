@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -25,9 +26,9 @@ type planItem struct {
 }
 
 // planItems returns the items that stand for a booking: the booking itself
-// and, for a flight, each later journey of its legs. Each is dated from the
-// times TripDates reads, so an item is never outside the dates its own
-// booking gives the trip.
+// and, for a flight, each later journey of its legs, or for a transfer each
+// later trip. Each is dated from the times TripDates reads, so an item is never
+// outside the dates its own booking gives the trip.
 func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 	start, zone := bookingStart(b)
 	first := planItem{
@@ -36,6 +37,22 @@ func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 		end:   b.EndTime,
 		zone:  itemTimezone(start.Valid, zone),
 		date:  startDate(tr, b),
+	}
+	if trips := TransferTrips(b); trips != nil {
+		first.title = cmp.Or(trips[0].Title(), b.Title)
+		items := []planItem{first}
+		for _, t := range trips[1:] {
+			it := planItem{title: cmp.Or(t.Title(), b.Title)}
+			if hasTime(t.PickupTime) {
+				it.start = bookingTimestamptz(t.PickupTime, b.Timezone.String)
+				it.zone = itemTimezone(it.start.Valid, b.Timezone.String)
+			}
+			if leaves, ok := legTime(t.PickupTime); ok {
+				it.date = civilDate(leaves)
+			}
+			items = append(items, it)
+		}
+		return items
 	}
 	later := LaterJourneys(b)
 	if b.Type == "flight" {
@@ -109,6 +126,11 @@ func startDate(tr dbgen.Trip, b dbgen.Booking) pgtype.Date {
 	if legs := FlightLegs(b); len(legs) > 0 && inDepartureOrder(legs) {
 		if departs, ok := legTime(legs[0].DepartureTime); ok {
 			return civilDate(departs)
+		}
+	}
+	if trips := TransferTrips(b); trips != nil {
+		if leaves, ok := legTime(trips[0].PickupTime); ok {
+			return civilDate(leaves)
 		}
 	}
 	if !b.StartTime.Valid {
@@ -196,7 +218,9 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 	}
 	titles := map[uuid.UUID]pgtype.Text{}
 	for i, item := range linked {
-		if old := int(item.BookingPart.Int16); item.BookingPart.Valid && old < had.parts {
+		if b.Type == "transfer" && had.parts == 1 && len(linked) == 1 && !item.BookingPart.Valid {
+			linked[i].BookingPart = pgtype.Int2{Int16: int16(had.became(0)), Valid: true}
+		} else if old := int(item.BookingPart.Int16); item.BookingPart.Valid && old < had.parts {
 			linked[i].BookingPart.Int16 = int16(had.became(old))
 		}
 	}

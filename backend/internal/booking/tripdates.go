@@ -70,6 +70,11 @@ func localTimes(tr dbgen.Trip, b dbgen.Booking) []time.Time {
 	if len(out) > 0 {
 		return out
 	}
+	for _, t := range TransferTrips(b) {
+		if at, ok := legTime(t.PickupTime); ok {
+			out = append(out, at)
+		}
+	}
 	loc := trip.Clock(tr, b.Timezone.String)
 	if b.StartTime.Valid {
 		out = append(out, b.StartTime.Time.In(loc))

@@ -129,6 +129,14 @@ func (h *SharedHandler) HandlePublicView(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	transfers, err := h.tripSvc.TransferItems(ctx, t.ID)
+	if err != nil {
+		slog.Error("get transfers for shared trip failed", "trip_id", t.ID, "error", err)
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	redactTransfers(items, transfers)
+
 	// Whoever holds a confirmation code can change or cancel the booking, and
 	// a link gets passed around: no answer is better than an unchecked one.
 	var codes []string
