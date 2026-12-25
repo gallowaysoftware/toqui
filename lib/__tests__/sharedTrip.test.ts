@@ -28,7 +28,11 @@ describe("sharedTrip", () => {
           day_number: 2,
           items: [
             { title: "Museum", type: "attraction", description: "Go early" },
-            { title: "Dinner" },
+            {
+              title: "Dinner",
+              local_start_time: "19:30",
+              local_end_time: "21:00",
+            },
           ],
         },
         { day_number: 0, items: [{ title: "Somewhere" }] },
@@ -55,6 +59,15 @@ describe("sharedTrip", () => {
       ["2-1", 1, "Dinner", "", ""],
     ]);
     expect(trip.itinerary.days[1].items[0].id).toBe("0-0");
+    expect(
+      trip.itinerary.days[0].items.map((item) => [
+        item.localStartTime,
+        item.localEndTime,
+      ]),
+    ).toEqual([
+      [undefined, undefined],
+      ["19:30", "21:00"],
+    ]);
   });
 
   it("reads an answer with nothing but a title", () => {

@@ -106,6 +106,7 @@ const PLAN_TOOLS = new Set([
   CREATE_ITEMS,
   toolLetters("delete_itinerary_items"),
   toolLetters("move_itinerary_items"),
+  toolLetters("edit_itinerary_items"),
 ]);
 
 const modeToProto: Record<string, ChatMode> = {

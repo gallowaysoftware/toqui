@@ -113,7 +113,7 @@ func TestItinerarySearchHit_CarriesOnlyWhatTheItineraryShows(t *testing.T) {
 	slices.Sort(got)
 	want := []string{
 		"cost_currency", "day_number", "description", "end_time", "estimated_cost_cents",
-		"id", "order_in_day", "start_time", "timezone", "title", "trip_id", "type",
+		"id", "local_end_time", "local_start_time", "order_in_day", "start_time", "timezone", "title", "trip_id", "type",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("a hit carries %v, want %v", got, want)

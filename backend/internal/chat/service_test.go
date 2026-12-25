@@ -575,6 +575,8 @@ func TestPlanEdited(t *testing.T) {
 		{"a delete that went through", call("delete_itinerary_items"), result(`{"removed_count":1}`), true},
 		{"a delete on an empty day", call("delete_itinerary_items"), result(`{"removed_count":0,"plan_now":[]}`), false},
 		{"a mangled move", call("moveItineraryItems"), result(`{"moved_count":1}`), true},
+		{"an edit", call("edit_itinerary_items"), result(`{"changed_count":1,"changed":[{"ref":"04fa2fc7"}]}`), true},
+		{"an edit refused for a booked item", call("edit_itinerary_items"), result(`{"error":"booked_items","changed_count":0}`), false},
 		{"a refused move", call("move_itinerary_items"), result(`{"error":"day_outside_trip","moved_count":0}`), false},
 		{"a refused delete", call("delete_itinerary_items"), result(`{"error":"no_such_item","removed_count":0}`), false},
 		{"a move whose result is not JSON", call("move_itinerary_items"), result(`moved`), false},

@@ -495,7 +495,7 @@ func TestChat_AnotherMembersSessionIsNotFound(t *testing.T) {
 	}
 }
 
-var tripWriteTools = []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "update_trip"}
+var tripWriteTools = []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items", "update_trip"}
 
 // A viewer who asks for a change gets one plain reply. Nothing in their
 // prompt names a tool that changes the trip, under the default persona or an
@@ -585,7 +585,7 @@ func TestChat_EditorKeepsTheWriteToolsAndTheirRules(t *testing.T) {
 			t.Errorf("the editor's system prompt lacks %q", want)
 		}
 	}
-	for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items"} {
+	for _, tool := range []string{"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items"} {
 		if !slices.Contains(offered, tool) {
 			t.Errorf("an editor was not offered %s", tool)
 		}
@@ -859,7 +859,7 @@ func TestSearchItinerary_CoversTripsSharedWithTheCaller(t *testing.T) {
 	// What GetItinerary shows of an item, and not the booking it is linked to.
 	shown := []string{
 		"cost_currency", "day_number", "description", "end_time", "estimated_cost_cents",
-		"id", "order_in_day", "start_time", "timezone", "title", "trip_id", "type",
+		"id", "local_end_time", "local_start_time", "order_in_day", "start_time", "timezone", "title", "trip_id", "type",
 	}
 	if hit := found(e.editor.ID); len(hit) == 1 {
 		if got := slices.Sorted(maps.Keys(hit[0])); !slices.Equal(got, shown) {

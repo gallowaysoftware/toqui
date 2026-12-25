@@ -62,10 +62,10 @@ func (s *fakeStore) Remember(_ context.Context, service, key string, p Point, fo
 	return nil
 }
 
-func (s *fakeStore) Place(_ context.Context, itemID uuid.UUID, p *Point) error {
+func (s *fakeStore) Place(_ context.Context, item Item, p *Point) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.placed[itemID] = p
+	s.placed[item.ID] = p
 	return nil
 }
 

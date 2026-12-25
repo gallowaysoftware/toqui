@@ -5,8 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 )
 
 // argProblem is an argument a plan tool could not use, in words fit for the
@@ -132,5 +136,64 @@ func textArg(name string, raw json.RawMessage) (string, error) {
 	if json.Unmarshal(raw, &text) != nil {
 		return "", &argProblem{name + " has to be text"}
 	}
-	return text, nil
+	return text, storable(name, text)
+}
+
+// storable refuses the one character a JSON text can hold and Postgres cannot.
+func storable(name, text string) error {
+	if strings.ContainsRune(text, 0) {
+		return &argProblem{name + " has a NUL character in it, which cannot be saved: send it without"}
+	}
+	return nil
+}
+
+// notTooLong refuses a text of more than limit characters.
+func notTooLong(name, text string, limit int) error {
+	if utf8.RuneCountInString(text) > limit {
+		return &argProblem{fmt.Sprintf("%s is longer than %d characters", name, limit)}
+	}
+	return nil
+}
+
+var clockText = regexp.MustCompile(`^([0-9]{1,2})(?::([0-9]{2})(?::00)?)?([ap]m)?$`)
+
+// clockArg reads a clock time the ways a model writes one: 15:00, 9:30, 3pm,
+// "3:30 p.m.". of names what it is for, in the refusal. given is false for an
+// argument that was left out or is blank, and true with no time for "none".
+func clockArg(name, of string, raw json.RawMessage) (at clock.Time, given bool, err error) {
+	problem := &argProblem{fmt.Sprintf(`%s%s could not be read as a time (%s): it has to be a 24-hour clock time, such as "15:00", with no date and no zone`, name, of, sanitizeForPrompt(string(raw), 40))}
+	text, err := textArg(name, nullAsAbsent(raw))
+	if err != nil {
+		return clock.Time{}, false, problem
+	}
+	text = strings.ToLower(strings.Join(strings.Fields(text), ""))
+	switch text {
+	case "":
+		return clock.Time{}, false, nil
+	case "none":
+		return clock.Time{}, true, nil
+	}
+	parts := clockText.FindStringSubmatch(strings.NewReplacer("a.m.", "am", "p.m.", "pm").Replace(text))
+	// A bare number is not said to be an hour.
+	if len(parts) == 0 || (parts[2] == "" && parts[3] == "") {
+		return clock.Time{}, false, problem
+	}
+	hour, _ := strconv.Atoi(parts[1])
+	minute, _ := strconv.Atoi(parts[2])
+	switch {
+	case minute > 59:
+		return clock.Time{}, false, problem
+	case parts[3] != "":
+		if hour < 1 || hour > 12 {
+			return clock.Time{}, false, problem
+		}
+		hour %= 12
+		if parts[3] == "pm" {
+			hour += 12
+		}
+	case hour == 24 && minute == 0 && name == "end_time":
+	case hour > 23:
+		return clock.Time{}, false, problem
+	}
+	return clock.Of(hour*60 + minute), true, nil
 }

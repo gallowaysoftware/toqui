@@ -112,6 +112,7 @@ func TestChatOwnerOnlyToolGate(t *testing.T) {
 	const createName = "create_itinerary_items"
 	const deleteName = "delete_itinerary_items"
 	const moveName = "move_itinerary_items"
+	const editName = "edit_itinerary_items"
 	const updateTripName = "update_trip"
 
 	cases := []struct {
@@ -122,12 +123,12 @@ func TestChatOwnerOnlyToolGate(t *testing.T) {
 		{
 			name:      "owner gets the plan tools and update_trip",
 			userID:    owner.ID,
-			wantTools: []string{createName, deleteName, moveName, updateTripName},
+			wantTools: []string{createName, deleteName, moveName, editName, updateTripName},
 		},
 		{
 			name:      "editor gets the plan tools but NOT update_trip",
 			userID:    editor.ID,
-			wantTools: []string{createName, deleteName, moveName},
+			wantTools: []string{createName, deleteName, moveName, editName},
 		},
 		{
 			name:      "viewer gets no write tools",
@@ -242,7 +243,7 @@ func TestChatOwnerOnlyToolGate(t *testing.T) {
 					gated[tool.Definition().Name] = true
 				}
 			}
-			for _, name := range []string{createName, deleteName, moveName} {
+			for _, name := range []string{createName, deleteName, moveName, editName} {
 				if !gated[name] {
 					t.Errorf("companion mode (%s): %q is not wrapped in CompanionGate", wc.name, name)
 				}

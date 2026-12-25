@@ -97,6 +97,15 @@ message ItineraryItem {
   // another zone, so it says nothing about end_time. Empty when unknown;
   // clients then fall back to the viewer's zone.
   string timezone = 12;
+  // When a planned item is, as a clock reads at the place: "15:00", 24-hour,
+  // with no date and no zone. Show it as it is, never converted. An end that
+  // is before the start is past midnight, and there is no end without a
+  // start. An item that stands for a booking has start_time and end_time
+  // instead. In UpdateItinerary, an item sent with an id and neither field
+  // keeps the times the item with that id has, so that a client that does not
+  // know them does not take them away; an empty local_start_time does.
+  optional string local_start_time = 13 [(buf.validate.field).string.max_len = 16];
+  optional string local_end_time = 14 [(buf.validate.field).string.max_len = 16];
 }
 
 message CreateTripRequest {

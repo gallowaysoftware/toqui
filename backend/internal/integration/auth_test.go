@@ -5,8 +5,8 @@ package integration
 import (
 	"testing"
 
-	"github.com/google/uuid"
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/google/uuid"
 )
 
 func TestAuthTokenFlow(t *testing.T) {

@@ -8,7 +8,7 @@ import { Text } from "@/components/ui/Text";
 import { itemIcon } from "@/components/itinerary/itemIcon";
 import { fonts, radius, space } from "@/lib/design";
 import { useIsWide } from "@/lib/hooks/useIsWide";
-import { itemClock } from "@/lib/itineraryTime";
+import { hasTime, itemClock } from "@/lib/itineraryTime";
 import { useTheme } from "@/lib/theme";
 import { formatTripDay } from "@/lib/tripDates";
 import type { DayBlock, TripDay } from "@/lib/tripDays";
@@ -72,6 +72,11 @@ export function ItineraryItemRow({
           {clock && (
             <Text style={[styles.time, { color: colors.textPrimary }]}>
               {clock.time}
+            </Text>
+          )}
+          {clock?.end && (
+            <Text style={[styles.zone, { color: colors.textSecondary }]}>
+              {`– ${clock.end}`}
             </Text>
           )}
           {clock?.zone && (
@@ -146,7 +151,7 @@ export function DayTimeline({ blocks, onAskIdeas }: Props) {
         const days = block.kind === "day" ? [block.day] : block.days;
         const day = days[0];
         // A day with no times at all keeps its rows flush left; one timed item gives every row the column.
-        const timed = day.items.some((item) => item.startTime);
+        const timed = day.items.some(hasTime);
         const place =
           block.kind === "day"
             ? (day.summary ?? (day.travel ? t("tripPage.travelDay") : null))

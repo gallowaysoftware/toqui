@@ -50,6 +50,13 @@
           "id": "00000000-0000-4000-8000-000000000012",
           "order_in_day": 0,
           "title": "Ferry to Santorini"
+        },
+        {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "order_in_day": 1,
+          "title": "Sunset drinks in Oia",
+          "local_start_time": "20:00",
+          "local_end_time": "00:30"
         }
       ]
     }

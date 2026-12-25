@@ -64,6 +64,8 @@ function savedItem(item: Row) {
     startTime: instant(item.start_time),
     endTime: instant(item.end_time),
     timezone: text(item.timezone),
+    localStartTime: text(item.local_start_time) || undefined,
+    localEndTime: text(item.local_end_time) || undefined,
     estimatedCostCents: cents(item.estimated_cost_cents),
     costCurrency: text(item.cost_currency),
   };

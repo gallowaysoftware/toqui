@@ -1116,6 +1116,14 @@ func TestClosingNote(t *testing.T) {
 			want: "- Moving plan items: 4 moved, 2 removed, in 2 calls\n- Removing plan items: 4 removed",
 		},
 		{
+			name: "edits that were made, and one that was refused",
+			work: []toolRun{
+				{"edit_itinerary_items", `{"changed_count":2}`},
+				{"edit_itinerary_items", `{"error":"booked_items","changed_count":0}`},
+			},
+			want: "- Changing plan items: 2 changed, in 2 calls (1 failed)",
+		},
+		{
 			name: "a move that only removed, and one that was refused",
 			work: []toolRun{
 				{"move_itinerary_items", `{"moved_count":0,"removed_count":2}`},

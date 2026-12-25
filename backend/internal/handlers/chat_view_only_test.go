@@ -25,7 +25,7 @@ func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 		}
 		for _, mustNot := range []string{
 			"ITINERARY TOOL USAGE", "you MUST create itinerary items",
-			"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "update_trip",
+			"create_itinerary_items", "delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items", "update_trip",
 			"CHANGING WHAT IS ON THE PLAN", "plan_now", "[04fa2fc7]", "its ref",
 		} {
 			if strings.Contains(viewer, mustNot) {
@@ -40,7 +40,7 @@ func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 		for who, context := range map[string]string{"editor": editor, "owner": owner} {
 			for _, want := range []string{
 				"    1. [04fa2fc7] Hike: Kurama to Kibune\n", planCurrent, "CHANGING WHAT IS ON THE PLAN",
-				"delete_itinerary_items", "move_itinerary_items", "plan_now",
+				"delete_itinerary_items", "move_itinerary_items", "edit_itinerary_items", "plan_now",
 				"every item in the existing itinerary above starts with its ref",
 				"never show a ref to the traveler",
 			} {
@@ -61,7 +61,7 @@ func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 func TestBuildTripContext_OnAnActiveTripMovingIsSomethingToBeAskedFor(t *testing.T) {
 	active := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "active", nil, kyoto(), nil, 1, nil, "", trip.RoleOwner)
 	for _, want := range []string{
-		"Only call create_itinerary_items, delete_itinerary_items or move_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap or reorder",
+		"Only call create_itinerary_items, delete_itinerary_items, move_itinerary_items or edit_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap, reorder or change something",
 		`"move the hike to day 7"`, `"swap day 2 and day 7"`,
 	} {
 		if !strings.Contains(active, want) {

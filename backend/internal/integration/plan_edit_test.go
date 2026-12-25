@@ -20,6 +20,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
 	"github.com/gallowaysoftware/toqui/backend/internal/chatstore"
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/handlers"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
@@ -289,6 +290,11 @@ func TestPlanEdit_OnlyTheOwnerAndEditorsChangeThePlan(t *testing.T) {
 		},
 		"remove items": func(userID uuid.UUID) error {
 			_, err := e.tripSvc.RemoveItineraryItems(ctx, userID, e.trip.ID, []uuid.UUID{e.id("Hike")}, nil, nil)
+			return err
+		},
+		"edit an item": func(userID uuid.UUID) error {
+			start := clock.Of(15 * 60)
+			_, err := e.tripSvc.EditItineraryItems(ctx, userID, e.trip.ID, []trip.ItemEdit{{ItemID: e.id("Hike"), Start: &start}})
 			return err
 		},
 		"clear a day": func(userID uuid.UUID) error {

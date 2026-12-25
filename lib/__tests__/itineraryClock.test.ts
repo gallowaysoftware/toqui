@@ -108,4 +108,15 @@ describe("itemClock", () => {
       itemClock({ startTime: undefined, timezone: "America/Cancun" }),
     ).toBeNull();
   });
+
+  it("shows a planned item's own times and claims no zone for them", () => {
+    const tea = { startTime: undefined, timezone: "", localStartTime: "15:00" };
+    expect(itemClock(tea)).toEqual({ time: "15:00", zone: null });
+    expect(itemClock({ ...tea, localEndTime: "16:30" })).toEqual({
+      time: "15:00",
+      end: "16:30",
+      zone: null,
+    });
+    expect(itemClock({ ...tea, localStartTime: "3pm" })).toBeNull();
+  });
 });

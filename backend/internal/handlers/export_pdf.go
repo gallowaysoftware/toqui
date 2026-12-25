@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
@@ -192,13 +193,16 @@ func GeneratePDF(t *dbgen.Trip, items []dbgen.ItineraryItem, bookings []dbgen.Bo
 				}
 
 				// Time info
-				if item.StartTime.Valid {
-					pdf.SetFont("Helvetica", "I", 8)
-					pdf.SetTextColor(120, 120, 120)
-					timeStr := item.StartTime.Time.Format("3:04 PM")
+				timeStr := clockRange(trip.Times{Start: item.LocalStartTime, End: item.LocalEndTime})
+				if timeStr == "" && item.StartTime.Valid {
+					timeStr = item.StartTime.Time.Format("3:04 PM")
 					if item.EndTime.Valid {
 						timeStr += " - " + item.EndTime.Time.Format("3:04 PM")
 					}
+				}
+				if timeStr != "" {
+					pdf.SetFont("Helvetica", "I", 8)
+					pdf.SetTextColor(120, 120, 120)
 					pdf.Cell(0, 4, timeStr)
 					pdf.Ln(4)
 					pdf.SetTextColor(0, 0, 0)
@@ -294,4 +298,22 @@ func safeString(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// clockRange is "3:00 PM - 4:30 PM", or "" for no time.
+func clockRange(t trip.Times) string {
+	if !t.Start.Valid() {
+		return ""
+	}
+	inWords := func(c clock.Time) string {
+		return time.Date(2000, 1, 1, 0, c.Minute(), 0, 0, time.UTC).Format("3:04 PM")
+	}
+	text := inWords(t.Start)
+	if t.End.Valid() {
+		text += " - " + inWords(t.End)
+	}
+	if t.PastMidnight() {
+		text += " (next day)"
+	}
+	return text
 }

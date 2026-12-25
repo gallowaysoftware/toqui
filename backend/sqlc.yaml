@@ -27,3 +27,8 @@ sql:
             go_type:
               type: "string"
               pointer: true
+          - db_type: "pg_catalog.time"
+            nullable: true
+            go_type: "github.com/gallowaysoftware/toqui/backend/internal/clock.Time"
+          - db_type: "pg_catalog.time"
+            go_type: "github.com/gallowaysoftware/toqui/backend/internal/clock.Time"

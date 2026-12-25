@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
@@ -95,6 +96,8 @@ type itinerarySearchHit struct {
 	StartTime          pgtype.Timestamptz `json:"start_time"`
 	EndTime            pgtype.Timestamptz `json:"end_time"`
 	Timezone           pgtype.Text        `json:"timezone"`
+	LocalStartTime     clock.Time         `json:"local_start_time"`
+	LocalEndTime       clock.Time         `json:"local_end_time"`
 	EstimatedCostCents pgtype.Int8        `json:"estimated_cost_cents"`
 	CostCurrency       pgtype.Text        `json:"cost_currency"`
 }
@@ -111,6 +114,8 @@ func newItinerarySearchHit(item dbgen.ItineraryItem) itinerarySearchHit {
 		StartTime:          item.StartTime,
 		EndTime:            item.EndTime,
 		Timezone:           item.Timezone,
+		LocalStartTime:     item.LocalStartTime,
+		LocalEndTime:       item.LocalEndTime,
 		EstimatedCostCents: item.EstimatedCostCents,
 		CostCurrency:       item.CostCurrency,
 	}

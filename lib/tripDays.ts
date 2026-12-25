@@ -1,4 +1,5 @@
 import type { Itinerary, ItineraryItem } from "@gen/toqui/v1/trip_pb";
+import { itemClock } from "@/lib/itineraryTime";
 import { tripLengthDays } from "@/lib/tripDates";
 
 export type TripDay = {
@@ -30,10 +31,25 @@ function addDays(iso: string, days: number): string | null {
   return at.getUTCFullYear() <= 9999 ? at.toISOString().slice(0, 10) : null;
 }
 
-function startSeconds(item: ItineraryItem): number {
-  return item.startTime
-    ? Number(item.startTime.seconds)
-    : Number.POSITIVE_INFINITY;
+/**
+ * A day's items as they are stored, with the timed ones put in the order of
+ * the clock among the places they hold, so an untimed item stays where the
+ * plan has it. Booked items go by their instants, since two can be on clocks
+ * of different places.
+ */
+function inOrder(items: ItineraryItem[]): ItineraryItem[] {
+  const stored = [...items].sort((a, b) => a.orderInDay - b.orderInDay);
+  const clocks = new Map(stored.map((item) => [item, itemClock(item)?.time]));
+  const timed = stored.filter((item) => clocks.get(item));
+  const ordered = timed
+    .filter((item) => !item.localStartTime)
+    .sort((a, b) => Number(a.startTime!.seconds) - Number(b.startTime!.seconds));
+  for (const item of timed.filter((item) => item.localStartTime)) {
+    const start = clocks.get(item)!;
+    const later = ordered.findIndex((other) => clocks.get(other)! > start);
+    ordered.splice(later < 0 ? ordered.length : later, 0, item);
+  }
+  return stored.map((item) => (clocks.get(item) ? ordered.shift()! : item));
 }
 
 /**
@@ -65,11 +81,7 @@ export function tripDays(
   const days: TripDay[] = [];
   for (const dayNumber of dayNumbers) {
     const day = planned.get(dayNumber);
-    // Booking imports leave every item at order 0, so the clock decides first.
-    const items = [...(day?.items ?? [])].sort(
-      (a, b) =>
-        startSeconds(a) - startSeconds(b) || a.orderInDay - b.orderInDay,
-    );
+    const items = inOrder(day?.items ?? []);
     const summary =
       day?.summary && !SERVER_DEFAULT_SUMMARY.test(day.summary)
         ? day.summary

@@ -15,6 +15,7 @@ const WORK: Record<string, string> = {
   create_itinerary_items: "plan",
   move_itinerary_items: "plan",
   delete_itinerary_items: "plan",
+  edit_itinerary_items: "plan",
   create_trip: "trip",
   update_trip: "trip",
   select_trip: "trip",

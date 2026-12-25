@@ -48,7 +48,7 @@ func NewDeleteItineraryTool(tripSvc planEditor, tripID, userID uuid.UUID) *Delet
 func (t *DeleteItineraryTool) Definition() ai.ToolDefinition {
 	return ai.ToolDefinition{
 		Name:        "delete_itinerary_items",
-		Description: "Remove items from the current trip's plan. Name each item by its ref, the code in square brackets in front of it in the itinerary (a ref removes exactly that one item), or give days to clear whole days in one call. Clearing a day removes everything on it except booked items, which stay unless you name them by ref. To replace what is on a day, clear the day first and add the new items afterwards. Never use this to move an item: moving is move_itinerary_items.",
+		Description: "Remove items from the current trip's plan. Name each item by its ref, the code in square brackets in front of it in the itinerary (a ref removes exactly that one item), or give days to clear whole days in one call. Clearing a day removes everything on it except booked items, which stay unless you name them by ref. To replace what is on a day, clear the day first and add the new items afterwards. Never use this to move or change an item: moving is move_itinerary_items, changing is edit_itinerary_items.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {

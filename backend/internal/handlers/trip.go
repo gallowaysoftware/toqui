@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/lifecycle"
 	"github.com/gallowaysoftware/toqui/backend/internal/places"
@@ -417,6 +418,12 @@ func (h *TripHandler) UpdateItinerary(ctx context.Context, req *connect.Request[
 			if item.EstimatedCostCents != nil {
 				ri.EstimatedCostCents = item.EstimatedCostCents
 			}
+			ri.TimesUnsaid = item.LocalStartTime == nil && item.LocalEndTime == nil
+			if ri.TimesUnsaid {
+				ri.ID, _ = uuid.Parse(item.GetId())
+			} else if ri.Times, err = timesFromProto(item); err != nil {
+				return nil, connect.NewError(connect.CodeInvalidArgument, err)
+			}
 			flat = append(flat, ri)
 		}
 	}
@@ -436,6 +443,36 @@ func (h *TripHandler) UpdateItinerary(ctx context.Context, req *connect.Request[
 	return connect.NewResponse(&toquiv1.UpdateItineraryResponse{
 		Itinerary: itineraryToProto(t, items, nil),
 	}), nil
+}
+
+func timesFromProto(item *toquiv1.ItineraryItem) (trip.Times, error) {
+	var times trip.Times
+	for _, field := range []struct {
+		name, text string
+		into       *clock.Time
+	}{
+		{"local_start_time", item.GetLocalStartTime(), &times.Start},
+		{"local_end_time", item.GetLocalEndTime(), &times.End},
+	} {
+		if field.text == "" {
+			continue
+		}
+		at, ok := clock.Parse(field.text)
+		if !ok {
+			return times, fmt.Errorf("%s must be a 24-hour clock time such as 15:00", field.name)
+		}
+		*field.into = at
+	}
+	return times, times.Check()
+}
+
+func setProtoTimes(to *toquiv1.ItineraryItem, item dbgen.ItineraryItem) {
+	if start := item.LocalStartTime.String(); start != "" {
+		to.LocalStartTime = &start
+	}
+	if end := item.LocalEndTime.String(); end != "" {
+		to.LocalEndTime = &end
+	}
 }
 
 func (h *TripHandler) ReorderItineraryItem(ctx context.Context, req *connect.Request[toquiv1.ReorderItineraryItemRequest]) (*connect.Response[toquiv1.ReorderItineraryItemResponse], error) {
@@ -493,6 +530,7 @@ func (h *TripHandler) ReorderItineraryItem(ctx context.Context, req *connect.Req
 		protoItem.EndTime = timestamppb.New(moved.EndTime.Time)
 	}
 	protoItem.Timezone = moved.Timezone.String
+	setProtoTimes(protoItem, *moved)
 	if moved.EstimatedCostCents.Valid {
 		protoItem.EstimatedCostCents = &moved.EstimatedCostCents.Int64
 	}
@@ -691,6 +729,7 @@ func itineraryToProto(t *dbgen.Trip, items []dbgen.ItineraryItem, coordsMap map[
 			protoItem.EndTime = timestamppb.New(item.EndTime.Time)
 		}
 		protoItem.Timezone = item.Timezone.String
+		setProtoTimes(protoItem, item)
 		if c, ok := coordsMap[item.ID]; ok && (c.Latitude != 0 || c.Longitude != 0) {
 			protoItem.Location = &toquiv1.LatLng{
 				Latitude:  c.Latitude,

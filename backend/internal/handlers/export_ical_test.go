@@ -63,7 +63,11 @@ func checkEventShape(t *testing.T, ev map[string]string) {
 		t.Errorf("DTSTAMP = %q, want the time of the export", ev["DTSTAMP"])
 	}
 
-	const dateTime, date = "20060102T150405Z", "20060102"
+	const date = "20060102"
+	dateTime := "20060102T150405Z"
+	if !strings.HasSuffix(ev["DTSTART"], "Z") {
+		dateTime = "20060102T150405"
+	}
 	if day, allDay := ev["DTSTART;VALUE=DATE"]; allDay {
 		start, err := time.Parse(date, day)
 		if err != nil {

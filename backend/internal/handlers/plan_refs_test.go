@@ -69,6 +69,7 @@ type fakePlanCall struct {
 	from, to       int
 	count          int
 	displaced      trip.Displaced
+	edits          []trip.ItemEdit
 }
 
 func (f *fakePlan) answer(call fakePlanCall) (*trip.PlanEdit, error) {
@@ -102,12 +103,18 @@ func (f *fakePlan) RemoveItineraryItems(_ context.Context, userID, tripID uuid.U
 	return f.answer(fakePlanCall{op: "remove", userID: userID, tripID: tripID, ids: ids, days: days, keep: keep})
 }
 
+func (f *fakePlan) EditItineraryItems(_ context.Context, userID, tripID uuid.UUID, edits []trip.ItemEdit) (*trip.PlanEdit, error) {
+	return f.answer(fakePlanCall{op: "edit", userID: userID, tripID: tripID, edits: edits})
+}
+
 // planToolResult is what the plan tools answer with, as far as tests read it.
 type planToolResult struct {
 	Error        string           `json:"error"`
 	Message      string           `json:"message"`
 	MovedCount   *int             `json:"moved_count"`
 	RemovedCount *int             `json:"removed_count"`
+	ChangedCount *int             `json:"changed_count"`
+	Changed      []map[string]any `json:"changed"`
 	Moved        []map[string]any `json:"moved"`
 	Unchanged    []map[string]any `json:"unchanged"`
 	Removed      []map[string]any `json:"removed"`

@@ -94,7 +94,7 @@ func (s *PGStore) Remember(ctx context.Context, service, key string, p Point, fo
 	return nil
 }
 
-func (s *PGStore) Place(ctx context.Context, itemID uuid.UUID, p *Point) error {
+func (s *PGStore) Place(ctx context.Context, item Item, p *Point) error {
 	var lat, lng float64
 	if p != nil {
 		lat, lng = p.Lat, p.Lng
@@ -103,8 +103,8 @@ func (s *PGStore) Place(ctx context.Context, itemID uuid.UUID, p *Point) error {
 		UPDATE itinerary_items
 		   SET location = CASE WHEN $2::boolean THEN ST_SetSRID(ST_MakePoint($3::float8, $4::float8), 4326)::geography END,
 		       location_checked_at = now()
-		 WHERE id = $1 AND location IS NULL`
-	if _, err := s.pool.Exec(ctx, q, itemID, p != nil, lng, lat); err != nil {
+		 WHERE id = $1 AND location IS NULL AND COALESCE(location_name, '') = $5`
+	if _, err := s.pool.Exec(ctx, q, item.ID, p != nil, lng, lat, item.LocationName); err != nil {
 		return fmt.Errorf("save item position: %w", err)
 	}
 	return nil

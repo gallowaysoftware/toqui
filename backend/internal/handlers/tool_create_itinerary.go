@@ -78,16 +78,19 @@ type createItineraryItemArg struct {
 	EstimatedCostCents *int64 `json:"estimated_cost_cents,omitempty"`
 	CostCurrency       string `json:"cost_currency,omitempty"`
 
+	times     trip.Times
 	dayChosen bool
 }
 
-// A day and a position are read the way the other plan tools read them.
+// A day, a position and a time are read the way the other plan tools read them.
 func (a *createItineraryItemArg) UnmarshalJSON(raw []byte) error {
 	type plain createItineraryItemArg
 	lenient := struct {
 		*plain
 		DayNumber  json.RawMessage `json:"day_number"`
 		OrderInDay json.RawMessage `json:"order_in_day"`
+		StartTime  json.RawMessage `json:"start_time"`
+		EndTime    json.RawMessage `json:"end_time"`
 	}{plain: (*plain)(a)}
 	if err := json.Unmarshal(raw, &lenient); err != nil {
 		return err
@@ -96,8 +99,30 @@ func (a *createItineraryItemArg) UnmarshalJSON(raw []byte) error {
 	if a.DayNumber, err = wholeArg("day_number", nullAsAbsent(lenient.DayNumber)); err != nil {
 		return err
 	}
-	a.OrderInDay, err = wholeArg("order_in_day", nullAsAbsent(lenient.OrderInDay))
-	return err
+	if a.OrderInDay, err = wholeArg("order_in_day", nullAsAbsent(lenient.OrderInDay)); err != nil {
+		return err
+	}
+	of := fmt.Sprintf(" of %q", sanitizeForPrompt(a.Title, planTitleLen))
+	for _, field := range []struct{ name, text string }{
+		{"title", a.Title}, {"description", a.Description}, {"location_name", a.LocationName}, {"type", a.Type}, {"cost_currency", a.CostCurrency},
+	} {
+		if err := storable(field.name+of, field.text); err != nil {
+			return err
+		}
+	}
+	if err := notTooLong("location_name"+of, a.LocationName, maxPlaceLen); err != nil {
+		return err
+	}
+	if a.times.Start, _, err = clockArg("start_time", of, lenient.StartTime); err != nil {
+		return err
+	}
+	if a.times.End, _, err = clockArg("end_time", of, lenient.EndTime); err != nil {
+		return err
+	}
+	if err := a.times.Check(); err != nil {
+		return &argProblem{fmt.Sprintf("the times%s do not work: %s; leave end_time out when it is not known", of, err)}
+	}
+	return nil
 }
 
 // NewCreateItineraryTool constructs the chat tool. callerID MUST be the
@@ -146,6 +171,14 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 							"order_in_day": {
 								"type": "integer",
 								"description": "Order within the day (1-indexed). Use this to sequence items chronologically: 1 for first morning activity, 2 for mid-morning, etc."
+							},
+							"start_time": {
+								"type": "string",
+								"description": "Clock time it starts, as a clock at the place shows it, 24-hour HH:MM, e.g. '15:00' for 3pm. Pass it when the traveler gave a time ('tea ceremony at 3pm') or the item really has a fixed one (a reservation, a show, a departure), as well as or instead of writing it in the title. Leave it out for everything else: do NOT make up a time to lay out the day, order_in_day does that. After midnight is the next day: 1am after Saturday night has Sunday's day_number."
+							},
+							"end_time": {
+								"type": "string",
+								"description": "Clock time it ends, 24-hour HH:MM, only with start_time and only when it is known. Earlier than start_time means past midnight."
 							},
 							"type": {
 								"type": "string",
@@ -267,7 +300,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	fillMissingOrder(params.Items, existing)
 
 	var created []itineraryItemWithLocation
-	var failed, outside []string
+	var failed, outside, timesNotSet []string
 	var skipped int
 	chosenAdded, chosenPresent := make(map[int]bool), make(map[int]bool)
 	chosenSkipped := 0
@@ -279,7 +312,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			outside = append(outside, fmt.Sprintf("%s (sent for Day %d)", item.Title, item.DayNumber))
 			continue
 		}
-		if isDuplicateItem(existing, item.DayNumber, item.Title) {
+		if there := duplicateOf(existing, item.DayNumber, item.Title); there != nil {
+			if item.times.Start.Valid() && item.times != planItemTimes(*there) {
+				timesNotSet = append(timesNotSet, fmt.Sprintf("%s for %s", timesText(item.times), planItemLabel(*there, planRefs(existing)[there.ID])))
+			}
 			// Do NOT log item title — it's travel content (e.g. "Visit
 			// Yad Vashem"). CLAUDE.md bans that from logs.
 			// See toqui-backend#369 P1 #11.
@@ -291,7 +327,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			}
 			continue
 		}
-		dbItem, err := t.tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, t.callerID, tripID, item.DayNumber, item.OrderInDay, item.Type, item.Title, item.Description, item.EstimatedCostCents, item.CostCurrency)
+		dbItem, err := t.tripSvc.CreateItineraryItemForOwnerOrEditor(ctx, t.callerID, tripID, item.DayNumber, item.OrderInDay, item.Type, item.Title, item.Description, item.EstimatedCostCents, item.CostCurrency, item.times)
 		if err != nil {
 			// Authz gate missed — caller lost edit rights since the
 			// handler pre-check (revocation mid-stream, or a spoofed
@@ -359,13 +395,17 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			case chosenSkipped > 0:
 				where += ", those sent with no day_number on " + describeDays(chosenPresent)
 			}
-			return json.Marshal(map[string]any{
+			result := map[string]any{
 				"status":                "nothing_added_already_present",
 				"newly_created_count":   0,
 				"already_present_count": skipped,
 				"persisted":             false,
-				"message":               fmt.Sprintf("NOTHING WAS ADDED. All %d requested items are ALREADY in the user's itinerary %s. Do NOT tell the user you added, created, scheduled, or saved anything. Instead, tell them the items are already on their plan. Do NOT call this tool again with the same items.", skipped, where),
-			})
+				"message":               fmt.Sprintf("NOTHING WAS ADDED. All %d requested items are ALREADY in the user's itinerary %s. Do NOT tell the user you added, created, scheduled, or saved anything. Instead, tell them the items are already on their plan. Do NOT call this tool again with the same items.", skipped, where) + t.changeNote() + t.timesNote(timesNotSet),
+			}
+			if len(timesNotSet) > 0 {
+				result["times_not_set"] = timesNotSet
+			}
+			return planResultJSON(result)
 		case len(failed) > 0:
 			return json.Marshal(map[string]any{
 				"error":               "all_failed",
@@ -384,6 +424,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		}
 	}
 
+	// Read back, not put together from what was sent: the model is told what
+	// the days hold now, which includes what was there before.
+	planNow, planErr := t.placeAndRead(ctx, tripID, created)
+
 	dbItems := make([]dbgen.ItineraryItem, len(created))
 	placeNames := make(map[uuid.UUID]string, len(created))
 	for i, c := range created {
@@ -400,9 +444,6 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	// The items are saved; a client that hangs up now must not lose their places.
 	t.locator.NameItems(context.WithoutCancel(ctx), tripID, placeNames)
 
-	// Read back, not put together from what was sent: the model is told what
-	// the days hold now, which includes what was there before.
-	planNow, planErr := t.tripSvc.GetItinerary(ctx, tripID)
 	if planErr != nil {
 		slog.Warn("create_itinerary_items: could not read the plan back", "trip_id", tripID, "error", planErr)
 		planNow = dbItems
@@ -421,6 +462,12 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		}
 		if c.item.Type.Valid {
 			entry["type"] = c.item.Type.String
+		}
+		if c.item.LocalStartTime.Valid() {
+			entry["start_time"] = c.item.LocalStartTime.String()
+		}
+		if c.item.LocalEndTime.Valid() {
+			entry["end_time"] = c.item.LocalEndTime.String()
 		}
 		if c.dayChosen {
 			entry["day_chosen_by_tool"] = true
@@ -471,6 +518,10 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 		result["outside_trip_items"] = outside
 		msg += fmt.Sprintf(" NOT ADDED: %s. Add those on a day in that range, or tell the traveler the trip has no such day.", outsideTrip(len(outside), lastDay))
 	}
+	if len(timesNotSet) > 0 {
+		result["times_not_set"] = timesNotSet
+		msg += t.timesNote(timesNotSet)
+	}
 	if planErr == nil {
 		var days []int
 		for _, c := range created {
@@ -484,6 +535,56 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	result["message"] = msg
 	return planResultJSON(result)
+}
+
+// changeNote is empty in selection mode, where the model has no tool to change
+// an item with.
+func (t *CreateItineraryTool) changeNote() string {
+	if t.tripIDProvider != nil {
+		return ""
+	}
+	return " If one of them was meant to be different from the item that is there, change that item with edit_itinerary_items, by its ref."
+}
+
+// timesNote says what became of the times sent for items that were already on
+// the plan. In selection mode the model is not given the tool that sets them.
+func (t *CreateItineraryTool) timesNote(notSet []string) string {
+	if len(notSet) == 0 {
+		return ""
+	}
+	note := fmt.Sprintf(" The times sent for items already there were NOT saved: %s. Do NOT tell the user those times are on the plan", strings.Join(notSet, "; "))
+	if t.tripIDProvider != nil {
+		return note + "."
+	}
+	return note + " unless you save them with edit_itinerary_items, which takes the ref; it refuses a booked item's times."
+}
+
+// placeAndRead puts the created items that have a time where it falls in
+// their day, which refreshes them in created, and returns the plan. The items
+// are saved already: failing to place them leaves them where they were sent.
+func (t *CreateItineraryTool) placeAndRead(ctx context.Context, tripID uuid.UUID, created []itineraryItemWithLocation) ([]dbgen.ItineraryItem, error) {
+	var timed []uuid.UUID
+	for _, c := range created {
+		if c.item.LocalStartTime.Valid() {
+			timed = append(timed, c.item.ID)
+		}
+	}
+	if len(timed) == 0 {
+		return t.tripSvc.GetItinerary(ctx, tripID)
+	}
+	edit, err := t.tripSvc.PlaceByClock(ctx, t.callerID, tripID, timed)
+	if err != nil {
+		slog.Warn("create_itinerary_items: could not place the timed items", "trip_id", tripID, "error", err)
+		return t.tripSvc.GetItinerary(ctx, tripID)
+	}
+	for i := range created {
+		for _, stored := range edit.Plan {
+			if stored.ID == created[i].item.ID {
+				created[i].item = stored
+			}
+		}
+	}
+	return edit.Plan, nil
 }
 
 func outsideTrip(n, lastDay int) string {
@@ -704,20 +805,24 @@ func normalizeTitle(s string) string {
 // short-circuit before overlap even matters. See #190 LB-3.
 const dedupOverlapThreshold = 0.7
 
-// isDuplicateItem checks whether a new item on the given day has a title
-// similar enough to an existing item to be considered a duplicate.
+func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string) bool {
+	return duplicateOf(existing, dayNumber, title) != nil
+}
+
+// duplicateOf returns the existing item on the given day whose title is
+// similar enough to a new item's to make that a duplicate, or nil.
 // Uses containment + word overlap. The threshold is deliberately high
 // (see dedupOverlapThreshold) because a false-positive here is much
 // worse than a false-negative: a false-positive returns
 // `nothing_added_already_present` when the user DID want a new item,
 // which was the #190 LB-3 narration bug.
-func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string) bool {
+func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *dbgen.ItineraryItem {
 	norm := normalizeTitle(title)
 	if norm == "" {
-		return false
+		return nil
 	}
 	newWords := significantWords(norm)
-	for _, e := range existing {
+	for i, e := range existing {
 		if !e.DayNumber.Valid || int(e.DayNumber.Int32) != dayNumber {
 			continue
 		}
@@ -727,16 +832,16 @@ func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string
 		existNorm := normalizeTitle(e.Title.String)
 		// Exact or containment match
 		if existNorm == norm || strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
-			return true
+			return &existing[i]
 		}
 		// Word overlap on significant words.
 		existWords := significantWords(existNorm)
 		if wordOverlapRatio(newWords, existWords) >= dedupOverlapThreshold ||
 			wordOverlapRatio(existWords, newWords) >= dedupOverlapThreshold {
-			return true
+			return &existing[i]
 		}
 	}
-	return false
+	return nil
 }
 
 // significantWords returns the set of words longer than 3 chars (skips
