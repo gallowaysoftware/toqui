@@ -266,9 +266,27 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	}
 	end := parsed.EndTime
 	timesFromLegs(parsed)
+	var trips []TransferTrip
+	if parsed.Type == "transfer" {
+		// Read before any year is moved: top level and list are matched by date.
+		trips = parsed.mailedTrips()
+		parsed.StartTime = cmp.Or(parsed.StartTime, trips[0].PickupTime)
+	}
+	frame, past := tripRow, today
+	if !tripRow.StartDate.Valid && !tripRow.EndDate.Valid {
+		frame, past, dated = yearAhead(parsed, rawText, today)
+	} else if dated && tripRow.DatesFromBookings && !parsed.printsYear(rawText) {
+		// The dates cover only what is booked so far: the way back may come
+		// in a mail of its own.
+		frame.StartDate.Time = frame.StartDate.Time.AddDate(0, 0, -trip.MaxFollowedDays)
+		frame.EndDate.Time = frame.EndDate.Time.AddDate(0, 0, trip.MaxFollowedDays)
+		if issued, _, ok := parsed.issued(); ok {
+			past = issued.AddDate(0, 0, -60)
+		}
+	}
 	if dated {
 		start, derived := parsed.StartTime, parsed.EndTime != end
-		correctLastYear(parsed, today, tripRow)
+		correctLastYear(parsed, past, frame)
 		if derived && parsed.StartTime != start {
 			// The clocks may change on another date in that year.
 			parsed.EndTime = nextYear(end)
@@ -276,9 +294,8 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		}
 	}
 	if parsed.Type == "transfer" {
-		trips := parsed.mailedTrips()
 		if dated {
-			tripsNextYear(trips, parsed.Timezone, today, tripRow)
+			tripsNextYear(trips, parsed.Timezone, past, frame)
 		}
 		trips, _ = inOrder(trips)
 		parsed.setTrips(trips)
@@ -1576,6 +1593,65 @@ func correctLastYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {
 	if start, ok := parseBookingTime(parsed.StartTime, parsed.Timezone); ok {
 		parsed.Details = legsNextYear(parsed.Type, parsed.Details, start)
 	}
+}
+
+// yearAhead stands in for the dates of a trip that has none: the year from
+// when the mail was sent, or from today, with past the time before which a
+// booking is taken for last year's. A receipt can come weeks after what it is
+// for. Where no mail says when it was sent, a trip just over may be what is
+// being entered, so the nearer of the two years is taken. A mail that prints
+// the year is left alone.
+func yearAhead(parsed *ParsedBooking, rawText string, today time.Time) (frame dbgen.Trip, past time.Time, ok bool) {
+	from, past := today, today.AddDate(0, -6, 0)
+	if issued, _, ok := parsed.issued(); ok {
+		from, past = issued, issued.AddDate(0, 0, -60)
+	}
+	if parsed.printsYear(rawText) {
+		return dbgen.Trip{}, today, false
+	}
+	return dbgen.Trip{
+		StartDate: pgtype.Date{Time: from, Valid: true},
+		EndDate:   pgtype.Date{Time: from.AddDate(1, 0, -1), Valid: true},
+	}, past, true
+}
+
+var (
+	dateLine  = regexp.MustCompile(`(?im)^[>*\s]*(?:date|sent|fecha|enviado|envoyé)\b.{0,3}:.*$`)
+	wroteLine = regexp.MustCompile(`(?im)^[>*\s]*(?:on|el|le) .*\b(?:wrote|escribió|a écrit)\s*:.*$`)
+)
+
+// printsYear reports whether a mail has the year of the booking's start or end
+// in it: in four digits, in two, or run together with the day and month. The
+// lines that say when the mail was sent are not about the booking; a receipt
+// has a Date line too, so one counts as such only on the day the mail was
+// issued. A two-digit number that is something else counts as the year, which
+// is then left as the parser read it.
+func (p ParsedBooking) printsYear(rawText string) bool {
+	text := wroteLine.ReplaceAllString(rawText, "")
+	if issued, err := time.Parse(time.DateOnly, p.IssuedAt[:min(10, len(p.IssuedAt))]); err == nil {
+		day := regexp.MustCompile(fmt.Sprintf(`(?:^|\D)0?%d(?:\D|$)`, issued.Day()))
+		text = dateLine.ReplaceAllStringFunc(text, func(line string) string {
+			if day.MatchString(line) {
+				return ""
+			}
+			return line
+		})
+	}
+	for _, s := range []string{p.StartTime, p.EndTime} {
+		at, err := time.Parse(time.DateOnly, s[:min(10, len(s))])
+		if err != nil {
+			continue
+		}
+		if regexp.MustCompile(at.Format(`(?:^|\D)2006|(?:^|[^\d:])06(?:\D|$)`)).MatchString(text) {
+			return true
+		}
+		for _, layout := range []string{"020106", "010206", "060102", "02012006", "01022006"} {
+			if strings.Contains(text, at.Format(layout)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func startNextYear(parsed *ParsedBooking, today time.Time, trip dbgen.Trip) {

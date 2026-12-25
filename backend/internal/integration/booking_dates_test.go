@@ -775,8 +775,8 @@ func TestTripDates_ThePlanGivesWayToTheBookings(t *testing.T) {
 		}
 	}
 
-	t.Run("a first confirmation read into last year", func(t *testing.T) {
-		wrongYear := stay("HTC-88204417", hotel, "2026-03-13", "2026-03-21")
+	t.Run("a first confirmation read into a wrong year", func(t *testing.T) {
+		wrongYear := stay("HTC-88204417", hotel, "2025-03-13", "2025-03-21")
 		easy := planned(t, threeDays)
 		pasteBooking(t, env, user.ID, easy, cancunResort)
 		wantTripDates(t, env, easy, "2027-03-13", "2027-03-21")
@@ -785,7 +785,7 @@ func TestTripDates_ThePlanGivesWayToTheBookings(t *testing.T) {
 		t.Run("then sent again and read right", func(t *testing.T) {
 			tripID := planned(t, threeDays)
 			pasteBooking(t, env, user.ID, tripID, wrongYear)
-			wantTripDates(t, env, tripID, "2026-03-13", "2026-03-21")
+			wantTripDates(t, env, tripID, "2025-03-13", "2025-03-21")
 			repaste(t, env, user.ID, tripID, cancunResort)
 			same(t, tripID, easy)
 		})
