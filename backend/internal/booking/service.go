@@ -122,6 +122,7 @@ type ParsedBooking struct {
 	PriceCents        int64           `json:"price_cents"`
 	Currency          string          `json:"currency"`
 	Timezone          string          `json:"timezone"`
+	EndTimezone       string          `json:"end_timezone"`
 	Details           json.RawMessage `json:"details"`
 	MailKind          string          `json:"mail_kind"`
 	IssuedAt          string          `json:"issued_at"`
@@ -1241,7 +1242,8 @@ Return a JSON object with these fields:
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
 - cancelled_flights: only if the text says that a flight is cancelled, or that another takes its place: the numbers of the flights that no longer go, such as ["AC1373"], without those the text only lists or says still go, and without the new ones; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
-- timezone: always given when the booking has a date or a place. The IANA timezone of the place it is at or starts from, such as "America/New_York", "Europe/Rome" or "America/Cancun": work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it.
+- timezone: always given when the booking has a date or a place. The IANA timezone of the place it is at or starts from, such as "America/New_York", "Europe/Rome" or "America/Cancun": work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it. Give only names that exist: most cities have none of their own, so it is "Europe/Paris" for Strasbourg.
+- end_timezone: for trains, ferries, buses, cruises and car rentals that have an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there.
 - details: a type-specific JSON object with the following schema based on type:
 
 flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","arrival_timezone":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","arrival_timezone":"","cabin":""}]}

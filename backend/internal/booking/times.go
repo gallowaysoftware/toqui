@@ -54,17 +54,18 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// zoned gives a booking whose zone the parser left out its trip's, or else UTC:
-// its times would not be stored, and a stay with no dates is on no plan. On
-// either clock it has the hour and the date the mail says. The legs of a flight
-// have zones of their own, and so may a later mail about a transfer.
+// zoned gives a booking whose zone the parser left out, or made up, that of where
+// it ends, its trip's, or else UTC: its times would not be stored, and a stay
+// with no dates is on no plan. On any clock it has the hour and the date the mail
+// says. The legs of a flight have zones of their own, and so may a later mail
+// about a transfer.
 func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	_, known := LoadZone(p.Timezone)
 	_, lost := parseBookingTime(p.StartTime, "UTC")
 	if _, err := parseInstant(p.StartTime); known || !lost || err == nil || p.Type == "flight" || p.Type == "transfer" {
 		return
 	}
-	p.Timezone = trip.Clock(tr, "").String()
+	p.Timezone = trip.Clock(tr, p.EndTimezone).String()
 }
 
 // onlyDate reports whether s is a date with no time of day.
@@ -138,21 +139,31 @@ var crossZoneTypes = map[string]bool{
 	"flight": true, "train": true, "ferry": true, "bus": true, "cruise": true, "car_rental": true,
 }
 
-// endTimezone is the zone an offset-less end_time is read in: none for
-// transport that can cross zones, which keeps such an end_time unset. A car
-// brought back to where it was picked up has crossed none.
+// endTimezone is the zone an offset-less end_time is read in: for transport that
+// can cross zones the one the parser gives for where it ends, or none, which
+// keeps such an end unset, as does one that would come before the start. A
+// flight's end is its legs' to say (timesFromLegs). A car brought back to where
+// it was picked up has crossed none.
 func endTimezone(parsed *ParsedBooking) string {
-	if parsed.Type == "car_rental" {
+	if !crossZoneTypes[parsed.Type] {
+		return parsed.Timezone
+	}
+	if parsed.Type == "flight" {
+		return ""
+	}
+	zone := parsed.EndTimezone
+	if _, ok := LoadZone(zone); !ok && parsed.Type == "car_rental" {
 		var car CarRentalDetails
 		_ = json.Unmarshal(parsed.Details, &car)
 		if car.PickupLocation != "" && strings.EqualFold(strings.TrimSpace(car.PickupLocation), strings.TrimSpace(car.DropoffLocation)) {
-			return parsed.Timezone
+			zone = parsed.Timezone
 		}
 	}
-	if crossZoneTypes[parsed.Type] {
+	start, ok1 := parseBookingTime(parsed.StartTime, parsed.Timezone)
+	if end, ok2 := parseBookingTime(parsed.EndTime, zone); ok1 && ok2 && end.Before(start) {
 		return ""
 	}
-	return parsed.Timezone
+	return zone
 }
 
 // timesFromLegs gives a flight whose start or end the parser left unreadable
