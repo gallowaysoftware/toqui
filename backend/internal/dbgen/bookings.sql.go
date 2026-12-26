@@ -17,7 +17,7 @@ import (
 const createBooking = `-- name: CreateBooking :one
 INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type CreateBookingParams struct {
@@ -91,6 +91,8 @@ func (q *Queries) CreateBooking(ctx context.Context, arg CreateBookingParams) (B
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
@@ -113,7 +115,7 @@ WHERE $2::uuid IS NULL
          )
        )
    )
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type CreateBookingForOwnerOrEditorParams struct {
@@ -206,6 +208,8 @@ func (q *Queries) CreateBookingForOwnerOrEditor(ctx context.Context, arg CreateB
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
@@ -236,7 +240,7 @@ UPDATE bookings SET
   details_json = $5::jsonb || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
   updated_at   = NOW()
 WHERE id = $6 AND user_id = $7 AND trip_id = $8
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type FillBookingParams struct {
@@ -292,12 +296,14 @@ func (q *Queries) FillBooking(ctx context.Context, arg FillBookingParams) (Booki
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
 
 const findBookingByConfirmationCode = `-- name: FindBookingByConfirmationCode :one
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings
 WHERE user_id = $1 AND trip_id = $2
   AND confirmation_code = $3
   AND confirmation_code != ''
@@ -349,12 +355,14 @@ func (q *Queries) FindBookingByConfirmationCode(ctx context.Context, arg FindBoo
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
 
 const findBookingFuzzy = `-- name: FindBookingFuzzy :one
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings
 WHERE user_id = $1
   AND trip_id = $2
   AND type = $3
@@ -408,12 +416,14 @@ func (q *Queries) FindBookingFuzzy(ctx context.Context, arg FindBookingFuzzyPara
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
 
 const getBookingByID = `-- name: GetBookingByID :one
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings WHERE id = $1 AND user_id = $2
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings WHERE id = $1 AND user_id = $2
 `
 
 type GetBookingByIDParams struct {
@@ -450,73 +460,16 @@ func (q *Queries) GetBookingByID(ctx context.Context, arg GetBookingByIDParams) 
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
-}
-
-const getTripCostSummary = `-- name: GetTripCostSummary :many
-SELECT
-  COALESCE(b.currency, 'USD') AS currency,
-  SUM(b.price_cents) AS total_cents,
-  COUNT(*) AS booking_count
-FROM bookings b
-JOIN trips t ON t.id = b.trip_id
-WHERE b.trip_id = $1
-  AND (
-    t.user_id = $2::uuid
-    OR EXISTS (
-      SELECT 1 FROM trip_collaborators tc
-      WHERE tc.trip_id = t.id AND tc.user_id = $2::uuid AND tc.accepted_at IS NOT NULL
-    )
-  )
-  AND (
-    b.user_id = t.user_id
-    OR EXISTS (
-      SELECT 1 FROM trip_collaborators tc
-      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
-    )
-  )
-  AND b.price_cents IS NOT NULL AND b.price_cents > 0
-GROUP BY COALESCE(b.currency, 'USD')
-ORDER BY total_cents DESC
-`
-
-type GetTripCostSummaryParams struct {
-	TripID   pgtype.UUID `json:"trip_id"`
-	ReaderID uuid.UUID   `json:"reader_id"`
-}
-
-type GetTripCostSummaryRow struct {
-	Currency     string `json:"currency"`
-	TotalCents   int64  `json:"total_cents"`
-	BookingCount int64  `json:"booking_count"`
-}
-
-// Over the bookings ListBookingsForMember gives the same reader.
-func (q *Queries) GetTripCostSummary(ctx context.Context, arg GetTripCostSummaryParams) ([]GetTripCostSummaryRow, error) {
-	rows, err := q.db.Query(ctx, getTripCostSummary, arg.TripID, arg.ReaderID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []GetTripCostSummaryRow{}
-	for rows.Next() {
-		var i GetTripCostSummaryRow
-		if err := rows.Scan(&i.Currency, &i.TotalCents, &i.BookingCount); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const linkBookingToTrip = `-- name: LinkBookingToTrip :one
 UPDATE bookings SET trip_id = $2
 WHERE id = $1 AND user_id = $3
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type LinkBookingToTripParams struct {
@@ -554,6 +507,8 @@ func (q *Queries) LinkBookingToTrip(ctx context.Context, arg LinkBookingToTripPa
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
@@ -576,7 +531,7 @@ WHERE b.id = $1
         )
       )
   )
-RETURNING b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at
+RETURNING b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated
 `
 
 type LinkBookingToTripForOwnerOrEditorParams struct {
@@ -620,6 +575,8 @@ func (q *Queries) LinkBookingToTripForOwnerOrEditor(ctx context.Context, arg Lin
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
@@ -639,6 +596,21 @@ WHERE b.trip_id = $1
         AND tc.role = 'editor'
     )
   )
+  AND NOT EXISTS (
+    SELECT 1 FROM bookings s
+    WHERE s.id = b.same_as
+      AND s.trip_id = b.trip_id
+      AND (
+        s.user_id = t.user_id
+        OR EXISTS (
+          SELECT 1 FROM trip_collaborators tc
+          WHERE tc.trip_id = t.id
+            AND tc.user_id = s.user_id
+            AND tc.accepted_at IS NOT NULL
+            AND tc.role = 'editor'
+        )
+      )
+  )
 `
 
 type ListBookingTimesOfTripRow struct {
@@ -650,7 +622,8 @@ type ListBookingTimesOfTripRow struct {
 }
 
 // The bookings a trip takes its dates from: those of the people who can edit
-// it now, its owner and each accepted editor. Only what says when.
+// it now, its owner and each accepted editor. Only what says when. A copy of
+// a reservation counts where the booking that shows it does not.
 func (q *Queries) ListBookingTimesOfTrip(ctx context.Context, tripID pgtype.UUID) ([]ListBookingTimesOfTripRow, error) {
 	rows, err := q.db.Query(ctx, listBookingTimesOfTrip, tripID)
 	if err != nil {
@@ -678,7 +651,7 @@ func (q *Queries) ListBookingTimesOfTrip(ctx context.Context, tripID pgtype.UUID
 }
 
 const listBookingsByTrip = `-- name: ListBookingsByTrip :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings
 WHERE trip_id = $1 AND user_id = $2
 ORDER BY start_time
 `
@@ -724,6 +697,8 @@ func (q *Queries) ListBookingsByTrip(ctx context.Context, arg ListBookingsByTrip
 			&i.ApartKey,
 			&i.EditedByPerson,
 			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
 		); err != nil {
 			return nil, err
 		}
@@ -736,7 +711,7 @@ func (q *Queries) ListBookingsByTrip(ctx context.Context, arg ListBookingsByTrip
 }
 
 const listBookingsByUser = `-- name: ListBookingsByUser :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings
 WHERE user_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -783,6 +758,8 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUser
 			&i.ApartKey,
 			&i.EditedByPerson,
 			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
 		); err != nil {
 			return nil, err
 		}
@@ -795,7 +772,7 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUser
 }
 
 const listBookingsForMember = `-- name: ListBookingsForMember :many
-SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at FROM bookings b
+SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated FROM bookings b
 JOIN trips t ON t.id = b.trip_id
 WHERE b.trip_id = $1
   AND (
@@ -822,7 +799,8 @@ type ListBookingsForMemberParams struct {
 
 // Every booking on a trip, for anyone on it: its owner or an accepted
 // collaborator of any role. A booking whose person is on the trip no longer
-// is left out. Read it through booking.ForMember, which holds back the mails.
+// is left out. Read it through booking.ForMember, which holds back the mails
+// and gives each reservation once.
 func (q *Queries) ListBookingsForMember(ctx context.Context, arg ListBookingsForMemberParams) ([]Booking, error) {
 	rows, err := q.db.Query(ctx, listBookingsForMember, arg.TripID, arg.ReaderID)
 	if err != nil {
@@ -858,6 +836,72 @@ func (q *Queries) ListBookingsForMember(ctx context.Context, arg ListBookingsFor
 			&i.ApartKey,
 			&i.EditedByPerson,
 			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBookingsOfMembers = `-- name: ListBookingsOfMembers :many
+SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = $1
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+ORDER BY b.created_at, b.id
+`
+
+// Every booking on a trip of someone who is on it.
+// No access check of its own: for settleCopies, under a lock on the trip.
+func (q *Queries) ListBookingsOfMembers(ctx context.Context, tripID pgtype.UUID) ([]Booking, error) {
+	rows, err := q.db.Query(ctx, listBookingsOfMembers, tripID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Booking{}
+	for rows.Next() {
+		var i Booking
+		if err := rows.Scan(
+			&i.ID,
+			&i.TripID,
+			&i.UserID,
+			&i.Type,
+			&i.ConfirmationCode,
+			&i.Provider,
+			&i.Title,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Location,
+			&i.Address,
+			&i.DetailsJson,
+			&i.RawSource,
+			&i.Source,
+			&i.CreatedAt,
+			&i.DepartureLocation,
+			&i.ArrivalLocation,
+			&i.NumGuests,
+			&i.PriceCents,
+			&i.Currency,
+			&i.Timezone,
+			&i.UpdatedAt,
+			&i.ApartKey,
+			&i.EditedByPerson,
+			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
 		); err != nil {
 			return nil, err
 		}
@@ -919,7 +963,7 @@ WHERE id = $18
   AND trip_id = $20
   AND NOT edited_by_person
   AND updated_at = $21
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type MergeBookingParams struct {
@@ -1026,12 +1070,14 @@ func (q *Queries) MergeBooking(ctx context.Context, arg MergeBookingParams) (Boo
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }
 
 const searchBookings = `-- name: SearchBookings :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated FROM bookings
 WHERE user_id = $1
   AND (title ILIKE '%' || $2 || '%' OR provider ILIKE '%' || $2 || '%' OR confirmation_code ILIKE '%' || $2 || '%')
 ORDER BY created_at DESC
@@ -1079,6 +1125,8 @@ func (q *Queries) SearchBookings(ctx context.Context, arg SearchBookingsParams) 
 			&i.ApartKey,
 			&i.EditedByPerson,
 			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
 		); err != nil {
 			return nil, err
 		}
@@ -1090,8 +1138,32 @@ func (q *Queries) SearchBookings(ctx context.Context, arg SearchBookingsParams) 
 	return items, nil
 }
 
+const setBookingCopy = `-- name: SetBookingCopy :exec
+UPDATE bookings SET same_as = $1, outdated = $2
+WHERE id = $3 AND trip_id = $4
+`
+
+type SetBookingCopyParams struct {
+	SameAs   pgtype.UUID `json:"same_as"`
+	Outdated bool        `json:"outdated"`
+	ID       uuid.UUID   `json:"id"`
+	TripID   pgtype.UUID `json:"trip_id"`
+}
+
+// updated_at stays: what the booking says has not changed.
+// No access check of its own: for settleCopies, under a lock on the trip.
+func (q *Queries) SetBookingCopy(ctx context.Context, arg SetBookingCopyParams) error {
+	_, err := q.db.Exec(ctx, setBookingCopy,
+		arg.SameAs,
+		arg.Outdated,
+		arg.ID,
+		arg.TripID,
+	)
+	return err
+}
+
 const unlinkLeaverBookings = `-- name: UnlinkLeaverBookings :exec
-UPDATE bookings b SET trip_id = NULL
+UPDATE bookings b SET trip_id = NULL, same_as = NULL, outdated = FALSE
 FROM trips t
 WHERE t.id = $1::uuid
   AND b.trip_id = t.id
@@ -1130,7 +1202,7 @@ UPDATE bookings SET
   edited_by_person = TRUE,
   updated_at = NOW()
 WHERE id = $14 AND user_id = $15
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated
 `
 
 type UpdateBookingParams struct {
@@ -1197,6 +1269,8 @@ func (q *Queries) UpdateBooking(ctx context.Context, arg UpdateBookingParams) (B
 		&i.ApartKey,
 		&i.EditedByPerson,
 		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
 	)
 	return i, err
 }

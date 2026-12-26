@@ -71,7 +71,8 @@ ORDER BY start_time;
 -- name: ListBookingsForMember :many
 -- Every booking on a trip, for anyone on it: its owner or an accepted
 -- collaborator of any role. A booking whose person is on the trip no longer
--- is left out. Read it through booking.ForMember, which holds back the mails.
+-- is left out. Read it through booking.ForMember, which holds back the mails
+-- and gives each reservation once.
 SELECT b.* FROM bookings b
 JOIN trips t ON t.id = b.trip_id
 WHERE b.trip_id = sqlc.arg(trip_id)
@@ -93,7 +94,8 @@ ORDER BY b.start_time, b.created_at;
 
 -- name: ListBookingTimesOfTrip :many
 -- The bookings a trip takes its dates from: those of the people who can edit
--- it now, its owner and each accepted editor. Only what says when.
+-- it now, its owner and each accepted editor. Only what says when. A copy of
+-- a reservation counts where the booking that shows it does not.
 SELECT b.type, b.start_time, b.end_time, b.timezone, b.details_json
 FROM bookings b
 JOIN trips t ON t.id = b.trip_id
@@ -107,7 +109,43 @@ WHERE b.trip_id = $1
         AND tc.accepted_at IS NOT NULL
         AND tc.role = 'editor'
     )
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM bookings s
+    WHERE s.id = b.same_as
+      AND s.trip_id = b.trip_id
+      AND (
+        s.user_id = t.user_id
+        OR EXISTS (
+          SELECT 1 FROM trip_collaborators tc
+          WHERE tc.trip_id = t.id
+            AND tc.user_id = s.user_id
+            AND tc.accepted_at IS NOT NULL
+            AND tc.role = 'editor'
+        )
+      )
   );
+
+-- name: ListBookingsOfMembers :many
+-- Every booking on a trip of someone who is on it.
+-- No access check of its own: for settleCopies, under a lock on the trip.
+SELECT b.* FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = sqlc.arg(trip_id)
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+ORDER BY b.created_at, b.id;
+
+-- name: SetBookingCopy :exec
+-- updated_at stays: what the booking says has not changed.
+-- No access check of its own: for settleCopies, under a lock on the trip.
+UPDATE bookings SET same_as = sqlc.narg(same_as), outdated = sqlc.arg(outdated)
+WHERE id = sqlc.arg(id) AND trip_id = sqlc.arg(trip_id);
 
 -- name: ListConfirmationCodesByTrip :many
 -- Every member's bookings, not one person's: the public view of a trip must name none of them.
@@ -155,7 +193,7 @@ RETURNING b.*;
 -- A collaborator taken off a trip keeps their bookings, on no trip. Never
 -- the owner's, should the owner have been a collaborator too.
 -- No access check of its own: only in the removal, under LockTrip.
-UPDATE bookings b SET trip_id = NULL
+UPDATE bookings b SET trip_id = NULL, same_as = NULL, outdated = FALSE
 FROM trips t
 WHERE t.id = sqlc.arg(trip_id)::uuid
   AND b.trip_id = t.id
@@ -264,30 +302,3 @@ WHERE user_id = sqlc.arg(user_id)
   AND (title ILIKE '%' || sqlc.arg(query) || '%' OR provider ILIKE '%' || sqlc.arg(query) || '%' OR confirmation_code ILIKE '%' || sqlc.arg(query) || '%')
 ORDER BY created_at DESC
 LIMIT sqlc.arg(max_results);
-
--- name: GetTripCostSummary :many
--- Over the bookings ListBookingsForMember gives the same reader.
-SELECT
-  COALESCE(b.currency, 'USD') AS currency,
-  SUM(b.price_cents) AS total_cents,
-  COUNT(*) AS booking_count
-FROM bookings b
-JOIN trips t ON t.id = b.trip_id
-WHERE b.trip_id = sqlc.arg(trip_id)
-  AND (
-    t.user_id = sqlc.arg(reader_id)::uuid
-    OR EXISTS (
-      SELECT 1 FROM trip_collaborators tc
-      WHERE tc.trip_id = t.id AND tc.user_id = sqlc.arg(reader_id)::uuid AND tc.accepted_at IS NOT NULL
-    )
-  )
-  AND (
-    b.user_id = t.user_id
-    OR EXISTS (
-      SELECT 1 FROM trip_collaborators tc
-      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
-    )
-  )
-  AND b.price_cents IS NOT NULL AND b.price_cents > 0
-GROUP BY COALESCE(b.currency, 'USD')
-ORDER BY total_cents DESC;

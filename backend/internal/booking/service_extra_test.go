@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +35,6 @@ type stubQueries struct {
 	mergeBookingFn                      func(ctx context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error)
 	createBookingForOwnerOrEditorFn     func(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
 	updateBookingFn                     func(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
-	getTripCostSummaryFn                func(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
 	listBookingsForMemberFn             func(ctx context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error)
 	listBookingsByTripFn                func(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
 	getBookingByIDFn                    func(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error)
@@ -93,14 +93,6 @@ func (s *stubQueries) UpdateBooking(ctx context.Context, arg dbgen.UpdateBooking
 	}
 	s.tb.Fatalf("unexpected stubQueries.UpdateBooking(%+v) — set updateBookingFn", arg)
 	return dbgen.Booking{}, nil
-}
-
-func (s *stubQueries) GetTripCostSummary(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error) {
-	if s.getTripCostSummaryFn != nil {
-		return s.getTripCostSummaryFn(ctx, arg)
-	}
-	s.tb.Fatalf("unexpected stubQueries.GetTripCostSummary(%+v) — set getTripCostSummaryFn", arg)
-	return nil, nil
 }
 
 func (s *stubQueries) ListBookingsForMember(ctx context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
@@ -975,7 +967,7 @@ func TestListByTrip_HoldsBackOtherPeoplesMails(t *testing.T) {
 			if arg.ReaderID != reader || arg.TripID.Bytes != tripID || !arg.TripID.Valid {
 				t.Errorf("asked with %+v, want reader %s on trip %s", arg, reader, tripID)
 			}
-			return []dbgen.Booking{{UserID: reader, RawSource: mail, DetailsJson: notes}, {UserID: other, RawSource: mail, DetailsJson: notes}}, nil
+			return []dbgen.Booking{{ID: uuid.New(), UserID: reader, RawSource: mail, DetailsJson: notes}, {ID: uuid.New(), UserID: other, RawSource: mail, DetailsJson: notes}}, nil
 		},
 	}
 	got, err := newTestService(q, &stubAIProvider{tb: t}).ListByTrip(context.Background(), reader, tripID)
@@ -1152,35 +1144,28 @@ func TestLinkToTrip_HappyPath(t *testing.T) {
 // GetTripCostSummary
 // ---------------------------------------------------------------------------
 
-func TestGetTripCostSummary_MapsRowsToCostSummary(t *testing.T) {
-	userID := uuid.New()
-	tripID := uuid.New()
+func TestGetTripCostSummary_AddsUpByCurrency(t *testing.T) {
+	priced := func(cents int64, currency string) dbgen.Booking {
+		return dbgen.Booking{ID: uuid.New(), PriceCents: pgtype.Int8{Int64: cents, Valid: cents != 0}, Currency: pgtype.Text{String: currency, Valid: currency != ""}}
+	}
 	q := &stubQueries{tb: t,
-		getTripCostSummaryFn: func(_ context.Context, _ dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error) {
-			return []dbgen.GetTripCostSummaryRow{
-				{Currency: "USD", TotalCents: 10000, BookingCount: 2},
-				{Currency: "EUR", TotalCents: 5000, BookingCount: 1},
-			}, nil
+		listBookingsForMemberFn: func(context.Context, dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
+			return []dbgen.Booking{priced(5000, "EUR"), priced(4000, "USD"), priced(0, "CAD"), priced(6000, "")}, nil
 		},
 	}
-	svc := newTestService(q, &stubAIProvider{tb: t})
-
-	got, err := svc.GetTripCostSummary(context.Background(), userID, tripID)
+	got, err := newTestService(q, &stubAIProvider{tb: t}).GetTripCostSummary(context.Background(), uuid.New(), uuid.New())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if len(got) != 2 {
-		t.Fatalf("expected 2 currencies, got %d", len(got))
-	}
-	if got[0].Currency != "USD" || got[0].TotalCents != 10000 || got[0].BookingCount != 2 {
-		t.Errorf("USD row mapped wrong: %+v", got[0])
+	if want := []CostSummary{{"USD", 10000, 2}, {"EUR", 5000, 1}}; !slices.Equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 
 func TestGetTripCostSummary_DBErrorPropagates(t *testing.T) {
 	wantErr := errors.New("db down")
 	q := &stubQueries{tb: t,
-		getTripCostSummaryFn: func(_ context.Context, _ dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error) {
+		listBookingsForMemberFn: func(context.Context, dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
 			return nil, wantErr
 		},
 	}
