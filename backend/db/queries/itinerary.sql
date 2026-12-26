@@ -183,6 +183,12 @@ DELETE FROM itinerary_items
 WHERE booking_id = sqlc.arg(booking_id)
   AND trip_id = sqlc.arg(trip_id);
 
+-- name: MoveBookingItems :exec
+-- Another copy of the reservation is shown now, and the items stand for it.
+-- No access check of its own: for settleCopies, under a lock on the trip.
+UPDATE itinerary_items SET booking_id = sqlc.arg(to_booking)::uuid
+WHERE booking_id = sqlc.arg(from_booking)::uuid AND trip_id = sqlc.arg(trip_id);
+
 -- name: DeleteLeaverBookingItems :exec
 -- The plan items that stand for the bookings UnlinkLeaverBookings is about to
 -- take off the trip, by the same rule.

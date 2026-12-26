@@ -18,9 +18,10 @@ type memberQueries interface {
 }
 
 // ForMember lists every booking on a trip for someone on it, and none for
-// anyone else. What a mail said stays with the person whose mail it was, the
-// free text taken from it included: it can hold card digits and links into
-// their account.
+// anyone else. A reservation that several of them imported is there once
+// (oncePerReservation). What a mail said stays with the person whose mail it
+// was, the free text taken from it included: it can hold card digits and links
+// into their account.
 func ForMember(ctx context.Context, q memberQueries, readerID, tripID uuid.UUID) ([]dbgen.Booking, error) {
 	bookings, err := q.ListBookingsForMember(ctx, dbgen.ListBookingsForMemberParams{
 		TripID:   pgtype.UUID{Bytes: tripID, Valid: true},
@@ -29,6 +30,7 @@ func ForMember(ctx context.Context, q memberQueries, readerID, tripID uuid.UUID)
 	if err != nil {
 		return nil, fmt.Errorf("list the trip's bookings: %w", err)
 	}
+	bookings = oncePerReservation(bookings, readerID)
 	for i := range bookings {
 		if bookings[i].UserID != readerID {
 			bookings[i].RawSource = pgtype.Text{}

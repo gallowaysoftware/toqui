@@ -647,6 +647,24 @@ func (q *Queries) ListTransferItemsByTrip(ctx context.Context, tripID uuid.UUID)
 	return items, nil
 }
 
+const moveBookingItems = `-- name: MoveBookingItems :exec
+UPDATE itinerary_items SET booking_id = $1::uuid
+WHERE booking_id = $2::uuid AND trip_id = $3
+`
+
+type MoveBookingItemsParams struct {
+	ToBooking   uuid.UUID `json:"to_booking"`
+	FromBooking uuid.UUID `json:"from_booking"`
+	TripID      uuid.UUID `json:"trip_id"`
+}
+
+// Another copy of the reservation is shown now, and the items stand for it.
+// No access check of its own: for settleCopies, under a lock on the trip.
+func (q *Queries) MoveBookingItems(ctx context.Context, arg MoveBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, moveBookingItems, arg.ToBooking, arg.FromBooking, arg.TripID)
+	return err
+}
+
 const planDayBounds = `-- name: PlanDayBounds :one
 SELECT COALESCE(MIN(day_number), 0)::int AS first_day,
        COALESCE(MAX(day_number), 0)::int AS last_day

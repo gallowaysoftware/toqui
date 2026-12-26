@@ -575,7 +575,7 @@ func TestMigration_BookingLaterMails(t *testing.T) {
 	}
 	rows := func() (all []string) {
 		t.Helper()
-		if err := env.Pool.QueryRow(ctx, "SELECT array_agg((to_jsonb(b) - 'edited_by_person' - 'mail_issued_at')::text ORDER BY id) FROM bookings b").Scan(&all); err != nil {
+		if err := env.Pool.QueryRow(ctx, "SELECT array_agg((to_jsonb(b) - 'edited_by_person' - 'mail_issued_at' - 'same_as' - 'outdated')::text ORDER BY id) FROM bookings b").Scan(&all); err != nil {
 			t.Fatal(err)
 		}
 		return all

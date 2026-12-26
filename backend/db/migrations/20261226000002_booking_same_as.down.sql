@@ -1,0 +1,2 @@
+ALTER TABLE bookings DROP COLUMN IF EXISTS outdated;
+ALTER TABLE bookings DROP COLUMN IF EXISTS same_as;
