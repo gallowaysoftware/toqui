@@ -34,8 +34,8 @@ import (
 // subscriptionQueries (#424), tripQueries (#427), lifecycleQueries
 // (#431). Same fail-loud test-double philosophy.
 type bookingQueries interface {
-	FindBookingByConfirmationCode(ctx context.Context, arg dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error)
-	FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) (dbgen.Booking, error)
+	FindBookingByConfirmationCode(ctx context.Context, arg dbgen.FindBookingByConfirmationCodeParams) ([]dbgen.Booking, error)
+	FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) ([]dbgen.Booking, error)
 	MergeBooking(ctx context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error)
 	FillBooking(ctx context.Context, arg dbgen.FillBookingParams) (dbgen.Booking, error)
 	CreateBookingForOwnerOrEditor(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
@@ -233,6 +233,27 @@ func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
 	if b.Type == "transfer" {
 		return m.mergeTransfer(b, p)
 	}
+	if p.MailKind == mailNotice {
+		m.mail.Details = overlay(b.DetailsJson, p.Details)
+	}
+	return m
+}
+
+// ofOneRide is what details say that is only of the one train they name.
+var ofOneRide = []string{"seat", "car_number", "platform"}
+
+// mergeInto is mergeOther by what the mail's booking is to the one booked. News
+// of one train of a journey is not news of the journey: it changes neither when
+// that starts nor from where.
+func (p ParsedBooking) mergeInto(b dbgen.Booking, rel relation, key string) flightMerge {
+	m := mergeOther(b, p, key)
+	switch start, ok := parseBookingTime(p.StartTime, p.Timezone); {
+	case rel == partOf && (p.MailKind != mailItinerary || !ok || !start.Before(b.StartTime.Time)):
+		m.mail = p.withoutWhatIsBooked(b).withoutWhoIsBooked(b)
+		m.mail.IssuedAt = ""
+	case rel == otherRide && !m.older && p.MailKind == mailNotice:
+		m.mail.Details = overlay(overlay(b.DetailsJson, nil, ofOneRide...), p.Details)
+	}
 	return m
 }
 
@@ -389,20 +410,27 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 		}
 	}
 
-	// Step 1 — exact confirmation code match: same user + trip + code + type → merge.
+	// Step 1 — exact confirmation code match: same user + trip + code + type → merge,
+	// unless the two name different things.
 	key := ""
 	if parsed.ConfirmationCode != "" {
-		existing, err := s.queries.FindBookingByConfirmationCode(ctx, dbgen.FindBookingByConfirmationCodeParams{
+		coded, err := s.queries.FindBookingByConfirmationCode(ctx, dbgen.FindBookingByConfirmationCodeParams{
 			UserID:           userID,
 			TripID:           tripUUID,
 			ConfirmationCode: pgtype.Text{String: parsed.ConfirmationCode, Valid: true},
 			Type:             parsed.Type,
 		})
-		if err == nil && parsed.Type != "other" {
-			return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, mergeOther(existing, *parsed, ""), rawText, via("confirmation_code"), source)
-		}
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if err != nil {
 			return nil, fmt.Errorf("check duplicate booking: %w", err)
+		}
+		if len(coded) > 0 && parsed.Type != "other" {
+			existing, rel, ok := coded[0], sameThingNamed, true
+			if parsed.Type != "transfer" {
+				existing, rel, ok = parsed.about(coded, true)
+			}
+			if ok {
+				return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, parsed.mergeInto(existing, rel, ""), rawText, via("confirmation_code"), source)
+			}
 		}
 		// Whatever else has the code, this one is kept beside it.
 		others, err := s.underCode(ctx, userID, tripUUID, parsed.ConfirmationCode)
@@ -416,14 +444,14 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], mergeOther(others[i], *parsed, ""), rawText, via("confirmation_code"), source)
 			}
 			key = firstKey(parsed.Type)
-			if parsed.Type == "other" {
+			if parsed.Type == "other" || len(coded) > 0 {
 				key = apartKey(*parsed)
 			}
 			if !parsed.saysWhat() {
 				return s.fill(ctx, userID, tripUUID, others[0], parsed)
 			}
 			for _, b := range others {
-				if (b.Type == "other" && b.ApartKey == key) || sameByAnotherType(*parsed, b) {
+				if (b.Type == "other" && b.ApartKey == key) || (b.Type != parsed.Type && sameByAnotherType(*parsed, b)) {
 					return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
 				}
 			}
@@ -431,14 +459,14 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 	}
 
 	// Step 2 — fuzzy match fallback: same type + trip + date within 7 days + provider similarity.
-	candidate, found, err := s.findFuzzyMatch(ctx, userID, tripUUID, parsed)
+	candidate, rel, found, err := s.findFuzzyMatch(ctx, userID, tripUUID, parsed)
 	if err != nil {
 		// Non-ErrNoRows error — propagate so the caller sees a real failure
 		// instead of silently dropping into create-and-duplicate.
 		return nil, fmt.Errorf("fuzzy match lookup: %w", err)
 	}
 	if found {
-		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, mergeOther(candidate, *parsed, key), rawText, via("fuzzy_match"), source)
+		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, parsed.mergeInto(candidate, rel, key), rawText, via("fuzzy_match"), source)
 	}
 
 	// Step 3 — no match found, create a new booking.
@@ -1072,60 +1100,38 @@ func sameMail(p ParsedBooking, b dbgen.Booking) bool {
 		(p.namesFlight() || p.Title == b.Title) && bookingTimestamptz(p.StartTime, p.Timezone).Time.Equal(b.StartTime.Time)
 }
 
-// findFuzzyMatch checks whether a fuzzy candidate exists for parsed and, if
-// so, applies a provider name similarity filter. Returns
-// (candidate, found, error). `found` is true only on a real match;
-// (zero, false, nil) means no candidate exists or a candidate was rejected
-// by the provider-similarity filter; a non-nil error means the lookup
-// itself failed and the caller should propagate it rather than silently
-// falling through to create-and-duplicate.
-//
-// Provider similarity: see providerSimilar — the shorter token list must
-// be a prefix of the longer one after normalising case and stripping
-// non-alphanumerics. This allows "BC Ferries" / "BC Ferries Ltd" or
-// "Delta" / "Delta Air Lines" through while rejecting "Air" vs "AirBnB"
-// and "Hilton Tokyo" vs "Hilton Osaka". Replaces the earlier
-// strings.Contains check that matched any substring of either provider.
-//
-// When either provider string is empty the provider check is skipped so that
-// bookings with no provider field can still be fuzzy-matched by date alone.
-func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking) (dbgen.Booking, bool, error) {
+// findFuzzyMatch finds the booking that a mail is about where no confirmation
+// code says so: of its type, within a week, not booked with another company or
+// under another code (sameBrand), and not of another thing (about). A failed
+// lookup is an error, not a booking of its own.
+func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking) (dbgen.Booking, relation, bool, error) {
 	if parsed.Type == "transfer" {
 		bookings, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
 		if err != nil {
-			return dbgen.Booking{}, false, err
+			return dbgen.Booking{}, unclear, false, err
 		}
 		closest, found := closestTransfer(parsed, bookings)
-		return closest, found, nil
+		return closest, sameThingNamed, found, nil
 	}
 	startTime, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
 	if !ok {
-		// Can't fuzzy-match without a parseable start time. Not an
-		// error — many legitimate bookings have no start time (manual
-		// paste, partial confirmations); the caller proceeds to create.
-		return dbgen.Booking{}, false, nil
+		// Many bookings have no start time (a manual paste, a part of a mail).
+		return dbgen.Booking{}, unclear, false, nil
 	}
-
-	candidate, err := s.queries.FindBookingFuzzy(ctx, dbgen.FindBookingFuzzyParams{
+	near, err := s.queries.FindBookingFuzzy(ctx, dbgen.FindBookingFuzzyParams{
 		UserID:    userID,
 		TripID:    tripUUID,
 		Type:      parsed.Type,
 		StartTime: pgtype.Timestamptz{Time: startTime, Valid: true},
 	})
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return dbgen.Booking{}, false, nil
-		}
-		// Real DB error — propagate. Previously this path silently
-		// fell through and created a duplicate booking, defeating the
-		// dedup feature on flaky-DB conditions.
-		return dbgen.Booking{}, false, err
+		return dbgen.Booking{}, unclear, false, err
 	}
-
-	if !sameBrand(parsed, candidate) || (parsed.Type == "other" && !sameOther(*parsed, candidate)) {
-		return dbgen.Booking{}, false, nil
-	}
-	return candidate, true, nil
+	near = slices.DeleteFunc(near, func(b dbgen.Booking) bool {
+		return !sameBrand(parsed, b) || (parsed.Type == "other" && !sameOther(*parsed, b))
+	})
+	b, rel, found := parsed.about(near, false)
+	return b, rel, found, nil
 }
 
 // sameBrand reports whether nothing the two say of who they are booked with

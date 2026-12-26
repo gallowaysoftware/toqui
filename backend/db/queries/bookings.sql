@@ -200,7 +200,7 @@ WHERE t.id = sqlc.arg(trip_id)::uuid
   AND b.user_id = sqlc.arg(user_id)::uuid
   AND b.user_id <> t.user_id;
 
--- name: FindBookingByConfirmationCode :one
+-- name: FindBookingByConfirmationCode :many
 -- Of its own type: an agency's or a package's code is on a flight, a hotel and
 -- more, and none of them is another.
 SELECT * FROM bookings
@@ -208,21 +208,19 @@ WHERE user_id = sqlc.arg(user_id) AND trip_id = sqlc.arg(trip_id)
   AND confirmation_code = sqlc.arg(confirmation_code)
   AND confirmation_code != ''
   AND type = sqlc.arg(type)
-ORDER BY apart_key, created_at
-LIMIT 1;
+ORDER BY apart_key, created_at;
 
--- name: FindBookingFuzzy :one
+-- name: FindBookingFuzzy :many
 -- Fuzzy duplicate detection: same user + trip + type + start_time within 7 days.
 -- Used as a fallback when confirmation_code is absent or didn't match.
--- Ordered by closest time delta so the nearest match wins on ties.
+-- Nearest first.
 SELECT * FROM bookings
 WHERE user_id = sqlc.arg(user_id)
   AND trip_id = sqlc.arg(trip_id)
   AND type = sqlc.arg(type)
   AND start_time IS NOT NULL
   AND ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time)))) <= 7 * 86400
-ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time))))
-LIMIT 1;
+ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time))));
 
 -- name: MergeBooking :one
 -- Merge a re-imported booking into an existing record. All non-empty/non-null

@@ -305,14 +305,13 @@ func (q *Queries) FillBooking(ctx context.Context, arg FillBookingParams) (Booki
 	return i, err
 }
 
-const findBookingByConfirmationCode = `-- name: FindBookingByConfirmationCode :one
+const findBookingByConfirmationCode = `-- name: FindBookingByConfirmationCode :many
 SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights FROM bookings
 WHERE user_id = $1 AND trip_id = $2
   AND confirmation_code = $3
   AND confirmation_code != ''
   AND type = $4
 ORDER BY apart_key, created_at
-LIMIT 1
 `
 
 type FindBookingByConfirmationCodeParams struct {
@@ -324,48 +323,61 @@ type FindBookingByConfirmationCodeParams struct {
 
 // Of its own type: an agency's or a package's code is on a flight, a hotel and
 // more, and none of them is another.
-func (q *Queries) FindBookingByConfirmationCode(ctx context.Context, arg FindBookingByConfirmationCodeParams) (Booking, error) {
-	row := q.db.QueryRow(ctx, findBookingByConfirmationCode,
+func (q *Queries) FindBookingByConfirmationCode(ctx context.Context, arg FindBookingByConfirmationCodeParams) ([]Booking, error) {
+	rows, err := q.db.Query(ctx, findBookingByConfirmationCode,
 		arg.UserID,
 		arg.TripID,
 		arg.ConfirmationCode,
 		arg.Type,
 	)
-	var i Booking
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.UserID,
-		&i.Type,
-		&i.ConfirmationCode,
-		&i.Provider,
-		&i.Title,
-		&i.StartTime,
-		&i.EndTime,
-		&i.Location,
-		&i.Address,
-		&i.DetailsJson,
-		&i.RawSource,
-		&i.Source,
-		&i.CreatedAt,
-		&i.DepartureLocation,
-		&i.ArrivalLocation,
-		&i.NumGuests,
-		&i.PriceCents,
-		&i.Currency,
-		&i.Timezone,
-		&i.UpdatedAt,
-		&i.ApartKey,
-		&i.EditedByPerson,
-		&i.MailIssuedAt,
-		&i.SameAs,
-		&i.Outdated,
-		&i.CancelledFlights,
-	)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Booking{}
+	for rows.Next() {
+		var i Booking
+		if err := rows.Scan(
+			&i.ID,
+			&i.TripID,
+			&i.UserID,
+			&i.Type,
+			&i.ConfirmationCode,
+			&i.Provider,
+			&i.Title,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Location,
+			&i.Address,
+			&i.DetailsJson,
+			&i.RawSource,
+			&i.Source,
+			&i.CreatedAt,
+			&i.DepartureLocation,
+			&i.ArrivalLocation,
+			&i.NumGuests,
+			&i.PriceCents,
+			&i.Currency,
+			&i.Timezone,
+			&i.UpdatedAt,
+			&i.ApartKey,
+			&i.EditedByPerson,
+			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
+			&i.CancelledFlights,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const findBookingFuzzy = `-- name: FindBookingFuzzy :one
+const findBookingFuzzy = `-- name: FindBookingFuzzy :many
 SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights FROM bookings
 WHERE user_id = $1
   AND trip_id = $2
@@ -373,7 +385,6 @@ WHERE user_id = $1
   AND start_time IS NOT NULL
   AND ABS(EXTRACT(EPOCH FROM (start_time - $4))) <= 7 * 86400
 ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - $4)))
-LIMIT 1
 `
 
 type FindBookingFuzzyParams struct {
@@ -385,46 +396,59 @@ type FindBookingFuzzyParams struct {
 
 // Fuzzy duplicate detection: same user + trip + type + start_time within 7 days.
 // Used as a fallback when confirmation_code is absent or didn't match.
-// Ordered by closest time delta so the nearest match wins on ties.
-func (q *Queries) FindBookingFuzzy(ctx context.Context, arg FindBookingFuzzyParams) (Booking, error) {
-	row := q.db.QueryRow(ctx, findBookingFuzzy,
+// Nearest first.
+func (q *Queries) FindBookingFuzzy(ctx context.Context, arg FindBookingFuzzyParams) ([]Booking, error) {
+	rows, err := q.db.Query(ctx, findBookingFuzzy,
 		arg.UserID,
 		arg.TripID,
 		arg.Type,
 		arg.StartTime,
 	)
-	var i Booking
-	err := row.Scan(
-		&i.ID,
-		&i.TripID,
-		&i.UserID,
-		&i.Type,
-		&i.ConfirmationCode,
-		&i.Provider,
-		&i.Title,
-		&i.StartTime,
-		&i.EndTime,
-		&i.Location,
-		&i.Address,
-		&i.DetailsJson,
-		&i.RawSource,
-		&i.Source,
-		&i.CreatedAt,
-		&i.DepartureLocation,
-		&i.ArrivalLocation,
-		&i.NumGuests,
-		&i.PriceCents,
-		&i.Currency,
-		&i.Timezone,
-		&i.UpdatedAt,
-		&i.ApartKey,
-		&i.EditedByPerson,
-		&i.MailIssuedAt,
-		&i.SameAs,
-		&i.Outdated,
-		&i.CancelledFlights,
-	)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Booking{}
+	for rows.Next() {
+		var i Booking
+		if err := rows.Scan(
+			&i.ID,
+			&i.TripID,
+			&i.UserID,
+			&i.Type,
+			&i.ConfirmationCode,
+			&i.Provider,
+			&i.Title,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Location,
+			&i.Address,
+			&i.DetailsJson,
+			&i.RawSource,
+			&i.Source,
+			&i.CreatedAt,
+			&i.DepartureLocation,
+			&i.ArrivalLocation,
+			&i.NumGuests,
+			&i.PriceCents,
+			&i.Currency,
+			&i.Timezone,
+			&i.UpdatedAt,
+			&i.ApartKey,
+			&i.EditedByPerson,
+			&i.MailIssuedAt,
+			&i.SameAs,
+			&i.Outdated,
+			&i.CancelledFlights,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getBookingByID = `-- name: GetBookingByID :one
