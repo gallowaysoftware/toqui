@@ -76,8 +76,8 @@ function savedItem(item: Row) {
  * there is none for this person.
  *
  * What is stored is the server's bundle as it arrived (snake_case, the plan as
- * a bare list of days, fields left out when empty) plus `savedBy`. It holds one
- * person's bookings and chat, so a copy saved under another sign-in reads as
+ * a bare list of days, fields left out when empty) plus `savedBy`. It holds the
+ * trip's bookings and one person's chat, so a copy saved under another sign-in reads as
  * no copy at all; every reader goes through here and none can skip that.
  * `backend/internal/handlers/testdata/bundle.json` is what the server writes:
  * its test and this file's both read it.

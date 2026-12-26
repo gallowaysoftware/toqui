@@ -631,3 +631,20 @@ describe("routeTimeline", () => {
     ]);
   });
 });
+
+describe("a trip whose people fly separately", () => {
+  const mine = flight("mine", [
+    ["YYG", "MEX", "2027-03-13T08:00", "2027-03-13T15:00"],
+    ["MEX", "YYG", "2027-03-21T08:00", "2027-03-21T18:00"],
+  ]);
+  const theirs = flight("theirs", [
+    ["YVR", "MEX", "2027-03-12T08:00", "2027-03-12T15:00"],
+    ["MEX", "YVR", "2027-03-20T08:00", "2027-03-20T14:00"],
+  ]);
+  theirs.addedByOther = true;
+
+  it("follows the reader's own flights, and others' only when they have none", () => {
+    expect(routeStops([theirs, mine])).toEqual(["YYG", "MEX", "YYG"]);
+    expect(routeStops([theirs])).toEqual(["YVR", "MEX", "YVR"]);
+  });
+});

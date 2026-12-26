@@ -74,10 +74,7 @@ func (h *ICalExportHandler) HandleExportICal(w http.ResponseWriter, r *http.Requ
 	}
 
 	// Load bookings
-	bookings, err := h.queries.ListBookingsByTrip(r.Context(), dbgen.ListBookingsByTripParams{
-		TripID: uuidToPgtype(tripID),
-		UserID: userID,
-	})
+	bookings, err := booking.ForMember(r.Context(), h.queries, userID, tripID)
 	if err != nil {
 		slog.Error("ical export: failed to load bookings", "trip_id", tripID, "error", err)
 		http.Error(w, "failed to load bookings", http.StatusInternalServerError)
@@ -218,7 +215,7 @@ func writeICSEvent(b *strings.Builder, ev icsEvent, now time.Time) {
 }
 
 // itineraryEvent builds the event for an itinerary item; bk is the booking
-// the item was made from, or nil when that is not one of the exporter's own.
+// the item was made from, or nil when the exporter was not given that booking.
 // ok is false for an item with no date of its own, or with nothing to call it.
 func itineraryEvent(t *dbgen.Trip, item *dbgen.ItineraryItem, bk *dbgen.Booking) (ev icsEvent, ok bool) {
 	ev.uid = item.ID.String() + "@toqui.travel"
@@ -463,9 +460,4 @@ func sanitizeFilename(s string) string {
 		s = s[:64]
 	}
 	return s
-}
-
-// uuidToPgtype converts a google/uuid to pgtype.UUID.
-func uuidToPgtype(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
 }

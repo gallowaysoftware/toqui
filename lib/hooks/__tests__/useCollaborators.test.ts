@@ -288,6 +288,7 @@ describe("useRemoveCollaborator", () => {
       ["trip", "trip-1"],
       ["trips"],
       ["itinerary", "trip-1"],
+      ["bookings", "trip-1"],
     ]);
   });
 

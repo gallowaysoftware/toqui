@@ -26,7 +26,12 @@ describe("savedBookings", () => {
           confirmation_code: "40023B",
           start_time: "2027-03-20T21:00:00Z",
         },
-        { id: "b-2", type: "car_rental", title: "Hertz" },
+        {
+          id: "b-2",
+          type: "car_rental",
+          title: "Hertz",
+          added_by_other: true,
+        },
         { id: "b-3", type: "constructor", title: "Odd" },
       ],
     };
@@ -39,6 +44,7 @@ describe("savedBookings", () => {
         confirmationCode: "40023B",
         startTime: undefined,
         timezone: "",
+        addedByOther: false,
       },
       {
         id: "b-2",
@@ -48,6 +54,7 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        addedByOther: true,
       },
       {
         id: "b-3",
@@ -57,6 +64,7 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        addedByOther: false,
       },
     ]);
   });
@@ -75,6 +83,7 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        addedByOther: false,
       },
     ]);
   });

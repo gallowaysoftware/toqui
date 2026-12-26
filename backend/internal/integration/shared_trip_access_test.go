@@ -727,12 +727,12 @@ func pdfText(t *testing.T, doc []byte) string {
 	return string(text)
 }
 
-// Whoever can read the plan can take it away as a calendar or a PDF. Both
-// carry the plan and the asker's own bookings, nobody else's.
-func TestExports_OpenToCollaboratorsWithOnlyTheirOwnBookings(t *testing.T) {
+// Whoever can read the plan can take it away as a calendar or a PDF, with
+// everyone's bookings.
+func TestExports_CarryEveryMembersBookings(t *testing.T) {
 	e := newAccessEnv(t)
-	e.book(e.owner.ID, "OWNERCODE1")
-	e.book(e.viewer.ID, "VIEWERCODE1")
+	e.bookWithMail(e.owner.ID, "OWNERCODE1")
+	e.bookWithMail(e.viewer.ID, "VIEWERCODE1")
 	// The calendar holds only what has a date; the item gets one from its day.
 	if _, err := e.pool.Exec(context.Background(), `UPDATE trips SET start_date = '2027-05-10' WHERE id = $1`, e.trip.ID); err != nil {
 		t.Fatalf("date the trip: %v", err)
@@ -741,43 +741,22 @@ func TestExports_OpenToCollaboratorsWithOnlyTheirOwnBookings(t *testing.T) {
 	pdf := handlers.NewPDFExportHandler(e.tripSvc, e.authSvc, e.pool).HandleExportPDF
 	base := "/api/trips/" + e.trip.ID.String() + "/export/"
 
-	for who, userID := range map[string]uuid.UUID{"an editor": e.editor.ID, "a viewer": e.viewer.ID} {
+	for who, userID := range map[string]uuid.UUID{"the owner": e.owner.ID, "an editor": e.editor.ID, "a viewer": e.viewer.ID} {
 		cal := e.rest(ical, userID, http.MethodGet, base+"ical", "")
-		if cal.Code != http.StatusOK {
-			t.Errorf("calendar for %s: status %d %q, want 200", who, cal.Code, cal.Body.String())
-			continue
-		}
-		body := cal.Body.String()
-		if !strings.Contains(body, "SUMMARY:Colosseum") {
-			t.Errorf("calendar for %s lacks the plan's item", who)
-		}
-		if strings.Contains(body, "OWNERCODE1") {
-			t.Errorf("calendar for %s carries the owner's booking", who)
-		}
-		if userID == e.viewer.ID && !strings.Contains(body, "VIEWERCODE1") {
-			t.Error("the viewer's calendar lacks their own booking")
-		}
-		if userID == e.editor.ID && strings.Contains(body, "VIEWERCODE1") {
-			t.Error("the editor's calendar carries the viewer's booking")
-		}
-
 		doc := e.rest(pdf, userID, http.MethodGet, base+"pdf", "")
-		if doc.Code != http.StatusOK {
-			t.Errorf("PDF for %s: status %d %q, want 200", who, doc.Code, doc.Body.String())
+		if cal.Code != http.StatusOK || doc.Code != http.StatusOK {
+			t.Errorf("%s: calendar status %d, PDF status %d, want 200", who, cal.Code, doc.Code)
 			continue
 		}
-		text := pdfText(t, doc.Body.Bytes())
-		if !strings.Contains(text, "Colosseum") {
-			t.Errorf("PDF for %s lacks the plan's item", who)
-		}
-		if strings.Contains(text, "OWNERCODE1") {
-			t.Errorf("PDF for %s carries the owner's booking", who)
-		}
-		if userID == e.viewer.ID && !strings.Contains(text, "VIEWERCODE1") {
-			t.Error("the viewer's PDF lacks their own booking")
-		}
-		if userID == e.editor.ID && strings.Contains(text, "VIEWERCODE1") {
-			t.Error("the editor's PDF carries the viewer's booking")
+		for name, text := range map[string]string{"calendar": cal.Body.String(), "PDF": pdfText(t, doc.Body.Bytes())} {
+			if strings.Contains(text, cardLine) {
+				t.Errorf("the %s for %s carries a mail", name, who)
+			}
+			for _, want := range []string{"Colosseum", "OWNERCODE1", "VIEWERCODE1"} {
+				if !strings.Contains(text, want) {
+					t.Errorf("the %s for %s lacks %s", name, who, want)
+				}
+			}
 		}
 	}
 
@@ -805,6 +784,11 @@ func TestExports_ADatabaseFailureIsNotATripNotFound(t *testing.T) {
 	for name, h := range map[string]http.HandlerFunc{
 		"ical": handlers.NewICalExportHandler(tripSvc, e.authSvc, down).HandleExportICal,
 		"pdf":  handlers.NewPDFExportHandler(tripSvc, e.authSvc, down).HandleExportPDF,
+		// Not an export, but the app deletes its offline copy when this says 404.
+		"bundle": func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = "/api/trips/" + e.trip.ID.String() + "/bundle"
+			handlers.NewBundleHandler(tripSvc, booking.NewService(down, nil), e.authSvc, nil, nil, down, nil).HandleBundle(w, r)
+		},
 	} {
 		rec := e.rest(h, e.owner.ID, http.MethodGet, base+name, "")
 		if rec.Code != http.StatusInternalServerError {

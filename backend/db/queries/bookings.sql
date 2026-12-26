@@ -63,14 +63,37 @@ RETURNING *;
 SELECT * FROM bookings WHERE id = $1 AND user_id = $2;
 
 -- name: ListBookingsByTrip :many
+-- One person's own, which is what a new mail of theirs is compared with.
 SELECT * FROM bookings
 WHERE trip_id = $1 AND user_id = $2
 ORDER BY start_time;
 
+-- name: ListBookingsForMember :many
+-- Every booking on a trip, for anyone on it: its owner or an accepted
+-- collaborator of any role. A booking whose person is on the trip no longer
+-- is left out. Read it through booking.ForMember, which holds back the mails.
+SELECT b.* FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = sqlc.arg(trip_id)
+  AND (
+    t.user_id = sqlc.arg(reader_id)::uuid
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = sqlc.arg(reader_id)::uuid AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+ORDER BY b.start_time, b.created_at;
+
 -- name: ListBookingTimesOfTrip :many
 -- The bookings a trip takes its dates from: those of the people who can edit
--- it now, its owner and each accepted editor. Only what says when, and never
--- to show one member another's.
+-- it now, its owner and each accepted editor. Only what says when.
 SELECT b.type, b.start_time, b.end_time, b.timezone, b.details_json
 FROM bookings b
 JOIN trips t ON t.id = b.trip_id
@@ -243,12 +266,28 @@ ORDER BY created_at DESC
 LIMIT sqlc.arg(max_results);
 
 -- name: GetTripCostSummary :many
+-- Over the bookings ListBookingsForMember gives the same reader.
 SELECT
-  COALESCE(currency, 'USD') AS currency,
-  SUM(price_cents) AS total_cents,
+  COALESCE(b.currency, 'USD') AS currency,
+  SUM(b.price_cents) AS total_cents,
   COUNT(*) AS booking_count
-FROM bookings
-WHERE trip_id = sqlc.arg(trip_id) AND user_id = sqlc.arg(user_id)
-  AND price_cents IS NOT NULL AND price_cents > 0
-GROUP BY currency
+FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = sqlc.arg(trip_id)
+  AND (
+    t.user_id = sqlc.arg(reader_id)::uuid
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = sqlc.arg(reader_id)::uuid AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND b.price_cents IS NOT NULL AND b.price_cents > 0
+GROUP BY COALESCE(b.currency, 'USD')
 ORDER BY total_cents DESC;

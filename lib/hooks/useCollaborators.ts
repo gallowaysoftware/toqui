@@ -173,6 +173,7 @@ export function useRemoveCollaborator() {
         ["trip", tripId],
         ["trips"],
         ["itinerary", tripId],
+        ["bookings", tripId],
       ]) {
         void queryClient.invalidateQueries({ queryKey });
       }

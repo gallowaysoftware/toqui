@@ -456,19 +456,34 @@ func (q *Queries) GetBookingByID(ctx context.Context, arg GetBookingByIDParams) 
 
 const getTripCostSummary = `-- name: GetTripCostSummary :many
 SELECT
-  COALESCE(currency, 'USD') AS currency,
-  SUM(price_cents) AS total_cents,
+  COALESCE(b.currency, 'USD') AS currency,
+  SUM(b.price_cents) AS total_cents,
   COUNT(*) AS booking_count
-FROM bookings
-WHERE trip_id = $1 AND user_id = $2
-  AND price_cents IS NOT NULL AND price_cents > 0
-GROUP BY currency
+FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = $1
+  AND (
+    t.user_id = $2::uuid
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = $2::uuid AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND b.price_cents IS NOT NULL AND b.price_cents > 0
+GROUP BY COALESCE(b.currency, 'USD')
 ORDER BY total_cents DESC
 `
 
 type GetTripCostSummaryParams struct {
-	TripID pgtype.UUID `json:"trip_id"`
-	UserID uuid.UUID   `json:"user_id"`
+	TripID   pgtype.UUID `json:"trip_id"`
+	ReaderID uuid.UUID   `json:"reader_id"`
 }
 
 type GetTripCostSummaryRow struct {
@@ -477,8 +492,9 @@ type GetTripCostSummaryRow struct {
 	BookingCount int64  `json:"booking_count"`
 }
 
+// Over the bookings ListBookingsForMember gives the same reader.
 func (q *Queries) GetTripCostSummary(ctx context.Context, arg GetTripCostSummaryParams) ([]GetTripCostSummaryRow, error) {
-	rows, err := q.db.Query(ctx, getTripCostSummary, arg.TripID, arg.UserID)
+	rows, err := q.db.Query(ctx, getTripCostSummary, arg.TripID, arg.ReaderID)
 	if err != nil {
 		return nil, err
 	}
@@ -634,8 +650,7 @@ type ListBookingTimesOfTripRow struct {
 }
 
 // The bookings a trip takes its dates from: those of the people who can edit
-// it now, its owner and each accepted editor. Only what says when, and never
-// to show one member another's.
+// it now, its owner and each accepted editor. Only what says when.
 func (q *Queries) ListBookingTimesOfTrip(ctx context.Context, tripID pgtype.UUID) ([]ListBookingTimesOfTripRow, error) {
 	rows, err := q.db.Query(ctx, listBookingTimesOfTrip, tripID)
 	if err != nil {
@@ -673,6 +688,7 @@ type ListBookingsByTripParams struct {
 	UserID uuid.UUID   `json:"user_id"`
 }
 
+// One person's own, which is what a new mail of theirs is compared with.
 func (q *Queries) ListBookingsByTrip(ctx context.Context, arg ListBookingsByTripParams) ([]Booking, error) {
 	rows, err := q.db.Query(ctx, listBookingsByTrip, arg.TripID, arg.UserID)
 	if err != nil {
@@ -734,6 +750,81 @@ type ListBookingsByUserParams struct {
 
 func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUserParams) ([]Booking, error) {
 	rows, err := q.db.Query(ctx, listBookingsByUser, arg.UserID, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Booking{}
+	for rows.Next() {
+		var i Booking
+		if err := rows.Scan(
+			&i.ID,
+			&i.TripID,
+			&i.UserID,
+			&i.Type,
+			&i.ConfirmationCode,
+			&i.Provider,
+			&i.Title,
+			&i.StartTime,
+			&i.EndTime,
+			&i.Location,
+			&i.Address,
+			&i.DetailsJson,
+			&i.RawSource,
+			&i.Source,
+			&i.CreatedAt,
+			&i.DepartureLocation,
+			&i.ArrivalLocation,
+			&i.NumGuests,
+			&i.PriceCents,
+			&i.Currency,
+			&i.Timezone,
+			&i.UpdatedAt,
+			&i.ApartKey,
+			&i.EditedByPerson,
+			&i.MailIssuedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBookingsForMember = `-- name: ListBookingsForMember :many
+SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at FROM bookings b
+JOIN trips t ON t.id = b.trip_id
+WHERE b.trip_id = $1
+  AND (
+    t.user_id = $2::uuid
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = $2::uuid AND tc.accepted_at IS NOT NULL
+    )
+  )
+  AND (
+    b.user_id = t.user_id
+    OR EXISTS (
+      SELECT 1 FROM trip_collaborators tc
+      WHERE tc.trip_id = t.id AND tc.user_id = b.user_id AND tc.accepted_at IS NOT NULL
+    )
+  )
+ORDER BY b.start_time, b.created_at
+`
+
+type ListBookingsForMemberParams struct {
+	TripID   pgtype.UUID `json:"trip_id"`
+	ReaderID uuid.UUID   `json:"reader_id"`
+}
+
+// Every booking on a trip, for anyone on it: its owner or an accepted
+// collaborator of any role. A booking whose person is on the trip no longer
+// is left out. Read it through booking.ForMember, which holds back the mails.
+func (q *Queries) ListBookingsForMember(ctx context.Context, arg ListBookingsForMemberParams) ([]Booking, error) {
+	rows, err := q.db.Query(ctx, listBookingsForMember, arg.TripID, arg.ReaderID)
 	if err != nil {
 		return nil, err
 	}

@@ -298,7 +298,7 @@ func TestBuildBundleBookings(t *testing.T) {
 		},
 	}
 
-	result := buildBundleBookings(bookings)
+	result := buildBundleBookings(bookings, uuid.Nil)
 
 	if len(result) != 2 {
 		t.Fatalf("expected 2 bookings, got %d", len(result))
@@ -335,7 +335,7 @@ func TestBuildBundleBookings(t *testing.T) {
 }
 
 func TestBuildBundleBookings_Empty(t *testing.T) {
-	result := buildBundleBookings(nil)
+	result := buildBundleBookings(nil, uuid.Nil)
 	if len(result) != 0 {
 		t.Errorf("expected 0 bookings for nil input, got %d", len(result))
 	}
@@ -646,7 +646,7 @@ func TestBundleResponseMatchesAppFixture(t *testing.T) {
 				Type:  "vacation_rental",
 				Title: "Oia cave house",
 			},
-		}),
+		}, uuid.Nil),
 		ChatMessages: []bundleChatMessage{
 			{ID: "00000000-0000-4000-8000-000000000031", Role: "user", Content: "What should we do in Santorini?", CreatedAt: "2026-05-19T10:00:00Z"},
 			{ID: "00000000-0000-4000-8000-000000000032", Role: "assistant", Content: "Walk the caldera path from Fira to Oia.", CreatedAt: "2026-05-19T10:00:05Z"},

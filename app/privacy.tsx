@@ -68,7 +68,7 @@ export default function PrivacyScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Privacy Policy</Text>
-      <Text style={styles.lastUpdated}>Last updated: December 23, 2026</Text>
+      <Text style={styles.lastUpdated}>Last updated: December 26, 2026</Text>
 
       <Text style={styles.text}>
         Galloway Software Solutions Inc. ("we," "us," or "our") operates Toqui,
@@ -114,8 +114,11 @@ export default function PrivacyScreen() {
       <Text style={styles.text}>
         If you import a booking by pasting a confirmation email — or, when
         your server operator has enabled it, by forwarding one to the
-        server's import mailbox — the content is processed only to extract
-        booking details and is not retained beyond that.
+        server's import mailbox — the content is processed to extract the
+        booking details. Its text is kept with the booking, so that the
+        assistant can answer your questions about it, until the booking is
+        deleted. An email you forward also stays in the import mailbox for as
+        long as the server operator, or their email provider, keeps it there.
       </Text>
 
       <Text style={styles.subsectionTitle}>Usage and Device Information</Text>
@@ -203,6 +206,11 @@ export default function PrivacyScreen() {
         OpenStreetMap. Nothing about your account is sent with them. We keep
         each answer for about 90 days, apart from your trips, so that the
         same place is not asked for twice
+      </Bullet>
+      <Bullet>
+        People on your trip: everyone you plan a trip with sees all its
+        bookings, whoever added them, with their confirmation codes and prices.
+        The text of an email you forward is not shown to them
       </Bullet>
       <Bullet>
         Shared trips: If you share a trip via a public link, the trip details

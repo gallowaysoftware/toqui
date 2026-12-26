@@ -250,6 +250,7 @@ func (h *BookingHandler) ListBookings(ctx context.Context, req *connect.Request[
 	protoBookings := make([]*toquiv1.Booking, len(bookings))
 	for i, b := range bookings {
 		protoBookings[i] = bookingToProto(&b)
+		protoBookings[i].AddedByOther = b.UserID != userID
 	}
 
 	return connect.NewResponse(&toquiv1.ListBookingsResponse{

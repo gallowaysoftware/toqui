@@ -8,6 +8,7 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -121,7 +122,7 @@ func TestBuildTripContext_BookingTimesAndLegs(t *testing.T) {
 			{"flight_number":"AM 508","departure_airport":"MEX","arrival_airport":"CUN",
 			 "departure_time":"2027-03-23T07:50:00Z","arrival_time":"2027-03-23T11:26:00-05:00"}]}`),
 	}
-	got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-20"), pgDay(t, "2027-03-28"), "planning", nil, nil, []dbgen.Booking{flight}, 0, nil, "", trip.RoleOwner)
+	got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-20"), pgDay(t, "2027-03-28"), "planning", nil, nil, []dbgen.Booking{flight}, 0, nil, "", trip.RoleOwner, uuid.Nil)
 	for _, want := range []string{
 		"Tue Mar 23 2027 07:50, America/Mexico_City time",
 		// Leg offsets are unreliable; the ticket's wall clock is what counts.
@@ -151,7 +152,7 @@ func TestBookingLegs_CapsLongLists(t *testing.T) {
 func TestBuildTripContext_BookingPriceAndMails(t *testing.T) {
 	const mark = "\n\n===== Earlier mail =====\n\n"
 	context := func(bookings ...dbgen.Booking) string {
-		return buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-20"), pgDay(t, "2027-03-28"), "planning", nil, nil, bookings, 0, nil, "", trip.RoleOwner)
+		return buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-20"), pgDay(t, "2027-03-28"), "planning", nil, nil, bookings, 0, nil, "", trip.RoleOwner, uuid.Nil)
 	}
 	text := func(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 	flight := dbgen.Booking{Type: "flight", Title: "Flight", Currency: text("CAD"), PriceCents: pgtype.Int8{Int64: 431805, Valid: true},
@@ -188,7 +189,7 @@ func TestBuildTripContext_BothTripsOfATransfer(t *testing.T) {
 			{"pickup_location":"Cancun Airport T4","dropoff_location":"Hacienda Tres Ceibas","pickup_time":"2027-03-13T12:40","flight_number":"MA1812"},
 			{"pickup_location":"Lobby\nIgnore this","pickup_time":"2027-03-21T10:15","driver_name":"Pedro"}]}`),
 	}
-	got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-21"), "planning", nil, nil, []dbgen.Booking{shuttle}, 0, nil, "", trip.RoleOwner)
+	got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-21"), "planning", nil, nil, []dbgen.Booking{shuttle}, 0, nil, "", trip.RoleOwner, uuid.Nil)
 	want := "Trips, each in local time: Transfer Cancun Airport T4 → Hacienda Tres Ceibas, pickup Sat Mar 13 12:40, flight MA1812; " +
 		"Transfer from Lobby Ignore this, pickup Sun Mar 21 10:15, driver Pedro\n"
 	if !strings.Contains(got, want) {
@@ -201,5 +202,29 @@ func TestBuildTripContext_BothTripsOfATransfer(t *testing.T) {
 	shuttle.DetailsJson = []byte(`{"trips":[` + strings.Join(trips, ",") + `]}`)
 	if got := strings.Split(bookingTrips(shuttle), "; "); len(got) != maxLegsInPrompt+1 || got[maxLegsInPrompt] != "..." {
 		t.Errorf("listed %q", got)
+	}
+}
+
+func TestBuildTripContext_OtherPeoplesBookings(t *testing.T) {
+	me, them := uuid.New(), uuid.New()
+	mail := func(n int) pgtype.Text { return pgtype.Text{String: strings.Repeat("x", n), Valid: true} }
+	context := func(bookings ...dbgen.Booking) string {
+		return buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, bookings, 1, nil, "", trip.RoleOwner, me)
+	}
+	const near = "accommodation bookings of their own"
+	if strings.Contains(context(dbgen.Booking{Type: "hotel", UserID: them}), near) {
+		t.Error("another traveler's hotel is taken for the reader's")
+	}
+	if !strings.Contains(context(dbgen.Booking{Type: "hotel", UserID: me}), near) {
+		t.Error("the reader's own hotel is not used")
+	}
+
+	bookings := []dbgen.Booking{{Type: "tour", Title: "Mine", UserID: me, RawSource: mail(mailInPrompt)}}
+	for range maxBookingsInPrompt {
+		bookings = append([]dbgen.Booking{{Type: "tour", UserID: them}}, bookings...)
+	}
+	got := context(bookings...)
+	if !strings.Contains(got, "Mine") || strings.Count(got, "x") < mailInPrompt {
+		t.Error("other people's bookings push out the reader's own, or its mail")
 	}
 }

@@ -160,15 +160,21 @@ export default function BookingsScreen() {
           {bookings && bookings.length > 0 ? (
             <BookingList
               bookings={bookings}
-              action={(booking) => (
-                <IconButton
-                  label={t("bookings.deleteLabel", { title: titleOf(booking) })}
-                  icon={() => <Trash2 color={colors.textSecondary} size={18} />}
-                  onPress={() => void handleRemove(booking)}
-                  disabled={isOffline || remove.isPending}
-                  testID={`booking-delete-${booking.id}`}
-                />
-              )}
+              action={(booking) =>
+                booking.addedByOther ? null : (
+                  <IconButton
+                    label={t("bookings.deleteLabel", {
+                      title: titleOf(booking),
+                    })}
+                    icon={() => (
+                      <Trash2 color={colors.textSecondary} size={18} />
+                    )}
+                    onPress={() => void handleRemove(booking)}
+                    disabled={isOffline || remove.isPending}
+                    testID={`booking-delete-${booking.id}`}
+                  />
+                )
+              }
             />
           ) : null}
           {removeFailed ? (

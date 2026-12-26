@@ -366,7 +366,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |
-| `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status. Removing also refreshes the trip, the trip list and the plan, since the removed person's bookings and their items leave the trip |
+| `useCollaborators` | REST (`authFetch`) | Trip collaborator management (invite, remove, list, accept); a refused list or invite is an `HttpError` carrying the status. Removing also refreshes the trip, the trip list, the plan and the bookings, since the removed person's bookings and their items leave the trip |
 | `useTripSharing` | REST (`authFetch`) | Whether a trip has a public link (`GET /api/trips/share?trip_id=`, owner only), with `useStartSharing` and `useStopSharing`. `useShareTrip` is the Share button's action: it reads the state afresh, asks before making a link, then opens the share sheet (or copies the link where there is none) |
 | `useCalendarExport` | REST (`authFetch`) | Downloads a trip's calendar from `GET /api/trips/{id}/export/ical` and saves it; reports an event-less calendar or a failed download so the page can say so |
 | `useOnboarding` | Local state | Onboarding flow state (age gate, template selection, first trip) |

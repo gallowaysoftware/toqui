@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +35,7 @@ type stubQueries struct {
 	createBookingForOwnerOrEditorFn     func(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
 	updateBookingFn                     func(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
 	getTripCostSummaryFn                func(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
+	listBookingsForMemberFn             func(ctx context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error)
 	listBookingsByTripFn                func(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
 	getBookingByIDFn                    func(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error)
 	deleteBookingFn                     func(ctx context.Context, arg dbgen.DeleteBookingParams) (int64, error)
@@ -98,6 +100,14 @@ func (s *stubQueries) GetTripCostSummary(ctx context.Context, arg dbgen.GetTripC
 		return s.getTripCostSummaryFn(ctx, arg)
 	}
 	s.tb.Fatalf("unexpected stubQueries.GetTripCostSummary(%+v) — set getTripCostSummaryFn", arg)
+	return nil, nil
+}
+
+func (s *stubQueries) ListBookingsForMember(ctx context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
+	if s.listBookingsForMemberFn != nil {
+		return s.listBookingsForMemberFn(ctx, arg)
+	}
+	s.tb.Fatalf("unexpected stubQueries.ListBookingsForMember(%+v)", arg)
 	return nil, nil
 }
 
@@ -956,28 +966,45 @@ func TestGetByID_NotFoundWrapped(t *testing.T) {
 	}
 }
 
-func TestListByTrip_PassesParams(t *testing.T) {
-	userID := uuid.New()
-	tripID := uuid.New()
+func TestListByTrip_HoldsBackOtherPeoplesMails(t *testing.T) {
+	reader, other, tripID := uuid.New(), uuid.New(), uuid.New()
+	mail := pgtype.Text{String: "Visa ending 0000", Valid: true}
+	notes := []byte(`{"notes":"Visa ending 0000"}`)
 	q := &stubQueries{tb: t,
-		listBookingsByTripFn: func(_ context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error) {
-			if arg.UserID != userID {
-				t.Errorf("UserID: got %s, want %s", arg.UserID, userID)
+		listBookingsForMemberFn: func(_ context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
+			if arg.ReaderID != reader || arg.TripID.Bytes != tripID || !arg.TripID.Valid {
+				t.Errorf("asked with %+v, want reader %s on trip %s", arg, reader, tripID)
 			}
-			if arg.TripID.Bytes != tripID || !arg.TripID.Valid {
-				t.Errorf("TripID: got %+v, want valid bytes=%s", arg.TripID, tripID)
-			}
-			return []dbgen.Booking{{ID: uuid.New()}, {ID: uuid.New()}}, nil
+			return []dbgen.Booking{{UserID: reader, RawSource: mail, DetailsJson: notes}, {UserID: other, RawSource: mail, DetailsJson: notes}}, nil
 		},
 	}
-	svc := newTestService(q, &stubAIProvider{tb: t})
-
-	got, err := svc.ListByTrip(context.Background(), userID, tripID)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	got, err := newTestService(q, &stubAIProvider{tb: t}).ListByTrip(context.Background(), reader, tripID)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("got %d bookings, err %v; want 2", len(got), err)
 	}
-	if len(got) != 2 {
-		t.Errorf("expected 2 bookings, got %d", len(got))
+	if !bytes.Equal(got[0].DetailsJson, notes) || string(got[1].DetailsJson) != "{}" {
+		t.Errorf("details: own %s, another's %s", got[0].DetailsJson, got[1].DetailsJson)
+	}
+	if got[0].RawSource != mail {
+		t.Error("the reader's own mail was held back")
+	}
+	if got[1].RawSource.Valid || got[1].RawSource.String != "" {
+		t.Error("another person's mail was handed over")
+	}
+}
+
+func TestSharedDetails(t *testing.T) {
+	got := string(sharedDetails([]byte(`{"activity_name":"Sail","notes":"Visa ending 0000","manage_url":"https://x.test/a",
+		"legs":[{"flight_number":"AC 1","fare_basis":"Y"}],"passengers":[{"name":"Ana","passport":"X1"}],
+		"trips":[{"pickup_time":"09:00"}],"stops":[{"name":"Pier","notes":"pay the rest there"}]}`)))
+	want := `{"activity_name":"Sail","legs":[{"flight_number":"AC 1"}],"passengers":[{"name":"Ana"}],"stops":[{"name":"Pier"}],"trips":[{"pickup_time":"09:00"}]}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	for _, raw := range []string{"", "null", `"text"`} {
+		if got := string(sharedDetails([]byte(raw))); got != "{}" {
+			t.Errorf("%q gives %s, want {}", raw, got)
+		}
 	}
 }
 

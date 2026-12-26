@@ -169,7 +169,7 @@ func TestBuildTripContext_DatedTripCarriesTheDayTable(t *testing.T) {
 	}
 	for _, status := range []string{"planning", "active"} {
 		t.Run(status, func(t *testing.T) {
-			got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-21"), status, nil, items, nil, 0, nil, "", trip.RoleOwner)
+			got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-21"), status, nil, items, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 			for _, want := range []string{
 				testToday + "\n\nCURRENT TRIP CONTEXT:\n",
 				"- Travel dates: March 13, 2027 to March 21, 2027\n",
@@ -200,7 +200,7 @@ func TestBuildTripContext_DayTableIgnoresTheServersZone(t *testing.T) {
 	t.Cleanup(func() { time.Local = saved })
 	for _, offsetHours := range []int{-12, 14} {
 		time.Local = time.FixedZone("test", offsetHours*3600)
-		got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-14"), "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner)
+		got := buildTripContext(testToday, "Mexico", "", "MX", nil, pgDay(t, "2027-03-13"), pgDay(t, "2027-03-14"), "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 		if rows := dayRows(got); len(rows) != 2 || rows[0] != "Day 1: Sat Mar 13 2027" || rows[1] != "Day 2: Sun Mar 14 2027" {
 			t.Errorf("server at UTC%+d: day rows = %q", offsetHours, rows)
 		}
@@ -211,7 +211,7 @@ func TestBuildTripContext_UndatedTripSaysSoAndAsksForDates(t *testing.T) {
 	items := []dbgen.ItineraryItem{{ID: uuid.MustParse("3a20af00-7498-4b0c-b2a0-e19904454bcc"), DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Title: pgtype.Text{String: "Dinner", Valid: true}}}
 	for _, status := range []string{"planning", "active"} {
 		t.Run(status, func(t *testing.T) {
-			got := buildTripContext(testToday, "Lisbon in 2 Days", "", "PT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, items, nil, 0, nil, "", trip.RoleOwner)
+			got := buildTripContext(testToday, "Lisbon in 2 Days", "", "PT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, items, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 			for _, want := range []string{
 				"- Travel dates: none yet. Day numbers are provisional: Day 1 is the first day of the trip, whenever that turns out to be.",
 				"As soon as the traveler states their dates, even in passing (\"I'm here till the 25th\"), call update_trip with start_date and end_date BEFORE you answer",
@@ -243,7 +243,7 @@ func TestBuildTripContext_WithoutAUsableEndAsksForItAndDoesNotClaimTheDates(t *t
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := buildTripContext(testToday, "Lisbon", "", "PT", nil, pgDay(t, "2026-12-23"), tt.end, "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner)
+			got := buildTripContext(testToday, "Lisbon", "", "PT", nil, pgDay(t, "2026-12-23"), tt.end, "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 			for _, want := range []string{
 				tt.wantDates,
 				"  Day 1: Wed Dec 23 2026\n",
@@ -286,7 +286,7 @@ func TestBuildTripContext_OnlyAnOwnerOfATripWithoutDatesIsToldToSaveThem(t *test
 		for _, status := range []string{"planning", "active"} {
 			for role, tools := range notOffered {
 				t.Run(fmt.Sprintf("%s, %s, role %d", tt.name, status, role), func(t *testing.T) {
-					got := buildTripContext(testToday, "Lisbon", "", "PT", nil, tt.start, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", role)
+					got := buildTripContext(testToday, "Lisbon", "", "PT", nil, tt.start, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", role, uuid.Nil)
 					for _, want := range append(tt.want,
 						"Only the trip's owner can set the dates: when the person you are talking to states dates, use them for this conversation and tell them the owner has to save them.",
 						"You already know the trip destination, existing itinerary, bookings, and group size.",
@@ -303,7 +303,7 @@ func TestBuildTripContext_OnlyAnOwnerOfATripWithoutDatesIsToldToSaveThem(t *test
 				})
 			}
 			t.Run(tt.name+", "+status+", owner", func(t *testing.T) {
-				got := buildTripContext(testToday, "Lisbon", "", "PT", nil, tt.start, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", trip.RoleOwner)
+				got := buildTripContext(testToday, "Lisbon", "", "PT", nil, tt.start, pgtype.Date{}, status, nil, nil, nil, 1, nil, "", trip.RoleOwner, uuid.Nil)
 				if !strings.Contains(got, "call update_trip with ") || strings.Contains(got, "Only the trip's owner can set the dates") {
 					t.Errorf("the owner is not told to save the dates:\n%s", got)
 				}
@@ -313,7 +313,7 @@ func TestBuildTripContext_OnlyAnOwnerOfATripWithoutDatesIsToldToSaveThem(t *test
 }
 
 func TestBuildTripContext_EndWithoutStartIsTreatedAsUndated(t *testing.T) {
-	got := buildTripContext(testToday, "Lisbon", "", "PT", nil, pgtype.Date{}, pgDay(t, "2027-03-21"), "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner)
+	got := buildTripContext(testToday, "Lisbon", "", "PT", nil, pgtype.Date{}, pgDay(t, "2027-03-21"), "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 	for _, want := range []string{
 		"- End date: March 21, 2027\n",
 		"- The trip has an end date but no start date, so day numbers are provisional",

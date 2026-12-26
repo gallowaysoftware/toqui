@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -19,11 +20,10 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
-// The app keeps the bundle on the device for offline use and shows its
-// bookings only to the person it was fetched for, which holds only if the
-// bundle carries that person's bookings alone and no cache can replay one
+// The app keeps the bundle on the device for offline use and shows it only to
+// the person it was fetched for, which holds only if no cache can replay one
 // person's answer to another.
-func TestBundle_CarriesOnlyTheAskersBookingsAndIsNotStored(t *testing.T) {
+func TestBundle_CarriesEveryMembersBookingsAndIsNotStored(t *testing.T) {
 	env := NewTestEnv(t)
 	env.CleanDB(t)
 	ctx := context.Background()
@@ -118,10 +118,9 @@ func TestBundle_CarriesOnlyTheAskersBookingsAndIsNotStored(t *testing.T) {
 		return codes
 	}
 
-	if got := codesFor(owner.ID); len(got) != 1 || got[0] != "OWNER-1" {
-		t.Errorf("owner's bundle has codes %v, want only OWNER-1", got)
-	}
-	if got := codesFor(editor.ID); len(got) != 1 || got[0] != "EDITOR-1" {
-		t.Errorf("editor's bundle has codes %v, want only EDITOR-1", got)
+	for who, userID := range map[string]uuid.UUID{"owner": owner.ID, "editor": editor.ID} {
+		if got := codesFor(userID); !slices.Equal(got, []string{"OWNER-1", "EDITOR-1"}) {
+			t.Errorf("%s's bundle has codes %v, want both", who, got)
+		}
 	}
 }
