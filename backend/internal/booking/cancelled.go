@@ -225,10 +225,7 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 			continue
 		}
 		if had := slices.IndexFunc(flights, func(c cancelledFlight) bool { return c.is(l) }); had >= 0 {
-			// An itinerary that came between the two is not news any more.
-			if issued.After(flights[had].IssuedAt) && !flights[had].IssuedAt.IsZero() {
-				flights[had].IssuedAt = issued
-			}
+			flights[had].again(issued)
 		} else {
 			flights = append(flights, cancelledFlight{FlightNumber: cmp.Or(l.FlightNumber, *number), DepartureAirport: l.DepartureAirport, ArrivalAirport: l.ArrivalAirport, DepartureTime: l.DepartureTime, IssuedAt: issued})
 		}
@@ -244,11 +241,21 @@ func (p ParsedBooking) cancelsUnnamed(flights []cancelledFlight, issued time.Tim
 		if strings.EqualFold(n, allFlights) {
 			c = cancelledFlight{All: true, IssuedAt: issued}
 		}
-		if !slices.ContainsFunc(flights, func(had cancelledFlight) bool { return had.All || had.FlightNumber == c.FlightNumber }) {
+		if had := slices.IndexFunc(flights, func(had cancelledFlight) bool { return had.All || had.FlightNumber == c.FlightNumber }); had >= 0 {
+			flights[had].again(issued)
+		} else {
 			flights = append(flights, c)
 		}
 	}
 	return flights
+}
+
+// again is for a second cancellation of a flight: an itinerary from between the
+// two does not take it back.
+func (c *cancelledFlight) again(issued time.Time) {
+	if !c.IssuedAt.IsZero() && issued.After(c.IssuedAt) {
+		c.IssuedAt = issued
+	}
 }
 
 // cancelledOf says for each booked flight whether a cancellation is of it: nil,
@@ -309,8 +316,9 @@ func (p ParsedBooking) cancelledOf(booked, mailed []FlightLeg) []*string {
 // connection it sums up; none where a number without a date is on two dates, but
 // for a flight that goes on past midnight.
 func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
-	first := 0
-	for _, j := range FlightJourneys(booked) {
+	first, journey := 0, make([]int, 0, len(booked))
+	for n, j := range FlightJourneys(booked) {
+		journey = append(journey, slices.Repeat([]int{n}, len(j))...)
 		if len(j) > 1 && sumsUp(m, j) && !onOtherDate(m.DepartureTime, j[0].DepartureTime) &&
 			sameAirport(m.DepartureAirport, j[0].DepartureAirport) && sameAirport(m.ArrivalAirport, j[len(j)-1].ArrivalAirport) {
 			for i := range j {
@@ -329,7 +337,10 @@ func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
 		}
 	}
 	for k, i := range at {
-		if k > 0 && i != at[k-1]+1 && onOtherDate(booked[at[k-1]].DepartureTime, booked[i].DepartureTime) {
+		if k == 0 || !onOtherDate(booked[at[k-1]].DepartureTime, booked[i].DepartureTime) {
+			continue
+		}
+		if i != at[k-1]+1 || journey[at[k-1]] != journey[i] || !sameAirport(booked[at[k-1]].ArrivalAirport, booked[i].DepartureAirport) {
 			return nil
 		}
 	}
