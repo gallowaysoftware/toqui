@@ -39,6 +39,8 @@ type Booking struct {
 	ApartKey          string             `json:"apart_key"`
 	EditedByPerson    bool               `json:"edited_by_person"`
 	MailIssuedAt      pgtype.Timestamptz `json:"mail_issued_at"`
+	SameAs            pgtype.UUID        `json:"same_as"`
+	Outdated          bool               `json:"outdated"`
 }
 
 type ChatMessage struct {

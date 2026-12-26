@@ -40,7 +40,6 @@ type bookingQueries interface {
 	FillBooking(ctx context.Context, arg dbgen.FillBookingParams) (dbgen.Booking, error)
 	CreateBookingForOwnerOrEditor(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
 	UpdateBooking(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
-	GetTripCostSummary(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
 	ListBookingsByTrip(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
 	memberQueries
 	ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype.UUID) ([]string, error)
@@ -309,7 +308,8 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	if b := result.Booking; b.TripID.Valid {
 		// Best-effort, as the booking is already written. A failure leaves
 		// a new booking off the plan and the trip's dates as they were.
-		err := s.onTrip(ctx, b.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		written := bookingChange{booking: b.ID, was: result.previous, imported: result.previous == nil, moved: result.merge.became, replaced: result.merge.replaced}
+		err := s.onTrip(ctx, b.TripID.Bytes, written, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 			var had planBefore
 			if result.previous != nil {
 				was := planItems(tr, *result.previous)
@@ -656,12 +656,30 @@ func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.
 	return &IngestResult{Booking: &booking}, nil
 }
 
-// onTrip runs change, which puts a booking's plan items in line with it and
-// may write the booking itself, and lets the trip's dates follow
+// onTrip runs write, which puts a booking's plan items in line with it and
+// may write the booking itself, settles which bookings are copies of one
+// reservation (settleCopies), and lets the trip's dates follow
 // (trip.Service.FollowBookings), all or nothing.
-func (s *Service) onTrip(ctx context.Context, tripID uuid.UUID, change func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error) error {
+func (s *Service) onTrip(ctx context.Context, tripID uuid.UUID, written bookingChange, write func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error) error {
 	today := s.today()
-	return s.trips.FollowBookings(ctx, tripID, change,
+	settled := func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		bookings, err := q.ListBookingsOfMembers(ctx, pgtype.UUID{Bytes: tripID, Valid: true})
+		if err != nil {
+			return fmt.Errorf("list the trip's bookings: %w", err)
+		}
+		before := make(map[uuid.UUID]dbgen.Booking, len(bookings))
+		for _, b := range bookings {
+			before[b.ID] = b
+		}
+		if written.was != nil {
+			before[written.booking] = *written.was
+		}
+		if err := write(ctx, q, tr); err != nil {
+			return err
+		}
+		return settleCopies(ctx, q, tr, before, written)
+	}
+	return s.trips.FollowBookings(ctx, tripID, settled,
 		func(tr dbgen.Trip, rows []dbgen.ListBookingTimesOfTripRow) (time.Time, time.Time, bool) {
 			bookings := make([]dbgen.Booking, len(rows))
 			for i, r := range rows {
@@ -678,7 +696,7 @@ func (s *Service) onTrip(ctx context.Context, tripID uuid.UUID, change func(ctx 
 // stood for those go, so the removal leaves them nothing on a plan they
 // cannot open. Coming back attaches none of them again.
 func (s *Service) ChangeMembers(ctx context.Context, tripID uuid.UUID, change func(ctx context.Context, q *dbgen.Queries) (left []pgtype.UUID, err error)) error {
-	return s.onTrip(ctx, tripID, func(ctx context.Context, q *dbgen.Queries, _ dbgen.Trip) error {
+	return s.onTrip(ctx, tripID, bookingChange{}, func(ctx context.Context, q *dbgen.Queries, _ dbgen.Trip) error {
 		left, err := change(ctx, q)
 		if err != nil {
 			return err
@@ -1333,7 +1351,7 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, param
 		return &booking, nil
 	}
 	var booking dbgen.Booking
-	err = s.onTrip(ctx, existing.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 		var err error
 		if booking, err = q.UpdateBooking(ctx, params); err != nil {
 			return err
@@ -1352,23 +1370,31 @@ type CostSummary struct {
 	BookingCount int64
 }
 
+// GetTripCostSummary adds up, by currency, the bookings ForMember gives the
+// reader. A price with no currency counts as dollars.
 func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UUID) ([]CostSummary, error) {
-	rows, err := s.queries.GetTripCostSummary(ctx, dbgen.GetTripCostSummaryParams{
-		TripID:   pgtype.UUID{Bytes: tripID, Valid: true},
-		ReaderID: userID,
-	})
+	bookings, err := ForMember(ctx, s.queries, userID, tripID)
 	if err != nil {
 		return nil, fmt.Errorf("get trip cost summary: %w", err)
 	}
-
-	summaries := make([]CostSummary, len(rows))
-	for i, r := range rows {
-		summaries[i] = CostSummary{
-			Currency:     r.Currency,
-			TotalCents:   r.TotalCents,
-			BookingCount: r.BookingCount,
+	summaries := []CostSummary{}
+	for _, b := range bookings {
+		if b.PriceCents.Int64 <= 0 {
+			continue
 		}
+		currency := "USD"
+		if b.Currency.Valid {
+			currency = b.Currency.String
+		}
+		i := slices.IndexFunc(summaries, func(c CostSummary) bool { return c.Currency == currency })
+		if i < 0 {
+			i = len(summaries)
+			summaries = append(summaries, CostSummary{Currency: currency})
+		}
+		summaries[i].TotalCents += b.PriceCents.Int64
+		summaries[i].BookingCount++
 	}
+	slices.SortStableFunc(summaries, func(a, b CostSummary) int { return cmp.Compare(b.TotalCents, a.TotalCents) })
 	return summaries, nil
 }
 
@@ -1417,7 +1443,7 @@ func (s *Service) Delete(ctx context.Context, userID, bookingID uuid.UUID) (bool
 		return rows > 0, err
 	}
 	var rows int64
-	err = s.onTrip(ctx, existing.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 		// Before the booking goes: the foreign key would only unlink them.
 		if err := q.DeleteBookingItems(ctx, dbgen.DeleteBookingItemsParams{
 			BookingID: pgtype.UUID{Bytes: bookingID, Valid: true},
@@ -1464,14 +1490,14 @@ func (s *Service) LinkToTrip(ctx context.Context, userID, bookingID, tripID uuid
 		return &booking, nil
 	}
 	if before.TripID.Valid {
-		err := s.onTrip(ctx, before.TripID.Bytes, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		err := s.onTrip(ctx, before.TripID.Bytes, bookingChange{}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 			return q.DeleteBookingItems(ctx, dbgen.DeleteBookingItemsParams{BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID})
 		})
 		if err != nil {
 			slog.WarnContext(ctx, "take booking off the trip it left failed", "user_id", userID, "booking_id", bookingID, "trip_id", uuid.UUID(before.TripID.Bytes), "error", err)
 		}
 	}
-	err = s.onTrip(ctx, tripID, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	err = s.onTrip(ctx, tripID, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 		return syncPlanItems(ctx, q, tr, userID, bookingID, planBefore{})
 	})
 	if err != nil {

@@ -140,6 +140,10 @@ func GenerateICS(t *dbgen.Trip, items []dbgen.ItineraryItem, bookings []dbgen.Bo
 	byID := make(map[uuid.UUID]*dbgen.Booking, len(bookings))
 	for i := range bookings {
 		byID[bookings[i].ID] = &bookings[i]
+		if as := bookings[i].SameAs; as.Valid {
+			// The reader's own copy: the plan's item stands for the other.
+			byID[as.Bytes] = &bookings[i]
+		}
 	}
 
 	// A booking is not exported again beside the item that stands for it. One
