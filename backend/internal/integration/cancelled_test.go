@@ -8,10 +8,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	toquiv1 "github.com/gallowaysoftware/toqui/backend/gen/toqui/v1"
+	"github.com/gallowaysoftware/toqui/backend/internal/auth"
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
@@ -122,6 +126,12 @@ func TestIngestBooking_ACancelledFlightSaysSo(t *testing.T) {
 		{"before the itinerary, by number alone", []string{cancellation("", `["M1"]`), itinerary}, outGone},
 		{"before an itinerary issued later, no flight named", []string{cancellation("", `["all"]`), strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1)}, goes},
 		{"no flight named, and no itinerary", []string{strings.Replace(cancellation("", `["all"]`), "Your booking", "Cancelled: your booking", 1)}, "Cancelled: your booking / "},
+		{"before the itinerary, and no word of which", []string{strings.Replace(cancellation("", ""), "Your booking", "Cancelled: your booking", 1), itinerary}, goes},
+		{"all of it with no number, then another flight", []string{unnumbered, cancellation("M1 YOW-CUN 13T08:00>13T12:00", `["all"]`),
+			issued(flightNotice("PNR1", "Schedule change", readLegs("M8 YOW-CUN 13T15:00>13T19:00"), false), "2026-12-20T09:00:00Z")},
+			"Flight YOW → CUN (M8) / Flight YOW → CUN (M8)"},
+		{"one number past midnight", []string{issued(flightMail("PNR1", "Trip", readLegs("M1 YYZ-YOW 13T20:00>13T21:00, M1 YOW-CUN 14T01:00>14T05:00"), true), "2026-12-01T09:00:00Z"), cancellation("", `["M1"]`)},
+			"Cancelled: Flight YYZ → CUN (M1, M1) / Cancelled: Flight YYZ → CUN (M1, M1)"},
 		{"a number booked on two dates", []string{twice, cancellation("", `["M1"]`)}, wayOut + " / " + wayHome + "; " + wayOut + "; " + wayOut},
 		{"a connection given as one flight", []string{connection, cancellation("M1 YOW-CUN 13T08:00>13T14:00", `["M1"]`)}, "Cancelled: " + conn + " / Cancelled: " + conn},
 		{"all of it, under another airline's number", []string{oneWay, cancellation("X9 YOW-CUN 13T08:00>13T12:00", `["all"]`)}, "Cancelled: " + wayOut + " / Cancelled: " + wayOut},
@@ -348,6 +358,25 @@ func TestSharedReservation_ACancellationFromSomeoneWithoutACopy(t *testing.T) {
 	}
 }
 
+func TestSharedReservation_ALaterItineraryTakesACancellationBack(t *testing.T) {
+	itinerary := issued(flightMail("PNR1", "Trip", readLegs(thereAndBack), true), "2026-12-01T09:00:00Z")
+	for _, bensOwn := range []bool{false, true} {
+		s := newSharedTrip(t)
+		pasteBooking(t, s.env, s.ann, s.id, itinerary)
+		if bensOwn {
+			pasteBooking(t, s.env, s.ben, s.id, itinerary)
+		}
+		pasteBooking(t, s.env, s.ben, s.id, cancellation(thereAndBack, `["all"]`))
+		pasteBooking(t, s.env, s.ann, s.id, strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1))
+		want := thereAndBackTitle + " / " + wayHome + "; " + wayOut
+		for who, id := range map[string]uuid.UUID{"Ann": s.ann, "Ben": s.ben} {
+			if got := shown(t, s.env, id, s.id); got != want {
+				t.Errorf("Ben's own copy %v: %s reads %s, want %s", bensOwn, who, got, want)
+			}
+		}
+	}
+}
+
 // With no code nothing says that two people's tickets are one, so one of them
 // cancelled leaves the other.
 func TestSharedReservation_ACancelledTicketWithNoCodeIsOnePersons(t *testing.T) {
@@ -359,5 +388,32 @@ func TestSharedReservation_ACancelledTicketWithNoCodeIsOnePersons(t *testing.T) 
 	want := "Cancelled: " + wayOut + "; " + wayOut + " / Cancelled: " + wayOut + "; " + wayOut
 	if got := shown(t, s.env, s.ann, s.id); got != want {
 		t.Errorf("Ann reads %s, want %s", got, want)
+	}
+}
+
+// The same mail in several requests at once: each read the booking before the
+// others marked its item.
+func TestIngestBooking_ACancellationSentTwiceAtOnceMarksOnce(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	connection := flightMail("PNR1", "Trip", readLegs("M1 YOW-YYZ 13T08:00>13T09:00, M3 YYZ-CUN 13T10:00>13T14:00"), true)
+	for range 10 {
+		tripID := newTrip(t, env, user)
+		pasteBooking(t, env, user, tripID, connection)
+		if _, err := env.Pool.Exec(context.Background(), `UPDATE itinerary_items SET title = 'Fly out!' WHERE trip_id = $1`, tripID); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				h := bookingHandler(env, cancellation("M3 YYZ-CUN 13T10:00>13T14:00", `["M3"]`))
+				_, _ = h.IngestBooking(auth.ContextWithUserID(context.Background(), user), connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: "x"}))
+			})
+		}
+		wg.Wait()
+		if got, want := shown(t, env, user, tripID), "Part cancelled: Flight YOW → CUN (M1, M3) / Part cancelled: Fly out!"; got != want {
+			t.Fatalf("got %s, want %s", got, want)
+		}
 	}
 }

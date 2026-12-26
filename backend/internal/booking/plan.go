@@ -225,8 +225,9 @@ func (w planBefore) marked(part int) string {
 // from before an edit, with mark on it for was, the one its part had. ok is
 // false where it stays as it is: a mark the traveler wrote is theirs.
 func remarked(title, was, mark string) (string, bool) {
-	plain := strings.TrimPrefix(title, was)
-	if mark == was || Cancelled(dbgen.Booking{Title: plain}) {
+	// Another request may have marked it since the part was read.
+	plain := strings.TrimPrefix(strings.TrimPrefix(title, was), partCancelledMark)
+	if mark == was || title == mark+plain || Cancelled(dbgen.Booking{Title: plain}) {
 		return "", false
 	}
 	return mark + plain, true

@@ -90,6 +90,17 @@ func cancelsCopy(made, was dbgen.Booking) bool {
 	return !slices.ContainsFunc(legs, func(l FlightLeg) bool { return LegCancelled(was, l) && !LegCancelled(made, l) })
 }
 
+// takesBack reports whether a booking an itinerary was merged into still has the
+// flights that another person's says are cancelled. issued is when it was.
+func takesBack(now, shown dbgen.Booking, issued time.Time) bool {
+	off := cancelledFlights(shown)
+	return now.Type == "flight" && len(off) > 0 && len(cancelledFlights(now)) == 0 && !shown.EditedByPerson &&
+		sameThing(now, shown) && sameWhen(now, shown) &&
+		!slices.ContainsFunc(off, func(c cancelledFlight) bool {
+			return c.IssuedAt.IsZero() || !issued.After(c.IssuedAt)
+		})
+}
+
 // cancelledBefore reports whether the cancellation a booking was made from is
 // certainly older than another's latest mail.
 func cancelledBefore(made, was dbgen.Booking) bool {
@@ -153,6 +164,9 @@ type bookingChange struct {
 	was     *dbgen.Booking
 	// imported is set for a booking just made from a mail.
 	imported bool
+	// itinerary is when the itinerary that was merged into it was issued, at the
+	// earliest: one that changed nothing leaves the booking's own date.
+	itinerary time.Time
 	// moved and replaced are planBefore's, of a mail merged into it.
 	moved    []int
 	replaced bool
@@ -206,10 +220,15 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 	}
 
 	now, there := byID[c.booking]
-	if was, had := before[c.booking]; there && had && says(was, now) {
+	if of, isCopy := copies[now.ID]; there && isCopy && takesBack(now, byID[of.shown], c.itinerary) {
+		for _, b := range group(of.shown) {
+			copies[b.ID] = copyOf{now.ID, true}
+		}
+		delete(copies, now.ID)
+	} else if was, had := before[c.booking]; there && had && says(was, now) {
 		// A person's edit, or a code given to one, may tell two apart, and so may
 		// a cancellation where no code says that they are one ticket.
-		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || sameCancelled(was, now))
+		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || now.Type != "flight" || sameCancelled(was, now))
 		if of, isCopy := copies[now.ID]; isCopy {
 			shown := byID[of.shown]
 			switch {

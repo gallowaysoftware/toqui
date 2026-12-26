@@ -230,11 +230,7 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 // cancelsUnnamed is flights with those a mail cancels of a booking whose own
 // are still to come.
 func (p ParsedBooking) cancelsUnnamed(flights []cancelledFlight, issued time.Time) []cancelledFlight {
-	numbers := p.CancelledFlights
-	if len(numbers) == 0 && Cancelled(dbgen.Booking{Title: p.Title}) {
-		numbers = flightList{allFlights}
-	}
-	for _, n := range numbers {
+	for _, n := range p.CancelledFlights {
 		c := cancelledFlight{FlightNumber: n, IssuedAt: issued}
 		if strings.EqualFold(n, allFlights) {
 			c = cancelledFlight{All: true, IssuedAt: issued}
@@ -270,6 +266,11 @@ func (p ParsedBooking) cancelledOf(booked, mailed []FlightLeg) []*string {
 			// Of flights that are booked, not of others under one code.
 			if len(numbered) == 0 || slices.ContainsFunc(numbered, func(m FlightLeg) bool { return len(flightsAt(m, booked)) > 0 || soldAsAnother(m, booked) }) {
 				add(everything, "")
+				for _, m := range numbered {
+					if at := flightsAt(m, booked); len(at) == 1 {
+						add(at, m.FlightNumber)
+					}
+				}
 			}
 			continue
 		}
@@ -296,10 +297,11 @@ func (p ParsedBooking) cancelledOf(booked, mailed []FlightLeg) []*string {
 }
 
 // flightsAt finds the booked flights that one of a mail is: one, or those of a
-// connection it sums up; none where a number without a date is on two dates.
+// connection it sums up; none where a number without a date is in two journeys.
 func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
-	first := 0
-	for _, j := range FlightJourneys(booked) {
+	first, journey := 0, make([]int, 0, len(booked))
+	for n, j := range FlightJourneys(booked) {
+		journey = append(journey, slices.Repeat([]int{n}, len(j))...)
 		if len(j) > 1 && sumsUp(m, j) && !onOtherDate(m.DepartureTime, j[0].DepartureTime) &&
 			sameAirport(m.DepartureAirport, j[0].DepartureAirport) && sameAirport(m.ArrivalAirport, j[len(j)-1].ArrivalAirport) {
 			for i := range j {
@@ -318,7 +320,7 @@ func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
 		}
 	}
 	for _, i := range at {
-		if onOtherDate(booked[at[0]].DepartureTime, booked[i].DepartureTime) {
+		if journey[at[0]] != journey[i] && onOtherDate(booked[at[0]].DepartureTime, booked[i].DepartureTime) {
 			return nil
 		}
 	}
