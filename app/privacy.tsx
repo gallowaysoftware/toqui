@@ -117,7 +117,8 @@ export default function PrivacyScreen() {
         server's import mailbox — the content is processed to extract the
         booking details. Its text is kept with the booking, so that the
         assistant can answer your questions about it, until the booking is
-        deleted.
+        deleted. An email you forward also stays in the import mailbox for as
+        long as the server operator, or their email provider, keeps it there.
       </Text>
 
       <Text style={styles.subsectionTitle}>Usage and Device Information</Text>

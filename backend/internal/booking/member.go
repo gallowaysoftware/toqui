@@ -41,7 +41,7 @@ func ForMember(ctx context.Context, q memberQueries, readerID, tripID uuid.UUID)
 // sharedKeys are the fields of the details types but their notes. The parser's
 // answer is stored as it came, so it can have keys that none of them has.
 var sharedKeys = func() map[string]bool {
-	keys := map[string]bool{"trips": true, "check_in_time": true, "check_out_time": true}
+	keys := map[string]bool{"trips": true, "properties": true, "nights": true, "check_in_time": true, "check_out_time": true}
 	for _, d := range []any{
 		FlightDetails{}, FlightLeg{}, HotelDetails{}, CarRentalDetails{}, TrainDetails{}, TourDetails{}, TourStop{},
 		ActivityDetails{}, RestaurantDetails{}, FerryDetails{}, BusDetails{}, CruiseDetails{}, TransferDetails{}, TransferTrip{},

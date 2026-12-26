@@ -60,6 +60,10 @@ func TestMemberBookings_EveryoneOnTheTripSeesThemAll(t *testing.T) {
 	for userID, code := range mine {
 		e.bookWithMail(userID, code)
 	}
+	// One with no currency counts as dollars, beside those that say so.
+	if _, err := e.pool.Exec(context.Background(), `UPDATE bookings SET currency = CASE WHEN confirmation_code = 'OWNER1' THEN NULL ELSE 'USD' END`); err != nil {
+		t.Fatalf("set currencies: %v", err)
+	}
 	// Neither of these is on the trip, whatever a row of theirs says.
 	e.bookWithMail(e.stranger.ID, "STRANGER1")
 	e.bookWithMail(e.invited.ID, "INVITED1")

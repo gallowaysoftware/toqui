@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -968,17 +969,21 @@ func TestGetByID_NotFoundWrapped(t *testing.T) {
 func TestListByTrip_HoldsBackOtherPeoplesMails(t *testing.T) {
 	reader, other, tripID := uuid.New(), uuid.New(), uuid.New()
 	mail := pgtype.Text{String: "Visa ending 0000", Valid: true}
+	notes := []byte(`{"notes":"Visa ending 0000"}`)
 	q := &stubQueries{tb: t,
 		listBookingsForMemberFn: func(_ context.Context, arg dbgen.ListBookingsForMemberParams) ([]dbgen.Booking, error) {
 			if arg.ReaderID != reader || arg.TripID.Bytes != tripID || !arg.TripID.Valid {
 				t.Errorf("asked with %+v, want reader %s on trip %s", arg, reader, tripID)
 			}
-			return []dbgen.Booking{{UserID: reader, RawSource: mail}, {UserID: other, RawSource: mail}}, nil
+			return []dbgen.Booking{{UserID: reader, RawSource: mail, DetailsJson: notes}, {UserID: other, RawSource: mail, DetailsJson: notes}}, nil
 		},
 	}
 	got, err := newTestService(q, &stubAIProvider{tb: t}).ListByTrip(context.Background(), reader, tripID)
 	if err != nil || len(got) != 2 {
 		t.Fatalf("got %d bookings, err %v; want 2", len(got), err)
+	}
+	if !bytes.Equal(got[0].DetailsJson, notes) || string(got[1].DetailsJson) != "{}" {
+		t.Errorf("details: own %s, another's %s", got[0].DetailsJson, got[1].DetailsJson)
 	}
 	if got[0].RawSource != mail {
 		t.Error("the reader's own mail was held back")
