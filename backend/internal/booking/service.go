@@ -287,6 +287,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		// be older.
 		parsed.IssuedAt = ""
 	}
+	parsed.zoned(tripRow)
 	end := parsed.EndTime
 	timesFromLegs(parsed)
 	var trips []TransferTrip
@@ -1228,8 +1229,8 @@ Return a JSON object with these fields:
 - confirmation_code: the booking/confirmation number
 - provider: the company name (airline, hotel chain, ferry operator, bus company, etc.)
 - title: a brief description of what is booked, not of the mail and without its confirmation code, but starting with "Cancelled: " if the text says that the booking is cancelled
-- start_time: ISO 8601 datetime if available. For flights, use the OUTBOUND departure time. For hotels, use check-in date+time. For tours/activities, use the start time. For ferries/buses, use departure time. ALWAYS populate this if any time info is present.
-- end_time: ISO 8601 datetime if available. For flights, use the OUTBOUND arrival time. For hotels, use check-out date+time. For tours, use the end time. For ferries/buses, use arrival time.
+- start_time: when it starts, ISO 8601 local time. Always give it when the text has a date for it, in any language, also when details has the same date: with the time of day where the text gives one ("2027-05-31T20:15"), else the date alone ("2027-05-31"). For flights, the OUTBOUND departure; for hotels and rentals, the check-in; for car rentals, the pickup; for restaurants, the reservation; for tours, activities, trains, ferries and buses, the start or departure.
+- end_time: when it ends, in the same way. For flights, use the OUTBOUND arrival time. For hotels, use check-out date+time. For tours, use the end time. For ferries/buses, use arrival time.
 - address: the location/address if available
 - departure_location: departure city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's departure.
 - arrival_location: arrival city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's arrival (the destination), NOT the return leg's arrival.
@@ -1240,7 +1241,7 @@ Return a JSON object with these fields:
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
 - cancelled_flights: only if the text says that a flight is cancelled, or that another takes its place: the numbers of the flights that no longer go, such as ["AC1373"], without those the text only lists or says still go, and without the new ones; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
-- timezone: IANA timezone identifier for the booking's local time (e.g. "America/New_York", "Europe/London", "Asia/Tokyo"). Infer from the location if not explicitly stated. If unknown, omit.
+- timezone: always given when the booking has a date or a place. The IANA timezone of the place it is at or starts from, such as "America/New_York", "Europe/Rome" or "America/Cancun": work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it.
 - details: a type-specific JSON object with the following schema based on type:
 
 flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","arrival_timezone":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","arrival_timezone":"","cabin":""}]}

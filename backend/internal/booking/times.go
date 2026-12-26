@@ -54,6 +54,19 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+// zoned gives a booking whose zone the parser left out its trip's, or else UTC:
+// its times would not be stored, and a stay with no dates is on no plan. On
+// either clock it has the hour and the date the mail says. The legs of a flight
+// have zones of their own, and so may a later mail about a transfer.
+func (p *ParsedBooking) zoned(tr dbgen.Trip) {
+	_, known := LoadZone(p.Timezone)
+	_, lost := parseBookingTime(p.StartTime, "UTC")
+	if _, err := parseInstant(p.StartTime); known || !lost || err == nil || p.Type == "flight" || p.Type == "transfer" {
+		return
+	}
+	p.Timezone = trip.Clock(tr, "").String()
+}
+
 // onlyDate reports whether s is a date with no time of day.
 func onlyDate(s string) bool {
 	_, ok := legTime(s)
@@ -126,8 +139,16 @@ var crossZoneTypes = map[string]bool{
 }
 
 // endTimezone is the zone an offset-less end_time is read in: none for
-// transport that can cross zones, which keeps such an end_time unset.
+// transport that can cross zones, which keeps such an end_time unset. A car
+// brought back to where it was picked up has crossed none.
 func endTimezone(parsed *ParsedBooking) string {
+	if parsed.Type == "car_rental" {
+		var car CarRentalDetails
+		_ = json.Unmarshal(parsed.Details, &car)
+		if car.PickupLocation != "" && strings.EqualFold(strings.TrimSpace(car.PickupLocation), strings.TrimSpace(car.DropoffLocation)) {
+			return parsed.Timezone
+		}
+	}
 	if crossZoneTypes[parsed.Type] {
 		return ""
 	}
