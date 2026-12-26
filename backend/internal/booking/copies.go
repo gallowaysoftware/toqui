@@ -16,7 +16,7 @@ import (
 // sameReservation reports whether the bookings of two people are of one
 // reservation and say the same of it.
 func sameReservation(a, b dbgen.Booking) bool {
-	return a.UserID != b.UserID && sameThing(a, b) && cancelled(a) == cancelled(b) && sameWhen(a, b)
+	return a.UserID != b.UserID && sameThing(a, b) && sameCancelled(a, b) && sameWhen(a, b)
 }
 
 // sameThing is oneReservation that compares the names too where the code and
@@ -29,13 +29,6 @@ func sameThing(a, b dbgen.Booking) bool {
 		return true
 	}
 	return (a.Type != "other" && hasHour(a) && hasHour(b)) || sameTitle(a, b)
-}
-
-// cancelled reads the only mark of it a booking has, which the parser is told
-// to start its title with.
-func cancelled(b dbgen.Booking) bool {
-	title := strings.ToLower(strings.TrimSpace(b.Title))
-	return strings.HasPrefix(title, "cancelled:") || strings.HasPrefix(title, "canceled:")
 }
 
 // sameWhen reports whether two bookings are for the same times and, if
@@ -266,10 +259,10 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 }
 
 // says reports whether a booking says anything else than it did that every
-// copy has to: its code, its flights and times, and whether it is cancelled.
+// copy has to: its code, its flights and times, and what of it is cancelled.
 // The rest is worded anew by each mail, but a person may make it another thing.
 func says(was, now dbgen.Booking) bool {
-	return (now.EditedByPerson && !sameThing(was, now)) || codeOf(was) != codeOf(now) || cancelled(was) != cancelled(now) || !sameWhen(was, now)
+	return (now.EditedByPerson && !sameThing(was, now)) || codeOf(was) != codeOf(now) || !sameCancelled(was, now) || !sameWhen(was, now)
 }
 
 // settleCopies marks the copies among a trip's bookings after a change to

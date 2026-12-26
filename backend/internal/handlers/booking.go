@@ -423,7 +423,7 @@ var bookingSourceMap = map[string]toquiv1.BookingSource{
 func bookingToProto(b *dbgen.Booking) *toquiv1.Booking {
 	proto := &toquiv1.Booking{
 		Id:        b.ID.String(),
-		Title:     b.Title,
+		Title:     booking.ShownTitle(*b),
 		Type:      bookingTypeMap[b.Type],
 		Source:    bookingSourceMap[b.Source],
 		CreatedAt: timestamppb.New(b.CreatedAt),

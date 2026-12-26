@@ -139,9 +139,9 @@ func JourneyTitle(j []FlightLeg) string {
 }
 
 // IsJourneyTitle reports whether JourneyTitle gave a journey its title, now or
-// when it still left the codes in.
+// when it still left the codes in, and whether or not it is cancelled.
 func IsJourneyTitle(title string, j []FlightLeg) bool {
-	return withoutAirportCodes(title) == JourneyTitle(j)
+	return withoutAirportCodes(withoutMark(title)) == JourneyTitle(j)
 }
 
 func routeTitle(from, to string, legs []FlightLeg) string {

@@ -41,6 +41,7 @@ type bookingQueries interface {
 	CreateBookingForOwnerOrEditor(ctx context.Context, arg dbgen.CreateBookingForOwnerOrEditorParams) (dbgen.Booking, error)
 	UpdateBooking(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
 	ListBookingsByTrip(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
+	SetBookingCancelled(ctx context.Context, arg dbgen.SetBookingCancelledParams) (dbgen.Booking, error)
 	memberQueries
 	ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype.UUID) ([]string, error)
 	GetBookingByID(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error)
@@ -124,6 +125,7 @@ type ParsedBooking struct {
 	Details           json.RawMessage `json:"details"`
 	MailKind          string          `json:"mail_kind"`
 	IssuedAt          string          `json:"issued_at"`
+	CancelledFlights  flightList      `json:"cancelled_flights"`
 }
 
 // mailItinerary is the MailKind of a confirmation or an itinerary, and
@@ -305,6 +307,8 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	if err != nil {
 		return nil, err
 	}
+	// The booking is written by now, so it goes on its plan whatever comes of this.
+	cancelErr := s.cancel(ctx, userID, parsed, result)
 	if b := result.Booking; b.TripID.Valid {
 		// Best-effort, as the booking is already written. A failure leaves
 		// a new booking off the plan and the trip's dates as they were.
@@ -325,6 +329,9 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		if err != nil {
 			slog.WarnContext(ctx, "put booking on its trip failed", "user_id", userID, "booking_id", b.ID, "trip_id", uuid.UUID(b.TripID.Bytes), "error", err)
 		}
+	}
+	if cancelErr != nil {
+		return nil, cancelErr
 	}
 	s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
 	return result, nil
@@ -742,7 +749,7 @@ func (s *Service) attachPostIngestAnalysis(ctx context.Context, userID uuid.UUID
 		return
 	}
 
-	bookings = slices.DeleteFunc(bookings, unnamedFlight)
+	bookings = slices.DeleteFunc(bookings, func(b dbgen.Booking) bool { return unnamedFlight(b) || Cancelled(b) })
 
 	conflicts := DetectConflicts(bookings)
 	if len(conflicts) > 0 {
@@ -963,7 +970,7 @@ func (s *Service) findFlight(ctx context.Context, userID uuid.UUID, tripUUID pgt
 		}
 		const week = 7 * 24 * time.Hour
 		leaves, dated := flightLeaves(b)
-		if d := leaves.Sub(start); names && hasStart && dated && d <= week && d >= -week && sameBrand(parsed, b) {
+		if d := leaves.Sub(start); names && hasStart && dated && d <= week && d >= -week && (sameBrand(parsed, b) || sameAirline(parsed, b)) {
 			near = append(near, b)
 		}
 	}
@@ -1121,13 +1128,32 @@ func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID
 // sameBrand reports whether nothing the two say of who they are booked with
 // makes them two bookings.
 func sameBrand(parsed *ParsedBooking, b dbgen.Booking) bool {
-	// Two confirmation codes that differ are two bookings, however alike
-	// their brand and dates (two hotels of one chain, two legs on one airline).
+	return !otherCode(parsed, b) && (parsed.Provider == "" || b.Provider.String == "" || providerSimilar(parsed.Provider, b.Provider.String))
+}
+
+// otherCode reports whether two confirmation codes differ: those are two
+// bookings, however alike their brand and dates (two hotels of one chain, two
+// legs on one airline).
+func otherCode(parsed *ParsedBooking, b dbgen.Booking) bool {
 	newCode, oldCode := strings.TrimSpace(parsed.ConfirmationCode), strings.TrimSpace(b.ConfirmationCode.String)
-	if newCode != "" && oldCode != "" && !strings.EqualFold(newCode, oldCode) {
+	return newCode != "" && oldCode != "" && !strings.EqualFold(newCode, oldCode)
+}
+
+// sameAirline is sameBrand for a flight by the airline in its numbers: a notice
+// that does not name the airline is given its code for a provider.
+func sameAirline(parsed *ParsedBooking, b dbgen.Booking) bool {
+	if otherCode(parsed, b) {
 		return false
 	}
-	return parsed.Provider == "" || b.Provider.String == "" || providerSimilar(parsed.Provider, b.Provider.String)
+	mailed, _, _ := flightAsLegs(parsed.Details, parsed.DepartureLocation, parsed.ArrivalLocation)
+	booked, _, _ := bookedLegs(b, time.UTC)
+	return slices.ContainsFunc(mailed, func(l FlightLeg) bool {
+		airline, _ := splitNumber(flightNumber(l))
+		return airline != "" && slices.ContainsFunc(booked, func(b FlightLeg) bool {
+			own, _ := splitNumber(flightNumber(b))
+			return own == airline
+		})
+	})
 }
 
 // providerSimilar reports whether two provider strings refer to the
@@ -1201,6 +1227,7 @@ Return a JSON object with these fields:
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
+- cancelled_flights: only for a "cancellation" of a flight: the numbers of the flights that are cancelled, such as ["AC1373"], without those the text only lists or says still go; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
 - timezone: IANA timezone identifier for the booking's local time (e.g. "America/New_York", "Europe/London", "Asia/Tokyo"). Infer from the location if not explicitly stated. If unknown, omit.
 - details: a type-specific JSON object with the following schema based on type:
@@ -1371,7 +1398,7 @@ type CostSummary struct {
 }
 
 // GetTripCostSummary adds up, by currency, the bookings ForMember gives the
-// reader. A price with no currency counts as dollars.
+// reader, but for the cancelled ones. A price with no currency counts as dollars.
 func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UUID) ([]CostSummary, error) {
 	bookings, err := ForMember(ctx, s.queries, userID, tripID)
 	if err != nil {
@@ -1379,7 +1406,7 @@ func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UU
 	}
 	summaries := []CostSummary{}
 	for _, b := range bookings {
-		if b.PriceCents.Int64 <= 0 {
+		if b.PriceCents.Int64 <= 0 || Cancelled(b) {
 			continue
 		}
 		currency := "USD"

@@ -293,6 +293,17 @@ UPDATE bookings SET
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND trip_id = sqlc.arg(trip_id)
 RETURNING *;
 
+-- name: SetBookingCancelled :one
+-- What a mail says is cancelled, on a person's edited booking too: it is no
+-- other wording of what they wrote, but news. updated_at = seen as in
+-- MergeBooking.
+UPDATE bookings SET
+  title             = sqlc.arg(title),
+  cancelled_flights = sqlc.arg(cancelled_flights),
+  updated_at        = NOW()
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND updated_at = sqlc.arg(seen)
+RETURNING *;
+
 -- name: DeleteBooking :execrows
 DELETE FROM bookings WHERE id = $1 AND user_id = $2;
 

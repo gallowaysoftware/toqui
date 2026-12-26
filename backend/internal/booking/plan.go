@@ -1,7 +1,6 @@
 package booking
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,7 +16,9 @@ import (
 )
 
 type planItem struct {
-	title      string
+	title string
+	// mark is what of title says that it is cancelled.
+	mark       string
 	start, end pgtype.Timestamptz
 	zone       pgtype.Text
 	// date is the calendar date the item is placed by; not Valid when the
@@ -31,18 +32,29 @@ type planItem struct {
 // outside the dates its own booking gives the trip.
 func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 	start, zone := bookingStart(b)
+	whole := ""
+	if Cancelled(b) {
+		whole = cancelledMark
+	}
 	first := planItem{
 		title: b.Title,
+		mark:  whole,
 		start: start,
 		end:   b.EndTime,
 		zone:  itemTimezone(start.Valid, zone),
 		date:  startDate(tr, b),
 	}
 	if trips := TransferTrips(b); trips != nil {
-		first.title = cmp.Or(trips[0].Title(), b.Title)
+		titled := func(t TransferTrip) string {
+			if title := t.Title(); title != "" {
+				return whole + title
+			}
+			return b.Title
+		}
+		first.title = titled(trips[0])
 		items := []planItem{first}
 		for _, t := range trips[1:] {
-			it := planItem{title: cmp.Or(t.Title(), b.Title)}
+			it := planItem{title: titled(t), mark: whole}
 			if hasTime(t.PickupTime) {
 				it.start = bookingTimestamptz(t.PickupTime, b.Timezone.String)
 				it.zone = itemTimezone(it.start.Valid, b.Timezone.String)
@@ -64,13 +76,22 @@ func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 	if len(later) > 0 && b.Title == flightTitle(FlightLegs(b)) {
 		first.title = flightTitle(FlightJourneys(FlightLegs(b))[0])
 	}
+	if b.Type == "flight" && !Cancelled(dbgen.Booking{Title: b.Title}) {
+		legs, _, _ := bookedLegs(b, time.UTC)
+		if len(later) > 0 {
+			legs = FlightJourneys(FlightLegs(b))[0]
+		}
+		first.mark = cancelMark(b, legs)
+		first.title = first.mark + first.title
+	}
 	items := []planItem{first}
 	for _, j := range later {
 		// A split needs a readable departure, so departs is always set here.
 		departs, _ := legTime(j[0].DepartureTime)
 		instant, hasInstant, _, _ := JourneyDeparture(j)
 		items = append(items, planItem{
-			title: JourneyTitle(j),
+			title: cancelMark(b, j) + JourneyTitle(j),
+			mark:  cancelMark(b, j),
 			start: pgtype.Timestamptz{Time: instant, Valid: hasInstant},
 			zone:  itemTimezone(hasInstant, j[0].DepartureTimezone),
 			date:  civilDate(departs),
@@ -184,6 +205,16 @@ func (w planBefore) titled(title string, part int) bool {
 	return false
 }
 
+// remarked is a title that is not the booking's to give, the traveler's own or
+// from before an edit, with mark on it. ok is false where it stays as it is.
+func remarked(b dbgen.Booking, title, mark string) (string, bool) {
+	plain := withoutMark(title)
+	if title == mark+plain || (mark == "" && b.Type != "flight") || (mark == cancelledMark && Cancelled(dbgen.Booking{Title: title})) {
+		return "", false
+	}
+	return mark + plain, true
+}
+
 // syncPlanItems brings the plan items that stand for a booking of userID's
 // into line with it, under the lock on the trip tr. The booking is read
 // again here: one written before the lock was taken may have been written
@@ -227,8 +258,13 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 	matched, unsure := matchItems(tr, b, items, linked, had.parts)
 	for part, id := range matched {
 		for _, item := range linked {
-			if item.ID == id && had.titled(item.Title.String, part) {
+			if item.ID != id {
+				continue
+			}
+			if had.titled(item.Title.String, part) {
 				titles[id] = pgtype.Text{String: items[part].title, Valid: true}
+			} else if title, ok := remarked(b, item.Title.String, items[part].mark); ok {
+				titles[id] = pgtype.Text{String: title, Valid: true}
 			}
 		}
 	}

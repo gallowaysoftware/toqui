@@ -931,7 +931,11 @@ func bookingLegs(b dbgen.Booking) string {
 		if arr := booking.LegClock(l.ArrivalTime); arr != "" {
 			part += " arrives " + arr
 		}
-		parts = append(parts, sanitizeForPrompt(part, 120))
+		part = sanitizeForPrompt(part, 120)
+		if booking.LegCancelled(b, l) {
+			part += " (cancelled)"
+		}
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
 }
@@ -1303,7 +1307,7 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	// Booking-aware planning: if there are accommodation bookings, suggest nearby activities
 	hasAccommodation := false
 	for _, b := range bookings {
-		if ofOther(b, reader) == 1 {
+		if ofOther(b, reader) == 1 || booking.Cancelled(b) {
 			continue
 		}
 		if strings.EqualFold(b.Type, "accommodation") || strings.EqualFold(b.Type, "hotel") || strings.EqualFold(b.Type, "lodging") {
