@@ -313,9 +313,6 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		// Best-effort, as the booking is already written. A failure leaves
 		// a new booking off the plan and the trip's dates as they were.
 		written := bookingChange{booking: b.ID, was: result.previous, imported: result.previous == nil, moved: result.merge.became, replaced: result.merge.replaced}
-		if parsed.MailKind == mailItinerary && result.previous != nil {
-			written.itinerary, _, _ = parsed.issued()
-		}
 		err := s.onTrip(ctx, b.TripID.Bytes, written, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
 			var had planBefore
 			if result.previous != nil {

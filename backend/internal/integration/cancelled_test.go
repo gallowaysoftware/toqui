@@ -132,6 +132,8 @@ func TestIngestBooking_ACancelledFlightSaysSo(t *testing.T) {
 			"Flight YOW → CUN (M8) / Flight YOW → CUN (M8)"},
 		{"one number past midnight", []string{issued(flightMail("PNR1", "Trip", readLegs("M1 YYZ-YOW 13T20:00>13T21:00, M1 YOW-CUN 14T01:00>14T05:00"), true), "2026-12-01T09:00:00Z"), cancellation("", `["M1"]`)},
 			"Cancelled: Flight YYZ → CUN (M1, M1) / Cancelled: Flight YYZ → CUN (M1, M1)"},
+		{"again after an itinerary that came late", []string{itinerary, cancellation(thereAndBack, `["all"]`),
+			strings.Replace(cancellation(thereAndBack, `["all"]`), "2026-12-18", "2026-12-22", 1), strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1)}, gone},
 		{"a number booked on two dates", []string{twice, cancellation("", `["M1"]`)}, wayOut + " / " + wayHome + "; " + wayOut + "; " + wayOut},
 		{"a connection given as one flight", []string{connection, cancellation("M1 YOW-CUN 13T08:00>13T14:00", `["M1"]`)}, "Cancelled: " + conn + " / Cancelled: " + conn},
 		{"all of it, under another airline's number", []string{oneWay, cancellation("X9 YOW-CUN 13T08:00>13T12:00", `["all"]`)}, "Cancelled: " + wayOut + " / Cancelled: " + wayOut},
@@ -355,25 +357,6 @@ func TestSharedReservation_ACancellationFromSomeoneWithoutACopy(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestSharedReservation_ALaterItineraryTakesACancellationBack(t *testing.T) {
-	itinerary := issued(flightMail("PNR1", "Trip", readLegs(thereAndBack), true), "2026-12-01T09:00:00Z")
-	for _, bensOwn := range []bool{false, true} {
-		s := newSharedTrip(t)
-		pasteBooking(t, s.env, s.ann, s.id, itinerary)
-		if bensOwn {
-			pasteBooking(t, s.env, s.ben, s.id, itinerary)
-		}
-		pasteBooking(t, s.env, s.ben, s.id, cancellation(thereAndBack, `["all"]`))
-		pasteBooking(t, s.env, s.ann, s.id, strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1))
-		want := thereAndBackTitle + " / " + wayHome + "; " + wayOut
-		for who, id := range map[string]uuid.UUID{"Ann": s.ann, "Ben": s.ben} {
-			if got := shown(t, s.env, id, s.id); got != want {
-				t.Errorf("Ben's own copy %v: %s reads %s, want %s", bensOwn, who, got, want)
-			}
-		}
 	}
 }
 

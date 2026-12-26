@@ -220,7 +220,16 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 	start, _ := parseBookingTime(p.StartTime, p.Timezone)
 	booked, _, _ := bookedLegs(b, start.Location())
 	for i, number := range p.cancelledOf(booked, mailed) {
-		if l := stored[i]; number != nil && !LegCancelled(b, l) {
+		l := stored[i]
+		if number == nil {
+			continue
+		}
+		if had := slices.IndexFunc(flights, func(c cancelledFlight) bool { return c.is(l) }); had >= 0 {
+			// An itinerary that came between the two is not news any more.
+			if issued.After(flights[had].IssuedAt) && !flights[had].IssuedAt.IsZero() {
+				flights[had].IssuedAt = issued
+			}
+		} else {
 			flights = append(flights, cancelledFlight{FlightNumber: cmp.Or(l.FlightNumber, *number), DepartureAirport: l.DepartureAirport, ArrivalAirport: l.ArrivalAirport, DepartureTime: l.DepartureTime, IssuedAt: issued})
 		}
 	}
@@ -297,11 +306,11 @@ func (p ParsedBooking) cancelledOf(booked, mailed []FlightLeg) []*string {
 }
 
 // flightsAt finds the booked flights that one of a mail is: one, or those of a
-// connection it sums up; none where a number without a date is in two journeys.
+// connection it sums up; none where a number without a date is on two dates, but
+// for a flight that goes on past midnight.
 func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
-	first, journey := 0, make([]int, 0, len(booked))
-	for n, j := range FlightJourneys(booked) {
-		journey = append(journey, slices.Repeat([]int{n}, len(j))...)
+	first := 0
+	for _, j := range FlightJourneys(booked) {
 		if len(j) > 1 && sumsUp(m, j) && !onOtherDate(m.DepartureTime, j[0].DepartureTime) &&
 			sameAirport(m.DepartureAirport, j[0].DepartureAirport) && sameAirport(m.ArrivalAirport, j[len(j)-1].ArrivalAirport) {
 			for i := range j {
@@ -319,8 +328,8 @@ func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
 			at = append(at, i)
 		}
 	}
-	for _, i := range at {
-		if journey[at[0]] != journey[i] && onOtherDate(booked[at[0]].DepartureTime, booked[i].DepartureTime) {
+	for k, i := range at {
+		if k > 0 && i != at[k-1]+1 && onOtherDate(booked[at[k-1]].DepartureTime, booked[i].DepartureTime) {
 			return nil
 		}
 	}
