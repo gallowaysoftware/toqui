@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,9 +54,11 @@ func (n *flightList) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// cancelledFlight is a booked flight that a mail said is cancelled, and when
-// that was issued, if it is known.
+// cancelledFlight is a booked flight that a mail said is cancelled, and the
+// latest that can have been issued, if it is known. With All it is whatever
+// flights a booking that names none turns out to have.
 type cancelledFlight struct {
+	All              bool      `json:"all,omitempty"`
 	FlightNumber     string    `json:"flight_number,omitempty"`
 	DepartureAirport string    `json:"departure_airport,omitempty"`
 	ArrivalAirport   string    `json:"arrival_airport,omitempty"`
@@ -67,6 +70,9 @@ type cancelledFlight struct {
 // where one of the two has none, on the same date. At another hour it still is.
 func (c cancelledFlight) is(l FlightLeg) bool {
 	was := FlightLeg{FlightNumber: c.FlightNumber}
+	if c.All {
+		return true
+	}
 	if onOtherDate(l.DepartureTime, c.DepartureTime) {
 		return false
 	}
@@ -75,6 +81,13 @@ func (c cancelledFlight) is(l FlightLeg) bool {
 	}
 	return c.DepartureAirport != "" && c.ArrivalAirport != "" &&
 		sameAirport(c.DepartureAirport, l.DepartureAirport) && sameAirport(c.ArrivalAirport, l.ArrivalAirport)
+}
+
+// equal is == but for the time zone an instant was written in.
+func (c cancelledFlight) equal(d cancelledFlight) bool {
+	same := c.IssuedAt.Equal(d.IssuedAt)
+	c.IssuedAt, d.IssuedAt = time.Time{}, time.Time{}
+	return same && c == d
 }
 
 func onOtherDate(a, b string) bool {
@@ -121,7 +134,11 @@ func ShownTitle(b dbgen.Booking) string {
 		return b.Title
 	}
 	legs, _, _ := bookedLegs(b, time.UTC)
-	return cancelMark(b, legs) + withoutMark(b.Title)
+	mark := cancelMark(b, legs)
+	if mark == "" && !bookingNamesFlight(b) {
+		return b.Title
+	}
+	return mark + withoutMark(b.Title)
 }
 
 func withoutMark(title string) string {
@@ -152,74 +169,168 @@ func sameCancelled(a, b dbgen.Booking) bool {
 
 // cancellations is what of a booking is cancelled now that a mail about it was
 // read: for a flight, the booked flights that are; for anything else, that it
-// is, in its title.
+// is, in its title. coded is set where the mail gave the booking its code.
 //
 // A mail certainly older than the latest one the booking was taken from cancels
 // nothing, as what is booked now came after it. An itinerary certainly issued
-// after a cancellation, which still has the flight, takes that back.
-func (p ParsedBooking) cancellations(b dbgen.Booking) (title string, flights []cancelledFlight) {
+// after a cancellation, which still has the flight, takes that back, and so does
+// one with a new code, a ticket bought since, unless it is certainly older.
+func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string, flights []cancelledFlight) {
 	title, flights = b.Title, cancelledFlights(b)
+	if b.Type != "flight" {
+		// Any other title is the merge's to give, unless the traveler wrote it.
+		if p.MailKind == mailCancellation && !p.issuedBefore(b) && b.EditedByPerson && TransferTrips(b) == nil &&
+			Cancelled(dbgen.Booking{Title: p.Title}) && !Cancelled(b) {
+			title = cancelledMark + b.Title
+		}
+		return title, flights
+	}
+	from, to, dated := p.issued()
 	mailed, _, _ := flightAsLegs(p.Details, p.DepartureLocation, p.ArrivalLocation)
 	mailed[0].DepartureTime = strings.TrimSpace(mailed[0].DepartureTime)
 	if mailed[0].DepartureTime == "" {
 		mailed[0].DepartureTime = p.StartTime
 	}
-	if p.MailKind != mailCancellation {
-		if from, _, ok := p.issued(); ok && p.MailKind == mailItinerary && b.Type == "flight" && p.Type == "flight" {
-			flights = slices.DeleteFunc(flights, func(c cancelledFlight) bool {
-				return !c.IssuedAt.IsZero() && from.After(c.IssuedAt) &&
-					slices.ContainsFunc(mailed, func(l FlightLeg) bool { return hasTime(l.DepartureTime) && c.is(l) })
-			})
+	if p.MailKind == mailItinerary && p.Type == "flight" {
+		flights = slices.DeleteFunc(flights, func(c cancelledFlight) bool {
+			later := dated && !c.IssuedAt.IsZero() && from.After(c.IssuedAt)
+			rebooked := coded && (!dated || c.IssuedAt.IsZero() || !to.Before(c.IssuedAt))
+			return (later || rebooked) && slices.ContainsFunc(mailed, func(l FlightLeg) bool { return hasTime(l.DepartureTime) && c.is(l) })
+		})
+	}
+	named := bookingNamesFlight(b)
+	stored, _, _ := bookedLegs(b, time.UTC)
+	if i := slices.IndexFunc(flights, func(c cancelledFlight) bool { return c.All }); i >= 0 && named {
+		all := flights[i]
+		flights = nil
+		for _, l := range stored {
+			flights = append(flights, cancelledFlight{FlightNumber: l.FlightNumber, DepartureAirport: l.DepartureAirport, ArrivalAirport: l.ArrivalAirport, DepartureTime: l.DepartureTime, IssuedAt: all.IssuedAt})
 		}
+	}
+	if p.MailKind != mailCancellation || p.Type != "flight" || p.issuedBefore(b) {
 		return title, flights
 	}
-	if p.issuedBefore(b) {
-		return title, flights
+	issued := time.Time{}
+	if dated {
+		issued = to.UTC()
 	}
-	if b.Type != "flight" {
-		// Any other title is the merge's to give, unless the traveler wrote it.
-		if b.EditedByPerson && TransferTrips(b) == nil && Cancelled(dbgen.Booking{Title: p.Title}) && !Cancelled(b) {
-			title = cancelledMark + b.Title
-		}
-		return title, flights
+	if !named {
+		return title, p.cancelsUnnamed(flights, issued)
 	}
-	if p.Type != "flight" || !bookingNamesFlight(b) {
-		return title, flights
-	}
-	booked, _, _ := bookedLegs(b, time.UTC)
-	issued, _, _ := p.issued()
-	for _, l := range booked {
-		if p.cancels(l, booked, mailed) && !LegCancelled(b, l) {
-			flights = append(flights, cancelledFlight{l.FlightNumber, l.DepartureAirport, l.ArrivalAirport, l.DepartureTime, issued})
+	start, _ := parseBookingTime(p.StartTime, p.Timezone)
+	booked, _, _ := bookedLegs(b, start.Location())
+	for i, number := range p.cancelledOf(booked, mailed) {
+		if l := stored[i]; number != nil && !LegCancelled(b, l) {
+			flights = append(flights, cancelledFlight{FlightNumber: cmp.Or(l.FlightNumber, *number), DepartureAirport: l.DepartureAirport, ArrivalAirport: l.ArrivalAirport, DepartureTime: l.DepartureTime, IssuedAt: issued})
 		}
 	}
 	return title, flights
 }
 
-// cancels reports whether a cancellation is of a booked flight. mailed are the
-// flights it lists, which may be ones that still go: without word of which are
-// cancelled it is only certain where there is one.
-func (p ParsedBooking) cancels(l FlightLeg, booked, mailed []FlightLeg) bool {
-	on := func(m FlightLeg) bool {
-		return cancelledFlight{FlightNumber: m.FlightNumber, DepartureAirport: m.DepartureAirport, ArrivalAirport: m.ArrivalAirport, DepartureTime: m.DepartureTime}.is(l)
+// cancelsUnnamed is flights with those a mail cancels of a booking whose own
+// are still to come.
+func (p ParsedBooking) cancelsUnnamed(flights []cancelledFlight, issued time.Time) []cancelledFlight {
+	numbers := p.CancelledFlights
+	if len(numbers) == 0 && Cancelled(dbgen.Booking{Title: p.Title}) {
+		numbers = flightList{allFlights}
+	}
+	for _, n := range numbers {
+		c := cancelledFlight{FlightNumber: n, IssuedAt: issued}
+		if strings.EqualFold(n, allFlights) {
+			c = cancelledFlight{All: true, IssuedAt: issued}
+		}
+		if !slices.ContainsFunc(flights, func(had cancelledFlight) bool { return had.All || had.FlightNumber == c.FlightNumber }) {
+			flights = append(flights, c)
+		}
+	}
+	return flights
+}
+
+// cancelledOf says for each booked flight whether a cancellation is of it: nil,
+// or the number the mail has for it, "" if none. mailed are the flights it
+// lists, which may be ones that still go: without word of which are cancelled
+// it is only certain where there is one.
+func (p ParsedBooking) cancelledOf(booked, mailed []FlightLeg) []*string {
+	off := make([]*string, len(booked))
+	add := func(at []int, number string) {
+		if len(at) > 1 {
+			number = ""
+		}
+		for _, i := range at {
+			off[i] = &number
+		}
+	}
+	everything := make([]int, len(booked))
+	for i := range everything {
+		everything[i] = i
 	}
 	numbered := slices.DeleteFunc(slices.Clone(mailed), func(m FlightLeg) bool { return flightNumber(m) == "" })
 	for _, said := range p.CancelledFlights {
 		if strings.EqualFold(said, allFlights) {
 			// Of flights that are booked, not of others under one code.
-			return len(numbered) == 0 || slices.ContainsFunc(numbered, func(m FlightLeg) bool {
-				return slices.ContainsFunc(booked, func(b FlightLeg) bool { return sameNumber(m, b) && !onOtherDate(m.DepartureTime, b.DepartureTime) })
-			})
+			if len(numbered) == 0 || slices.ContainsFunc(numbered, func(m FlightLeg) bool { return len(flightsAt(m, booked)) > 0 || soldAsAnother(m, booked) }) {
+				add(everything, "")
+			}
+			continue
 		}
 		m := FlightLeg{FlightNumber: said}
-		if i := slices.IndexFunc(numbered, func(leg FlightLeg) bool { return sameNumber(leg, m) }); i >= 0 {
-			m = numbered[i]
+		var listed []FlightLeg
+		for _, leg := range numbered {
+			if sameNumber(leg, m) {
+				listed = append(listed, leg)
+			}
 		}
-		if on(m) {
-			return true
+		if len(listed) == 1 {
+			m = listed[0]
+		}
+		add(flightsAt(m, booked), m.FlightNumber)
+	}
+	if len(p.CancelledFlights) == 0 && len(mailed) == 1 {
+		if len(booked) == 1 && !mailed[0].names() {
+			add(everything, "")
+		} else {
+			add(flightsAt(mailed[0], booked), mailed[0].FlightNumber)
 		}
 	}
-	return len(p.CancelledFlights) == 0 && len(mailed) == 1 && (on(mailed[0]) || (len(booked) == 1 && !mailed[0].names()))
+	return off
+}
+
+// flightsAt finds the booked flights that one of a mail is: one, or those of a
+// connection it sums up; none where a number without a date is on two dates.
+func flightsAt(m FlightLeg, booked []FlightLeg) (at []int) {
+	first := 0
+	for _, j := range FlightJourneys(booked) {
+		if len(j) > 1 && sumsUp(m, j) && !onOtherDate(m.DepartureTime, j[0].DepartureTime) &&
+			sameAirport(m.DepartureAirport, j[0].DepartureAirport) && sameAirport(m.ArrivalAirport, j[len(j)-1].ArrivalAirport) {
+			for i := range j {
+				at = append(at, first+i)
+			}
+		}
+		first += len(j)
+	}
+	if len(at) > 0 {
+		return at
+	}
+	c := cancelledFlight{FlightNumber: m.FlightNumber, DepartureAirport: m.DepartureAirport, ArrivalAirport: m.ArrivalAirport, DepartureTime: m.DepartureTime}
+	for i, l := range booked {
+		if c.is(l) {
+			at = append(at, i)
+		}
+	}
+	for _, i := range at {
+		if onOtherDate(booked[at[0]].DepartureTime, booked[i].DepartureTime) {
+			return nil
+		}
+	}
+	return at
+}
+
+// soldAsAnother reports whether a flight is a booked one under another
+// airline's number: the same way, to the minute.
+func soldAsAnother(m FlightLeg, booked []FlightLeg) bool {
+	return slices.ContainsFunc(booked, func(l FlightLeg) bool {
+		return hasTime(m.DepartureTime) && sameDeparture(m, l) && sameAirport(m.DepartureAirport, l.DepartureAirport) && sameAirport(m.ArrivalAirport, l.ArrivalAirport)
+	})
 }
 
 // cancel writes to the booking a mail is about what the mail says is cancelled.
@@ -227,8 +338,9 @@ func (p ParsedBooking) cancels(l FlightLeg, booked, mailed []FlightLeg) bool {
 func (s *Service) cancel(ctx context.Context, userID uuid.UUID, parsed *ParsedBooking, result *IngestResult) error {
 	for try := 1; ; try++ {
 		b := *result.Booking
-		title, flights := parsed.cancellations(b)
-		if title == b.Title && slices.Equal(flights, cancelledFlights(b)) {
+		coded := result.previous != nil && codeOf(*result.previous) == "" && codeOf(b) != ""
+		title, flights := parsed.cancellations(b, coded)
+		if title == b.Title && slices.EqualFunc(flights, cancelledFlights(b), cancelledFlight.equal) {
 			return nil
 		}
 		if flights == nil {

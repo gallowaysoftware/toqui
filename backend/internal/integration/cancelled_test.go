@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +67,9 @@ func TestIngestBooking_ACancelledFlightSaysSo(t *testing.T) {
 	connection := issued(flightMail("PNR1", "Trip", readLegs("M1 YOW-YYZ 13T08:00>13T09:00, M3 YYZ-CUN 13T10:00>13T14:00"), true), "2026-12-01T09:00:00Z")
 	maple := strings.NewReplacer("M1", "MA1", "M3", "MA3").Replace(connection)
 	maple = strings.Replace(maple, `"provider":"MA"`, `"provider":"Maple Air"`, 1)
+	sameDay := strings.Replace(itinerary, "2026-12-01T09", "2026-12-18T09", 1)
+	unnumbered := strings.ReplaceAll(oneWay, `"flight_number":"M1"`, `"flight_number":""`)
+	twice := issued(flightMail("PNR1", "Trip", readLegs("M1 YOW-CUN 13T08:00>13T12:00, M2 CUN-YOW 15T12:00>15T17:00, M1 YOW-CUN 17T08:00>17T12:00"), true), "2026-12-01T09:00:00Z")
 	swapped := issued(flightNotice("PNR1", "Schedule change", readLegs("M4 YYZ-CUN 13T11:30>13T15:05"), false), "2026-12-18T16:30:00Z")
 	const (
 		goes    = thereAndBackTitle + " / " + wayHome + "; " + wayOut
@@ -100,12 +104,29 @@ func TestIngestBooking_ACancelledFlightSaysSo(t *testing.T) {
 		{"a flight with no legs listed", []string{oneWay, cancellation("", `["all"]`)}, "Cancelled: " + wayOut + " / Cancelled: " + wayOut},
 		{"one flight, by code alone", []string{oneWay, cancellation("", "")}, "Cancelled: " + wayOut + " / Cancelled: " + wayOut},
 		{"a flight of a connection for another", []string{connection, swapped}, "Flight YOW → CUN (M1, M4) / Flight YOW → CUN (M1, M4)"},
-		{"and with no code", []string{connection, strings.Replace(swapped, `"PNR1"`, `""`, 1)}, "Flight YOW → CUN (M1, M4) / Flight YOW → CUN (M1, M4)"},
-		{"and with the airline's code for its name", []string{maple, strings.NewReplacer(`"PNR1"`, `""`, "M4", "MA4").Replace(swapped)},
+		{"and with no code, the old one named", []string{connection, replacing("M3", strings.Replace(swapped, `"PNR1"`, `""`, 1))}, "Flight YOW → CUN (M1, M4) / Flight YOW → CUN (M1, M4)"},
+		{"a boarding pass with no code for another's flight", []string{connection, strings.Replace(swapped, `"PNR1"`, `""`, 1)},
+			conn + "; Flight YYZ → CUN (M4) / " + conn + "; Flight YYZ → CUN (M4)"},
+		{"and with the airline's code for its name", []string{maple, replacing("MA3", strings.NewReplacer(`"PNR1"`, `""`, "M4", "MA4").Replace(swapped))},
 			"Flight YOW → CUN (MA1, MA4) / Flight YOW → CUN (MA1, MA4)"},
 		{"another's flight, under another code", []string{connection, strings.Replace(swapped, `"PNR1"`, `"PNR2"`, 1)},
 			conn + "; Flight YYZ → CUN (M4) / " + conn + "; Flight YYZ → CUN (M4)"},
 		{"half a connection", []string{connection, cancellation("M3 YYZ-CUN 13T10:00>13T14:00", `["M3"]`)}, "Part cancelled: " + conn + " / Part cancelled: " + conn},
+		{"by a mail with only its date, then that day's itinerary", []string{sameDay, onlyDay(cancellation(thereAndBack, `["M1"]`)), sameDay}, outGone},
+		{"by a mail with only its date, ahead of that day's itinerary", []string{onlyDay(cancellation(thereAndBack, `["M1"]`)), sameDay}, outGone},
+		{"with no number, then another flight", []string{unnumbered, cancellation("M1 YOW-CUN 13T08:00>13T12:00", `["M1"]`),
+			issued(flightNotice("PNR1", "Schedule change", readLegs("M8 YOW-CUN 13T15:00>13T19:00"), false), "2026-12-20T09:00:00Z")},
+			"Flight YOW → CUN (M8) / Flight YOW → CUN (M8)"},
+		{"then booked again under a code", []string{undated(oneWay, ""), undated(cancellation("M1 YOW-CUN 13T08:00>13T12:00", `["M1"]`), ""), undated(oneWay, "PNR2")}, wayOut + " / " + wayOut},
+		{"before the itinerary, no flight named", []string{cancellation("", `["all"]`), itinerary}, gone},
+		{"before the itinerary, by number alone", []string{cancellation("", `["M1"]`), itinerary}, outGone},
+		{"before an itinerary issued later, no flight named", []string{cancellation("", `["all"]`), strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1)}, goes},
+		{"no flight named, and no itinerary", []string{strings.Replace(cancellation("", `["all"]`), "Your booking", "Cancelled: your booking", 1)}, "Cancelled: your booking / "},
+		{"a number booked on two dates", []string{twice, cancellation("", `["M1"]`)}, wayOut + " / " + wayHome + "; " + wayOut + "; " + wayOut},
+		{"a connection given as one flight", []string{connection, cancellation("M1 YOW-CUN 13T08:00>13T14:00", `["M1"]`)}, "Cancelled: " + conn + " / Cancelled: " + conn},
+		{"all of it, under another airline's number", []string{oneWay, cancellation("X9 YOW-CUN 13T08:00>13T12:00", `["all"]`)}, "Cancelled: " + wayOut + " / Cancelled: " + wayOut},
+		{"two flights of one airline days apart", []string{strings.Replace(undated(oneWay, ""), `"provider":"MA"`, `"provider":"Expedia"`, 1),
+			flightMail("PNR2", "Trip", readLegs("M5 YOW-CUN 17T08:00>17T12:00"), false)}, wayOut + "; Flight YOW → CUN (M5) / " + wayOut + "; Flight YOW → CUN (M5)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tripID := newTrip(t, env, user)
@@ -116,6 +137,86 @@ func TestIngestBooking_ACancelledFlightSaysSo(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// replacing is a notice that says which flight no longer goes.
+func replacing(number, mail string) string {
+	return strings.Replace(mail, "{", `{"cancelled_flights":["`+number+`"],`, 1)
+}
+
+func onlyDay(mail string) string {
+	return strings.Replace(mail, "2026-12-18T16:30:00Z", "2026-12-18", 1)
+}
+
+// undated is a mail of PNR1 with no issue date and another code.
+func undated(mail, code string) string {
+	mail = regexp.MustCompile(`"issued_at":"[^"]*",?`).ReplaceAllString(mail, "")
+	return strings.Replace(mail, `"PNR1"`, `"`+code+`"`, 1)
+}
+
+// The mark goes with the news it stands for, and a mark the traveler wrote stays.
+func TestIngestBooking_WhatIsNoLongerCancelledLosesItsMark(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	svc := booking.NewService(env.Pool, nil)
+	room := stay("H1", "Noma", "2027-03-13", "2027-03-15")
+	off := strings.Replace(stay("H1", "Cancelled: Noma", "2027-03-13", "2027-03-15"), "{", `{"mail_kind":"cancellation",`, 1)
+	itinerary := flightMail("PNR1", "Trip", readLegs(thereAndBack), true)
+	edit := func(title string) func(t *testing.T, tripID uuid.UUID) {
+		return func(t *testing.T, tripID uuid.UUID) {
+			var id uuid.UUID
+			if err := env.Pool.QueryRow(context.Background(), "SELECT id FROM bookings WHERE trip_id = $1", tripID).Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := svc.Update(context.Background(), user, id, dbgen.UpdateBookingParams{Title: title}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	mail := func(m string) func(t *testing.T, tripID uuid.UUID) {
+		return func(t *testing.T, tripID uuid.UUID) { pasteBooking(t, env, user, tripID, m) }
+	}
+	rename := func(t *testing.T, tripID uuid.UUID) {
+		if _, err := env.Pool.Exec(context.Background(), `UPDATE itinerary_items SET title = 'Cancelled: we take the train' WHERE trip_id = $1 AND booking_part = 1`, tripID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		steps []func(*testing.T, uuid.UUID)
+		want  string
+	}{
+		{"a hotel booked again", []func(*testing.T, uuid.UUID){mail(room), mail(off), mail(room)}, "Noma / Noma"},
+		{"a hotel the traveler says goes", []func(*testing.T, uuid.UUID){mail(room), mail(off), edit("Noma")}, "Noma / Noma"},
+		{"the traveler's own mark", []func(*testing.T, uuid.UUID){mail(itinerary), rename, mail(itinerary)}, thereAndBackTitle + " / Cancelled: we take the train; " + wayOut},
+		{"a title sent back as it was read", []func(*testing.T, uuid.UUID){mail(itinerary), mail(cancellation(thereAndBack, `["M1"]`)), edit("Part cancelled: " + thereAndBackTitle)},
+			"Part cancelled: " + thereAndBackTitle + " / Cancelled: " + wayOut + "; " + wayHome},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tripID := newTrip(t, env, user)
+			for _, step := range tc.steps {
+				step(t, tripID)
+			}
+			if got := shown(t, env, user, tripID); got != tc.want {
+				t.Errorf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// An offset that is not a whole hour is read back in another *time.Location.
+func TestIngestBooking_ACancellationSentAgainIsNoNews(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	tripID := newTrip(t, env, user)
+	mail := strings.Replace(cancellation(thereAndBack, `["M1"]`), "16:30:00Z", "16:30:00+05:30", 1)
+	pasteBooking(t, env, user, tripID, flightMail("PNR1", "Trip", readLegs(thereAndBack), true))
+	pasteBooking(t, env, user, tripID, mail)
+	if res := pasteBooking(t, env, user, tripID, mail); res.WasUpdated {
+		t.Error("the same cancellation changed the booking again")
 	}
 }
 
@@ -220,5 +321,43 @@ func TestSharedReservation_ACancelledFlightReachesEveryone(t *testing.T) {
 	pasteBooking(t, s.env, s.ann, s.id, cancellation(thereAndBack, `["M1"]`))
 	if got := len(s.reads(s.ann)); got != 1 {
 		t.Errorf("Ann reads %d bookings after forwarding the same", got)
+	}
+}
+
+// A member who has only the cancellation has news of a reservation that another
+// member's booking shows.
+func TestSharedReservation_ACancellationFromSomeoneWithoutACopy(t *testing.T) {
+	itinerary := issued(flightMail("PNR1", "Trip", readLegs(thereAndBack), true), "2026-12-01T09:00:00Z")
+	gone := "Cancelled: " + thereAndBackTitle + " / Cancelled: " + wayHome + "; Cancelled: " + wayOut
+	goes := thereAndBackTitle + " / " + wayHome + "; " + wayOut
+	for _, tc := range []struct{ name, itinerary, cancel, want string }{
+		{"issued later", itinerary, cancellation(thereAndBack, `["all"]`), gone},
+		{"issued that day", strings.Replace(itinerary, "2026-12-01", "2026-12-18", 1), onlyDay(cancellation(thereAndBack, `["all"]`)), gone},
+		{"issued before", strings.Replace(itinerary, "2026-12-01", "2026-12-20", 1), cancellation(thereAndBack, `["all"]`), goes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSharedTrip(t)
+			pasteBooking(t, s.env, s.ann, s.id, tc.itinerary)
+			pasteBooking(t, s.env, s.ben, s.id, tc.cancel)
+			for who, id := range map[string]uuid.UUID{"Ann": s.ann, "Ben": s.ben} {
+				if got := shown(t, s.env, id, s.id); got != tc.want {
+					t.Errorf("%s reads %s\nwant %s", who, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// With no code nothing says that two people's tickets are one, so one of them
+// cancelled leaves the other.
+func TestSharedReservation_ACancelledTicketWithNoCodeIsOnePersons(t *testing.T) {
+	s := newSharedTrip(t)
+	mail := strings.Replace(issued(flightMail("PNR1", "Trip", readLegs("M1 YOW-CUN 13T08:00>13T12:00"), false), "2026-12-01T09:00:00Z"), `"PNR1"`, `""`, 1)
+	pasteBooking(t, s.env, s.ann, s.id, mail)
+	pasteBooking(t, s.env, s.ben, s.id, mail)
+	pasteBooking(t, s.env, s.ben, s.id, strings.Replace(cancellation("M1 YOW-CUN 13T08:00>13T12:00", `["M1"]`), `"PNR1"`, `""`, 1))
+	want := "Cancelled: " + wayOut + "; " + wayOut + " / Cancelled: " + wayOut + "; " + wayOut
+	if got := shown(t, s.env, s.ann, s.id); got != want {
+		t.Errorf("Ann reads %s, want %s", got, want)
 	}
 }

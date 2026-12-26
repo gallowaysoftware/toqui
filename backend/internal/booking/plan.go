@@ -66,6 +66,10 @@ func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 		}
 		return items
 	}
+	if len(cancelledFlights(b)) > 0 {
+		b.Title = withoutMark(b.Title)
+		first.title = b.Title
+	}
 	later := LaterJourneys(b)
 	if b.Type == "flight" {
 		// The booking's end may be its final arrival home, which would
@@ -181,6 +185,8 @@ type planBefore struct {
 	parts int
 	// titles are the parts', where the change can be to another flight.
 	titles []string
+	// marks are what the parts' titles had ahead of them.
+	marks []string
 	// moved is the part each has become, if not the one it was, and replaced
 	// is set where every part is another flight.
 	moved    []int
@@ -205,11 +211,22 @@ func (w planBefore) titled(title string, part int) bool {
 	return false
 }
 
+// marked is what a part's title had ahead of it before.
+func (w planBefore) marked(part int) string {
+	for old, mark := range w.marks {
+		if w.became(old) == part {
+			return mark
+		}
+	}
+	return ""
+}
+
 // remarked is a title that is not the booking's to give, the traveler's own or
-// from before an edit, with mark on it. ok is false where it stays as it is.
-func remarked(b dbgen.Booking, title, mark string) (string, bool) {
-	plain := withoutMark(title)
-	if title == mark+plain || (mark == "" && b.Type != "flight") || (mark == cancelledMark && Cancelled(dbgen.Booking{Title: title})) {
+// from before an edit, with mark on it for was, the one its part had. ok is
+// false where it stays as it is: a mark the traveler wrote is theirs.
+func remarked(title, was, mark string) (string, bool) {
+	plain := strings.TrimPrefix(title, was)
+	if mark == was || Cancelled(dbgen.Booking{Title: plain}) {
 		return "", false
 	}
 	return mark + plain, true
@@ -263,7 +280,7 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 			}
 			if had.titled(item.Title.String, part) {
 				titles[id] = pgtype.Text{String: items[part].title, Valid: true}
-			} else if title, ok := remarked(b, item.Title.String, items[part].mark); ok {
+			} else if title, ok := remarked(item.Title.String, had.marked(part), items[part].mark); ok {
 				titles[id] = pgtype.Text{String: title, Valid: true}
 			}
 		}

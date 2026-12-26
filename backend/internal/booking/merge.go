@@ -117,8 +117,12 @@ func mergeFlight(existing dbgen.Booking, p ParsedBooking, sameCode bool) (flight
 		now = splitAs(mailed, was)
 	}
 	m := flightMerge{mail: p, repeats: true, same: true, all: true, older: older}
-	// Of an itinerary, another number on a route is another booking as likely.
-	swaps := p.MailKind == mailNotice && (p.ConfirmationCode == "" || p.ConfirmationCode == existing.ConfirmationCode.String)
+	// Without the code, a notice may as well be about a flight nobody has booked
+	// here, unless it names the one that no longer goes.
+	ours := p.ConfirmationCode != "" && p.ConfirmationCode == existing.ConfirmationCode.String
+	swaps := func(booked FlightLeg) bool {
+		return p.MailKind == mailNotice && (ours || slices.ContainsFunc(p.CancelledFlights, func(n string) bool { return sameNumber(FlightLeg{FlightNumber: n}, booked) }))
+	}
 	spots, ok := journeysFor(splitAs(withKnownCodes(booked, airportsOf(mailed, p.DepartureLocation, p.ArrivalLocation)...), was), now, swaps)
 	if !ok {
 		switch {
@@ -448,7 +452,7 @@ type spot struct {
 // journeysFor finds the spot of each journey of a mail. ok is false when one
 // has none, unless the mail has every journey that is booked and so is the
 // itinerary whole, with more to it. swaps is journeyFor's.
-func journeysFor(was, now [][]FlightLeg, swaps bool) (spots []spot, ok bool) {
+func journeysFor(was, now [][]FlightLeg, swaps func(FlightLeg) bool) (spots []spot, ok bool) {
 	whole := func(j int) spot { return spot{j, 0, len(was[j]), true} }
 	if len(was) == len(now) {
 		for i := range now {
@@ -506,8 +510,9 @@ func runIn(legs, journey []FlightLeg) int {
 // journeyFor finds the spot of one journey: legs that repeat it, number and
 // date if it has one, or that it repeats and adds to, then the journey that
 // fits it best, the nearest in date of several, and then the one flight that
-// its time alone picks out or, with swaps, whose place in a connection it takes.
-func journeyFor(was [][]FlightLeg, legs []FlightLeg, swaps bool) (spot, bool) {
+// its time alone picks out or, if swaps says it can, whose place in a connection
+// it takes.
+func journeyFor(was [][]FlightLeg, legs []FlightLeg, swaps func(FlightLeg) bool) (spot, bool) {
 	var runs []spot
 	_, dated := legTime(legs[0].DepartureTime)
 	for j, old := range was {
@@ -540,7 +545,7 @@ func journeyFor(was [][]FlightLeg, legs []FlightLeg, swaps bool) (spot, bool) {
 	if len(fits) == 0 && len(legs) == 1 {
 		for j, old := range was {
 			for from := range old {
-				if picksOut(legs[0], old[from]) || (swaps && takesPlaceOf(legs[0], old[from])) {
+				if picksOut(legs[0], old[from]) || (swaps(old[from]) && takesPlaceOf(legs[0], old[from])) {
 					fits = append(fits, spot{j, from, from + 1, len(old) == 1})
 				}
 			}

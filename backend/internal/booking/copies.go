@@ -79,6 +79,25 @@ func reissues(made, was dbgen.Booking) bool {
 	return ok && allNumbered(x) && allNumbered(y) && !slices.ContainsFunc(x, func(l FlightLeg) bool { return !hasTime(l.DepartureTime) })
 }
 
+// cancelsCopy reports whether a booking just made from one mail is another
+// person's, but for more of its flights being cancelled.
+func cancelsCopy(made, was dbgen.Booking) bool {
+	if made.UserID == was.UserID || made.Type != "flight" || codeOf(made) == "" || was.EditedByPerson ||
+		!oneReservation(made, was) || !sameWhen(made, was) || sameCancelled(made, was) {
+		return false
+	}
+	legs, _, _ := bookedLegs(was, time.UTC)
+	return !slices.ContainsFunc(legs, func(l FlightLeg) bool { return LegCancelled(was, l) && !LegCancelled(made, l) })
+}
+
+// cancelledBefore reports whether the cancellation a booking was made from is
+// certainly older than another's latest mail.
+func cancelledBefore(made, was dbgen.Booking) bool {
+	return was.MailIssuedAt.Valid && !slices.ContainsFunc(cancelledFlights(made), func(c cancelledFlight) bool {
+		return c.IssuedAt.IsZero() || !c.IssuedAt.Before(was.MailIssuedAt.Time)
+	})
+}
+
 // oneReservation reports whether nothing about two bookings but their times
 // and flights says that they are of two reservations. Where neither has a code,
 // two people may each have booked, so name and price must agree too.
@@ -188,8 +207,9 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 
 	now, there := byID[c.booking]
 	if was, had := before[c.booking]; there && had && says(was, now) {
-		// A person's edit, or a code given to one, may tell two apart.
-		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now)
+		// A person's edit, or a code given to one, may tell two apart, and so may
+		// a cancellation where no code says that they are one ticket.
+		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || sameCancelled(was, now))
 		if of, isCopy := copies[now.ID]; isCopy {
 			shown := byID[of.shown]
 			switch {
@@ -250,7 +270,15 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 				join(b.ID, shown.ID, false)
 				break
 			}
-			if c.imported && b.ID == c.booking && reissues(b, shown) {
+			if !c.imported || b.ID != c.booking {
+				continue
+			}
+			cancels := cancelsCopy(b, shown)
+			if cancels && cancelledBefore(b, shown) {
+				join(b.ID, shown.ID, true)
+				break
+			}
+			if cancels || reissues(b, shown) {
 				join(shown.ID, b.ID, true)
 			}
 		}
@@ -328,7 +356,7 @@ func settleItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, shown dbg
 		}
 		had := planBefore{parts: planParts(tr, *owner)}
 		for _, it := range planItems(tr, *owner) {
-			had.titles = append(had.titles, it.title)
+			had.titles, had.marks = append(had.titles, it.title), append(had.marks, it.mark)
 		}
 		if shown.ID == c.booking {
 			// The two said the same until the mail, so what it did to the one
