@@ -157,11 +157,10 @@ func (h *BundleHandler) HandleBundle(w http.ResponseWriter, r *http.Request) {
 
 	ctx := r.Context()
 
-	// Load trip (verifies ownership or collaborator access).
-	t, err := h.tripSvc.GetByIDOrCollaborator(ctx, userID, tripID)
+	// The app deletes its saved copy on a 404, so a lookup that merely failed must not be one.
+	t, _, err := h.tripSvc.Authorize(ctx, userID, tripID, trip.RoleViewer)
 	if err != nil {
-		slog.Warn("bundle: trip not found", "trip_id", tripID, "user_id", userID, "error", err)
-		http.Error(w, "trip not found", http.StatusNotFound)
+		writeTripErr(w, r, "bundle: authorize", err, "access denied")
 		return
 	}
 

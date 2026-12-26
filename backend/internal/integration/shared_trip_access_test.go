@@ -731,8 +731,8 @@ func pdfText(t *testing.T, doc []byte) string {
 // everyone's bookings.
 func TestExports_CarryEveryMembersBookings(t *testing.T) {
 	e := newAccessEnv(t)
-	e.book(e.owner.ID, "OWNERCODE1")
-	e.book(e.viewer.ID, "VIEWERCODE1")
+	e.bookWithMail(e.owner.ID, "OWNERCODE1")
+	e.bookWithMail(e.viewer.ID, "VIEWERCODE1")
 	// The calendar holds only what has a date; the item gets one from its day.
 	if _, err := e.pool.Exec(context.Background(), `UPDATE trips SET start_date = '2027-05-10' WHERE id = $1`, e.trip.ID); err != nil {
 		t.Fatalf("date the trip: %v", err)
@@ -749,6 +749,9 @@ func TestExports_CarryEveryMembersBookings(t *testing.T) {
 			continue
 		}
 		for name, text := range map[string]string{"calendar": cal.Body.String(), "PDF": pdfText(t, doc.Body.Bytes())} {
+			if strings.Contains(text, cardLine) {
+				t.Errorf("the %s for %s carries a mail", name, who)
+			}
 			for _, want := range []string{"Colosseum", "OWNERCODE1", "VIEWERCODE1"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("the %s for %s lacks %s", name, who, want)
@@ -781,6 +784,11 @@ func TestExports_ADatabaseFailureIsNotATripNotFound(t *testing.T) {
 	for name, h := range map[string]http.HandlerFunc{
 		"ical": handlers.NewICalExportHandler(tripSvc, e.authSvc, down).HandleExportICal,
 		"pdf":  handlers.NewPDFExportHandler(tripSvc, e.authSvc, down).HandleExportPDF,
+		// Not an export, but the app deletes its offline copy when this says 404.
+		"bundle": func(w http.ResponseWriter, r *http.Request) {
+			r.URL.Path = "/api/trips/" + e.trip.ID.String() + "/bundle"
+			handlers.NewBundleHandler(tripSvc, booking.NewService(down, nil), e.authSvc, nil, nil, down, nil).HandleBundle(w, r)
+		},
 	} {
 		rec := e.rest(h, e.owner.ID, http.MethodGet, base+name, "")
 		if rec.Code != http.StatusInternalServerError {

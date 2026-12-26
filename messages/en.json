@@ -312,7 +312,7 @@
     "alreadyThere": "You already have this booking: {{title}}. It was left as it is.",
     "addFailed": "The booking couldn't be added. Please try again.",
     "tooLong": "That's as much text as fits. If the end was cut off, paste only the part with the booking.",
-    "listUnknown": "Your bookings",
+    "listUnknown": "Bookings",
     "savedCopy": "As last saved on this device, without their days.",
     "notSaved": "This trip's bookings aren't saved on this device.",
     "signedOut": "Sign in to see this trip's bookings."
@@ -631,7 +631,7 @@
   },
   "invite": {
     "title": "You're invited",
-    "subtitle": "Someone invited you to plan a trip with them. Everyone on the trip will see the bookings you add to it.",
+    "subtitle": "Someone invited you to plan a trip with them. Everyone on a trip sees all its bookings, whoever added them.",
     "acceptButton": "Accept invite",
     "successTitle": "You're in",
     "successSubtitle": "You've joined \"{{tripTitle}}\".",

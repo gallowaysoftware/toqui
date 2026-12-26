@@ -93,7 +93,14 @@ export function useOfflineSync(tripId: string | undefined): OfflineSyncState {
       }
 
       if (res.status === 404) {
-        // Endpoint not deployed yet — silently skip
+        // The trip is gone, or this person is off it: its saved copy goes too.
+        if (mine) {
+          await Promise.all([
+            offlineStorage.remove(bundleKey(tripId)),
+            offlineStorage.remove(syncMetaKey(tripId)),
+          ]);
+          if (mountedRef.current) setLastSyncedAt(null);
+        }
         return;
       }
 

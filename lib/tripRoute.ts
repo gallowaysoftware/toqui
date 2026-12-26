@@ -176,13 +176,17 @@ function journeysOf(booking: Booking): Journey[] {
  * any of the three can also hide a lone traveller's flight from a place
  * reached by land, the flight home included.
  *
+ * The reader's own flights make the route whenever they have any.
+ *
  * Journeys on different bookings are ordered by local clock time, which can
  * misplace two that leave within hours of each other in different zones. A
  * booking with no times at all follows the journey listed before it.
  */
 function walk(bookings: Booking[]): { stops: string[]; flown: Journey[] } {
   let previous = 0;
-  const placed = bookings.flatMap(journeysOf).map((journey) => {
+  const own = bookings.filter((b) => !b.addedByOther).flatMap(journeysOf);
+  const all = own.length > 0 ? own : bookings.flatMap(journeysOf);
+  const placed = all.map((journey) => {
     previous = journey.departs ?? previous;
     return { ...journey, departs: previous };
   });

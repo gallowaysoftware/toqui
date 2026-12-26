@@ -972,8 +972,8 @@ func TestGenerateICS_OnlyAFlightsStoredEndIsDoubted(t *testing.T) {
 	}
 }
 
-// Someone sharing a trip does not get the owner's bookings, so the owner's
-// flight reaches them as its item alone.
+// A booking left on the trip by someone no longer on it is not handed to the
+// exporter, so their flight is there as its item alone.
 func TestGenerateICS_FlightItemWithoutItsBookingKeepsAStoredEnd(t *testing.T) {
 	trip := &dbgen.Trip{ID: uuid.New(), Title: "Shared"}
 	start := time.Date(2027, 3, 13, 11, 10, 0, 0, time.UTC)

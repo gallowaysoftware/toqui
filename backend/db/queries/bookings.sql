@@ -289,5 +289,5 @@ WHERE b.trip_id = sqlc.arg(trip_id)
     )
   )
   AND b.price_cents IS NOT NULL AND b.price_cents > 0
-GROUP BY b.currency
+GROUP BY COALESCE(b.currency, 'USD')
 ORDER BY total_cents DESC;

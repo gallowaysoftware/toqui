@@ -114,8 +114,10 @@ export default function PrivacyScreen() {
       <Text style={styles.text}>
         If you import a booking by pasting a confirmation email — or, when
         your server operator has enabled it, by forwarding one to the
-        server's import mailbox — the content is processed only to extract
-        booking details and is not retained beyond that.
+        server's import mailbox — the content is processed to extract the
+        booking details. Its text is kept with the booking, so that the
+        assistant can answer your questions about it, until the booking is
+        deleted.
       </Text>
 
       <Text style={styles.subsectionTitle}>Usage and Device Information</Text>

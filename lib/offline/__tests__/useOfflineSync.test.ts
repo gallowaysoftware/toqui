@@ -98,6 +98,22 @@ describe("useOfflineSync", () => {
     expect(result.current.syncError).toBeNull();
   });
 
+  it.each([
+    ["deletes the copy of someone who is off the trip", "me", false],
+    ["leaves a copy that someone else saved", "someone-else", true],
+  ])("%s", async (_name, savedBy, kept) => {
+    localStorage.setItem("toqui_offline_bundle_trip-1", JSON.stringify({ savedBy }));
+    localStorage.setItem("toqui_offline_sync_meta_trip-1", JSON.stringify({ lastSyncedAt: "2027-01-01T00:00:00Z", lastModified: "" }));
+    mockFetch.mockResolvedValue({ ok: false, status: 404, json: () => Promise.resolve({}) });
+
+    const { result } = renderHook(() => useOfflineSync("trip-1"));
+    await waitFor(() => expect(mockFetch).toHaveBeenCalled());
+    await waitFor(() => expect(result.current.isSyncing).toBe(false));
+
+    expect(localStorage.getItem("toqui_offline_bundle_trip-1") !== null).toBe(kept);
+    expect(localStorage.getItem("toqui_offline_sync_meta_trip-1") !== null).toBe(kept);
+  });
+
   it("stores bundle and updates lastSyncedAt on successful sync", async () => {
     const bundle = {
       trip: { id: "t1", title: "Test Trip", description: "", startDate: "", endDate: "", status: 1 },

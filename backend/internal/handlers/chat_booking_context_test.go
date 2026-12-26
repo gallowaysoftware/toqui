@@ -204,3 +204,27 @@ func TestBuildTripContext_BothTripsOfATransfer(t *testing.T) {
 		t.Errorf("listed %q", got)
 	}
 }
+
+func TestBuildTripContext_OtherPeoplesBookings(t *testing.T) {
+	me, them := uuid.New(), uuid.New()
+	mail := func(n int) pgtype.Text { return pgtype.Text{String: strings.Repeat("x", n), Valid: true} }
+	context := func(bookings ...dbgen.Booking) string {
+		return buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, bookings, 1, nil, "", trip.RoleOwner, me)
+	}
+	const near = "accommodation bookings of their own"
+	if strings.Contains(context(dbgen.Booking{Type: "hotel", UserID: them}), near) {
+		t.Error("another traveler's hotel is taken for the reader's")
+	}
+	if !strings.Contains(context(dbgen.Booking{Type: "hotel", UserID: me}), near) {
+		t.Error("the reader's own hotel is not used")
+	}
+
+	bookings := []dbgen.Booking{{Type: "tour", Title: "Mine", UserID: me, RawSource: mail(mailInPrompt)}}
+	for range maxBookingsInPrompt {
+		bookings = append([]dbgen.Booking{{Type: "tour", UserID: them}}, bookings...)
+	}
+	got := context(bookings...)
+	if !strings.Contains(got, "Mine") || strings.Count(got, "x") < mailInPrompt {
+		t.Error("other people's bookings push out the reader's own, or its mail")
+	}
+}

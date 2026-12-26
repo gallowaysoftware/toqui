@@ -988,6 +988,21 @@ func TestListByTrip_HoldsBackOtherPeoplesMails(t *testing.T) {
 	}
 }
 
+func TestSharedDetails(t *testing.T) {
+	got := string(sharedDetails([]byte(`{"activity_name":"Sail","notes":"Visa ending 0000","manage_url":"https://x.test/a",
+		"legs":[{"flight_number":"AC 1","fare_basis":"Y"}],"passengers":[{"name":"Ana","passport":"X1"}],
+		"trips":[{"pickup_time":"09:00"}],"stops":[{"name":"Pier","notes":"pay the rest there"}]}`)))
+	want := `{"activity_name":"Sail","legs":[{"flight_number":"AC 1"}],"passengers":[{"name":"Ana"}],"stops":[{"name":"Pier"}],"trips":[{"pickup_time":"09:00"}]}`
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	for _, raw := range []string{"", "null", `"text"`} {
+		if got := string(sharedDetails([]byte(raw))); got != "{}" {
+			t.Errorf("%q gives %s, want {}", raw, got)
+		}
+	}
+}
+
 func TestDelete_RowsAffected(t *testing.T) {
 	// HTTP idempotent DELETE semantics: a non-existent ID returns
 	// (false, nil), not an error. This is the contract the handler
