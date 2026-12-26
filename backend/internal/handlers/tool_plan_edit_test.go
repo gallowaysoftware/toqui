@@ -1031,7 +1031,7 @@ func TestPlanTools_AWrongRefIsAnsweredWithTheWholeTrip(t *testing.T) {
 }
 
 func TestBuildTripContext_ListsTheEmptyDaysAtTheEndOfTheTrip(t *testing.T) {
-	got := buildTripContext(testToday, "Kyoto", "", "JP", nil, pgDay(t, "2027-10-16"), pgDay(t, "2027-10-24"), "planning", nil, kyoto(), nil, 0, nil, "", trip.RoleOwner)
+	got := buildTripContext(testToday, "Kyoto", "", "JP", nil, pgDay(t, "2027-10-16"), pgDay(t, "2027-10-24"), "planning", nil, kyoto(), nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 	if want := "  Days 8-9 (Sat Oct 23 2027 to Sun Oct 24 2027): nothing planned\n"; !strings.Contains(got, want) {
 		t.Errorf("the prompt has no %q:\n%s", want, got)
 	}

@@ -269,6 +269,7 @@
   },
   "bookings": {
     "untitled": "Untitled booking",
+    "addedByOther": "added by someone else",
     "emptyTitle": "No bookings yet",
     "emptySubtitle": "Paste a confirmation above to add the first.",
     "loadErrorSubtitle": "The bookings couldn't be loaded. Check your connection and try again.",
@@ -606,7 +607,7 @@
     "maxReached": "You've invited as many people as a trip allows (10).",
     "membersButton": "People",
     "inviteTitle": "Invite someone",
-    "inviteDescription": "Invite someone by email to plan this trip with you.",
+    "inviteDescription": "Invite someone by email to plan this trip with you. Everyone on the trip sees all its bookings, with their confirmation codes and prices.",
     "emailLabel": "Email address",
     "roleLabel": "What they can do",
     "roleHint": {
@@ -630,7 +631,7 @@
   },
   "invite": {
     "title": "You're invited",
-    "subtitle": "Someone invited you to plan a trip with them.",
+    "subtitle": "Someone invited you to plan a trip with them. Everyone on the trip will see the bookings you add to it.",
     "acceptButton": "Accept invite",
     "successTitle": "You're in",
     "successSubtitle": "You've joined \"{{tripTitle}}\".",

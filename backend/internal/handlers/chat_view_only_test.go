@@ -6,6 +6,7 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -14,9 +15,9 @@ import (
 func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 	for _, status := range []string{"planning", "active"} {
 		plan := kyoto()
-		viewer := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleViewer)
-		editor := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleEditor)
-		owner := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleOwner)
+		viewer := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleViewer, uuid.Nil)
+		editor := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleEditor, uuid.Nil)
+		owner := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, status, nil, plan, nil, 1, nil, "", trip.RoleOwner, uuid.Nil)
 
 		for _, want := range []string{"VIEW-ONLY ACCESS", "can read the plan but cannot change it", "owner or an editor"} {
 			if !strings.Contains(viewer, want) {
@@ -59,7 +60,7 @@ func TestBuildTripContext_ViewerIsToldTheyCannotEdit(t *testing.T) {
 }
 
 func TestBuildTripContext_OnAnActiveTripMovingIsSomethingToBeAskedFor(t *testing.T) {
-	active := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "active", nil, kyoto(), nil, 1, nil, "", trip.RoleOwner)
+	active := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "active", nil, kyoto(), nil, 1, nil, "", trip.RoleOwner, uuid.Nil)
 	for _, want := range []string{
 		"Only call create_itinerary_items, delete_itinerary_items, move_itinerary_items or edit_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap, reorder or change something",
 		`"move the hike to day 7"`, `"swap day 2 and day 7"`,
@@ -72,7 +73,7 @@ func TestBuildTripContext_OnAnActiveTripMovingIsSomethingToBeAskedFor(t *testing
 
 // With nothing on the plan there is no listing above for refs to be in.
 func TestBuildTripContext_AnEmptyPlanIsNotSaidToBeListed(t *testing.T) {
-	empty := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 1, nil, "", trip.RoleOwner)
+	empty := buildTripContext(testToday, "Rome", "", "IT", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 1, nil, "", trip.RoleOwner, uuid.Nil)
 	if strings.Contains(empty, "existing itinerary above") || strings.Contains(empty, "Existing itinerary (") {
 		t.Errorf("the context of an empty plan points at a listing it does not have")
 	}

@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/go-pdf/fpdf"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
@@ -67,10 +67,7 @@ func (h *PDFExportHandler) HandleExportPDF(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	bookings, err := h.queries.ListBookingsByTrip(r.Context(), dbgen.ListBookingsByTripParams{
-		TripID: pgtype.UUID{Bytes: tripID, Valid: true},
-		UserID: userID,
-	})
+	bookings, err := booking.ForMember(r.Context(), h.queries, userID, tripID)
 	if err != nil {
 		slog.Error("pdf export: failed to load bookings", "trip_id", tripID, "error", err)
 		http.Error(w, "failed to load bookings", http.StatusInternalServerError)

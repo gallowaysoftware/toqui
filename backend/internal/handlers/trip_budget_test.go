@@ -6,6 +6,7 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -115,7 +116,7 @@ func TestItineraryToProto_CostFields(t *testing.T) {
 
 func TestBuildTripContext_IncludesBudget(t *testing.T) {
 	budget := int64(200000)
-	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, &budget, "USD", trip.RoleOwner)
+	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, &budget, "USD", trip.RoleOwner, uuid.Nil)
 
 	if !strings.Contains(ctx, "Trip budget") {
 		t.Error("trip context should include budget when set")
@@ -129,7 +130,7 @@ func TestBuildTripContext_IncludesBudget(t *testing.T) {
 }
 
 func TestBuildTripContext_NoBudget(t *testing.T) {
-	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner)
+	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 
 	if strings.Contains(ctx, "Trip budget") {
 		t.Error("trip context should not include budget when not set")
@@ -138,7 +139,7 @@ func TestBuildTripContext_NoBudget(t *testing.T) {
 
 func TestBuildTripContext_EuroBudget(t *testing.T) {
 	budget := int64(150000)
-	ctx := buildTripContext(testToday, "Euro Trip", "", "FR", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, &budget, "EUR", trip.RoleOwner)
+	ctx := buildTripContext(testToday, "Euro Trip", "", "FR", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, nil, nil, 0, &budget, "EUR", trip.RoleOwner, uuid.Nil)
 
 	if !strings.Contains(ctx, "Trip budget") {
 		t.Error("trip context should include budget")
@@ -165,7 +166,7 @@ func TestBuildTripContext_ItineraryWithCosts(t *testing.T) {
 			// No cost
 		},
 	}
-	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, items, nil, 0, nil, "", trip.RoleOwner)
+	ctx := buildTripContext(testToday, "Japan Trip", "", "JP", nil, pgtype.Date{}, pgtype.Date{}, "planning", nil, items, nil, 0, nil, "", trip.RoleOwner, uuid.Nil)
 
 	if !strings.Contains(ctx, "Sushi Dinner ($50.00)") {
 		t.Errorf("trip context should include cost for priced items, got:\n%s", ctx)

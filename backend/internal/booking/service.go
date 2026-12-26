@@ -42,6 +42,7 @@ type bookingQueries interface {
 	UpdateBooking(ctx context.Context, arg dbgen.UpdateBookingParams) (dbgen.Booking, error)
 	GetTripCostSummary(ctx context.Context, arg dbgen.GetTripCostSummaryParams) ([]dbgen.GetTripCostSummaryRow, error)
 	ListBookingsByTrip(ctx context.Context, arg dbgen.ListBookingsByTripParams) ([]dbgen.Booking, error)
+	memberQueries
 	ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype.UUID) ([]string, error)
 	GetBookingByID(ctx context.Context, arg dbgen.GetBookingByIDParams) (dbgen.Booking, error)
 	DeleteBooking(ctx context.Context, arg dbgen.DeleteBookingParams) (int64, error)
@@ -1353,8 +1354,8 @@ type CostSummary struct {
 
 func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UUID) ([]CostSummary, error) {
 	rows, err := s.queries.GetTripCostSummary(ctx, dbgen.GetTripCostSummaryParams{
-		TripID: pgtype.UUID{Bytes: tripID, Valid: true},
-		UserID: userID,
+		TripID:   pgtype.UUID{Bytes: tripID, Valid: true},
+		ReaderID: userID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("get trip cost summary: %w", err)
@@ -1371,11 +1372,9 @@ func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UU
 	return summaries, nil
 }
 
+// ListByTrip is ForMember.
 func (s *Service) ListByTrip(ctx context.Context, userID uuid.UUID, tripID uuid.UUID) ([]dbgen.Booking, error) {
-	return s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{
-		TripID: pgtype.UUID{Bytes: tripID, Valid: true},
-		UserID: userID,
-	})
+	return ForMember(ctx, s.queries, userID, tripID)
 }
 
 // ConfirmationCodesByTrip returns the confirmation code of every booking on

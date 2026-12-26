@@ -186,6 +186,9 @@ type Booking struct {
 	Currency string `protobuf:"bytes,19,opt,name=currency,proto3" json:"currency,omitempty"`
 	// IANA timezone identifier for local display (e.g. "America/New_York").
 	Timezone string `protobuf:"bytes,27,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	// Set by ListBookings on a booking someone else on the trip added: the
+	// caller can read it and not change it, and it comes without raw_source.
+	AddedByOther bool `protobuf:"varint,32,opt,name=added_by_other,json=addedByOther,proto3" json:"added_by_other,omitempty"`
 	// Types that are valid to be assigned to BookingDetails:
 	//
 	//	*Booking_FlightDetails
@@ -373,6 +376,13 @@ func (x *Booking) GetTimezone() string {
 		return x.Timezone
 	}
 	return ""
+}
+
+func (x *Booking) GetAddedByOther() bool {
+	if x != nil {
+		return x.AddedByOther
+	}
+	return false
 }
 
 func (x *Booking) GetBookingDetails() isBooking_BookingDetails {
@@ -3045,7 +3055,7 @@ var File_toqui_v1_booking_proto protoreflect.FileDescriptor
 
 const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\n" +
-	"\x16toqui/v1/booking.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\"\xed\v\n" +
+	"\x16toqui/v1/booking.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\"\x93\f\n" +
 	"\aBooking\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atrip_id\x18\x02 \x01(\tR\x06tripId\x12)\n" +
@@ -3072,7 +3082,8 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\vprice_cents\x18\x12 \x01(\x03R\n" +
 	"priceCents\x12\x1a\n" +
 	"\bcurrency\x18\x13 \x01(\tR\bcurrency\x12\x1a\n" +
-	"\btimezone\x18\x1b \x01(\tR\btimezone\x12@\n" +
+	"\btimezone\x18\x1b \x01(\tR\btimezone\x12$\n" +
+	"\x0eadded_by_other\x18  \x01(\bR\faddedByOther\x12@\n" +
 	"\x0eflight_details\x18\x14 \x01(\v2\x17.toqui.v1.FlightDetailsH\x00R\rflightDetails\x12=\n" +
 	"\rhotel_details\x18\x15 \x01(\v2\x16.toqui.v1.HotelDetailsH\x00R\fhotelDetails\x12J\n" +
 	"\x12car_rental_details\x18\x16 \x01(\v2\x1a.toqui.v1.CarRentalDetailsH\x00R\x10carRentalDetails\x12=\n" +

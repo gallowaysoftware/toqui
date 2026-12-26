@@ -27,8 +27,8 @@ const text = (value: unknown) => (typeof value === "string" ? value : "");
  * word, fields left out when empty, no `bookings` at all for a trip without
  * any), so nothing here is trusted to be present. A booking in the bundle has
  * no time zone: rows carry no start rather than a day that may be the wrong
- * one. It holds one person's confirmation codes: `readSavedTrip` checks whose
- * copy it is before calling this.
+ * one. It holds confirmation codes: `readSavedTrip` checks whose copy it is
+ * before calling this.
  */
 export function savedBookings(bundle: unknown): ListedBooking[] | null {
   if (!bundle || typeof bundle !== "object") return null;
@@ -47,5 +47,6 @@ export function savedBookings(bundle: unknown): ListedBooking[] | null {
       confirmationCode: text(row.confirmation_code),
       startTime: undefined,
       timezone: "",
+      addedByOther: row.added_by_other === true,
     }));
 }

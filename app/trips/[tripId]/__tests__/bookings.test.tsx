@@ -15,6 +15,7 @@ type Row = {
   title: string;
   provider: string;
   confirmationCode: string;
+  addedByOther?: boolean;
 };
 const hotel: Row = {
   id: "b-1",
@@ -181,6 +182,17 @@ describe("BookingsScreen", () => {
     expect(
       screen.getByRole("button", { name: "Delete Air Canada" }),
     ).toBeInTheDocument();
+  });
+
+  it("marks someone else's booking and offers no delete for it", () => {
+    state.bookings = [hotel, { ...flight, addedByOther: true }];
+    render(createElement(BookingsScreen));
+    expect(titles()).toEqual([
+      "Hyatt RegencyHotel40023B",
+      "Air CanadaFlight · added by someone else",
+    ]);
+    expect(screen.getByTestId("booking-delete-b-1")).toBeInTheDocument();
+    expect(screen.queryByTestId("booking-delete-b-2")).toBeNull();
   });
 
   it("counts one booking as one", () => {

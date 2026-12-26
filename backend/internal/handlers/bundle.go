@@ -114,6 +114,7 @@ type bundleBooking struct {
 	EndTime          string `json:"end_time,omitempty"`
 	Address          string `json:"address,omitempty"`
 	DetailsJSON      string `json:"details_json,omitempty"`
+	AddedByOther     bool   `json:"added_by_other,omitempty"`
 }
 
 type bundleChatMessage struct {
@@ -210,7 +211,7 @@ func (h *BundleHandler) HandleBundle(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			slog.Warn("bundle: failed to load bookings", "trip_id", tripID, "error", err)
 		} else {
-			bookings = buildBundleBookings(dbBookings)
+			bookings = buildBundleBookings(dbBookings, userID)
 		}
 	}
 
@@ -242,7 +243,7 @@ func (h *BundleHandler) HandleBundle(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Last-Modified", bundleVersion.UTC().Format(http.TimeFormat))
-	// One address serves each person on the trip their own bookings: a cache
+	// One address serves each person on the trip their own chat: a cache
 	// that kept the answer would hand it to the next person to ask.
 	w.Header().Set("Cache-Control", "private, no-store")
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
@@ -512,13 +513,15 @@ func buildBundleItinerary(start pgtype.Date, items []dbgen.ItineraryItem, coords
 // buildBundleBookings converts DB bookings to the bundle's booking format.
 // Unlike shared trip views, this is an authenticated endpoint for the trip
 // owner — confirmation codes ARE included since the traveler needs them offline.
-func buildBundleBookings(bookings []dbgen.Booking) []bundleBooking {
+func buildBundleBookings(bookings []dbgen.Booking, reader uuid.UUID) []bundleBooking {
 	result := make([]bundleBooking, 0, len(bookings))
 	for _, b := range bookings {
 		bb := bundleBooking{
 			ID:    b.ID.String(),
 			Type:  b.Type,
 			Title: b.Title,
+
+			AddedByOther: b.UserID != reader,
 		}
 		if b.Provider.Valid {
 			bb.Provider = b.Provider.String

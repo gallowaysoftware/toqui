@@ -44,6 +44,9 @@ message Booking {
   string currency = 19;
   // IANA timezone identifier for local display (e.g. "America/New_York").
   string timezone = 27;
+  // Set by ListBookings on a booking someone else on the trip added: the
+  // caller can read it and not change it, and it comes without raw_source.
+  bool added_by_other = 32;
 
   oneof booking_details {
     FlightDetails flight_details = 20;

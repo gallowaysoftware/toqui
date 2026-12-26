@@ -68,7 +68,7 @@ export default function PrivacyScreen() {
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Privacy Policy</Text>
-      <Text style={styles.lastUpdated}>Last updated: December 23, 2026</Text>
+      <Text style={styles.lastUpdated}>Last updated: December 26, 2026</Text>
 
       <Text style={styles.text}>
         Galloway Software Solutions Inc. ("we," "us," or "our") operates Toqui,
@@ -203,6 +203,11 @@ export default function PrivacyScreen() {
         OpenStreetMap. Nothing about your account is sent with them. We keep
         each answer for about 90 days, apart from your trips, so that the
         same place is not asked for twice
+      </Bullet>
+      <Bullet>
+        People on your trip: everyone you plan a trip with sees all its
+        bookings, whoever added them, with their confirmation codes and prices.
+        The text of an email you forward is not shown to them
       </Bullet>
       <Bullet>
         Shared trips: If you share a trip via a public link, the trip details

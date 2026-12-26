@@ -18,7 +18,7 @@ export type ListedBooking = Pick<
   | "startTime"
   | "timezone"
 > &
-  Partial<Pick<Booking, "bookingDetails">>;
+  Partial<Pick<Booking, "bookingDetails" | "addedByOther">>;
 
 /** The date of a flight's first leg, which is all there is of when it leaves if its mail gave no time. */
 function legDate(booking: Partial<Pick<Booking, "bookingDetails">>) {
@@ -108,7 +108,13 @@ export function BookingList({
                 {booking.title || booking.provider || t("bookings.untitled")}
               </Text>
               <Text style={[styles.detail, { color: colors.textSecondary }]}>
-                {[t(labelKey), day].filter(Boolean).join(" · ")}
+                {[
+                  t(labelKey),
+                  day,
+                  booking.addedByOther && t("bookings.addedByOther"),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
               {/* Beside a row's control the code would squeeze the title on a phone, so it goes under it. */}
               {code && action ? (
