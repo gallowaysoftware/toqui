@@ -91,6 +91,7 @@ func (p ParsedBooking) saysFlight() bool {
 // from an earlier one is left out. Trains of one mail share its code.
 func (p ParsedBooking) each() []ParsedBooking {
 	p.AlsoBooked = p.further()
+	p.pricedAsIn(p.text)
 	p = p.firstOfSummary()
 	all := []ParsedBooking{p}
 	for _, b := range p.AlsoBooked {

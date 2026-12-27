@@ -500,7 +500,20 @@ func allWordsIn(a, b string) bool {
 
 // placeWords splits a text into its words, ignoring case and accents.
 func placeWords(s string) map[string]bool {
-	plain := strings.Map(func(r rune) rune {
+	words := map[string]bool{}
+	for _, w := range strings.Fields(plainText(s)) {
+		if w == "aeropuerto" {
+			w = "airport"
+		}
+		words[w] = true
+	}
+	return words
+}
+
+// plainText is a text in lower case, without accents and with a space for each
+// mark.
+func plainText(s string) string {
+	return strings.Map(func(r rune) rune {
 		switch {
 		case unicode.Is(unicode.Mn, r):
 			return -1
@@ -509,14 +522,6 @@ func placeWords(s string) map[string]bool {
 		}
 		return ' '
 	}, norm.NFD.String(s))
-	words := map[string]bool{}
-	for _, w := range strings.Fields(plain) {
-		if w == "aeropuerto" {
-			w = "airport"
-		}
-		words[w] = true
-	}
-	return words
 }
 
 // aWeek is how far apart two mails with no code in common may be about one

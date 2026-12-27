@@ -284,7 +284,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	if err != nil {
 		return nil, fmt.Errorf("parse booking: %w", err)
 	}
-	mail.pricedAsIn(rawText)
+	mail.text = rawText
 	mails := mail.each()
 	for i := range mails {
 		mails[i].timed(tripRow, dated, today, rawText)
@@ -1343,7 +1343,7 @@ Return a JSON object with these fields:
 - arrival_location: arrival city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's arrival (the destination), NOT the return leg's arrival.
 - num_guests: number of guests/passengers if available
 - price: total price as the text has it, as a number with a dot for decimals and nothing between thousands: 45.50 for "EUR 45.50", 1234.50 for "1.234,50 €", 12000 for "¥12,000". Do not convert it to cents. If no price is found, omit it.
-- price_is: "total" if price is what the whole booking costs, or now costs after a change; "part" if it is for something of it or beside it, such as a seat, a bag, an upgrade, a fee, a refund, a deposit, a difference to pay or the rest after a deposit. Where a text has both, price is the total.
+- price_is: "total" if price is what the whole booking costs, or now costs after a change; "part" if it is for something of it or beside it, such as a seat, a bag, an upgrade, a fee, a refund, a deposit, a difference to pay or the rest after a deposit. Where a text has both, price is the total, save as also_booked says for several bookings.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
@@ -1352,7 +1352,7 @@ Return a JSON object with these fields:
 - also_booked: only for a text that itself confirms several bookings of different types, such as a package with a flight, a hotel and a transfer, or with confirmation codes of their own, or several journeys by train, bus or ferry, such as there and back or on two days (a change of trains on the way is one journey): an array with one object for each booking but the first, which is the one given at the top level. Each has all the fields above and below that apply to it, with its own type, title, times, timezone, places and details, and the top level has those of the first alone, its timezone too. Give each the price the text has for it, the top level the one of the first alone; only a price for all of them together goes to the top level. Never add prices up. Never list there a further flight of a flight booking (that is a leg), a further property or transfer trip (their details have arrays), a seat, bag, meal or insurance of a booking, or anything offered, suggested or not yet booked.
 - timezone: always given when the text names the place the booking is at or starts from: its IANA timezone, such as "America/New_York", "Europe/Rome" or "America/Cancun". Work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it. Omit it if the text names no place, as a short note of a change may: the language, the currency and the hour a mail was sent do not tell where a booking is. Give only names that exist: most cities have none of their own, so it is "Europe/Paris" for Strasbourg.
 - timezone_place: the words of the text, exactly as they stand there, that name the city, address, airport, station or country that timezone was worked out from, such as "Porto", and not the name of a hotel, a restaurant or a tour. Omit it if there are none, and timezone with it.
-- end_timezone: for trains, ferries, buses, cruises and car rentals, always given with an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there.
+- end_timezone: for trains, ferries, buses, cruises and car rentals, always given with an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there. Omit it too if the text names no place.
 - details: a type-specific JSON object with the following schema based on type:
 
 flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","arrival_timezone":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","arrival_timezone":"","cabin":""}]}

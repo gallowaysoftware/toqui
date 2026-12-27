@@ -68,8 +68,8 @@ func (p *ParsedBooking) pricedAsIn(text string) {
 		if i >= 0 {
 			b = &p.AlsoBooked[i]
 		}
-		if n, ok := b.Price.number(); ok && !inThousandths[strings.ToUpper(b.Currency)] && !namesPrice(text, b.PriceCents, b.Currency) {
-			if whole := int64(math.Round(n * 1000 * float64(UnitsOf(b.Currency)))); namesPrice(text, whole, b.Currency) {
+		if n, ok := b.Price.number(); ok && !inThousandths[strings.ToUpper(strings.TrimSpace(b.Currency))] && !namesPrice(text, b.PriceCents, b.Currency) {
+			if whole := int64(math.Round(n * 1000 * float64(UnitsOf(b.Currency)))); namesMoney(text, whole, b.Currency) {
 				b.PriceCents = whole
 			}
 		}
@@ -128,7 +128,7 @@ func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
 }
 
 var (
-	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|[€£$¥₩₫])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩₫円원]))?`)
+	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|Rp\.?|[€£$¥₩₫])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩₫đ円원]))?`)
 
 	notDigits = regexp.MustCompile(`\D`)
 )
@@ -136,9 +136,19 @@ var (
 // namesPrice reports whether text has an amount, however it is written. One
 // with no hundredths, thousands or currency is a flight or a room.
 func namesPrice(text string, cents int64, currency string) bool {
+	return hasAmount(text, cents, currency, false)
+}
+
+// namesMoney is namesPrice of an amount with a currency on it: "45,500 points"
+// is none.
+func namesMoney(text string, cents int64, currency string) bool {
+	return hasAmount(text, cents, currency, true)
+}
+
+func hasAmount(text string, cents int64, currency string, marked bool) bool {
 	units := UnitsOf(currency)
 	for _, m := range money.FindAllStringSubmatch(text, -1) {
-		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") {
+		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") || marked && m[1]+m[4] == "" {
 			continue
 		}
 		whole := []string{m[2]}

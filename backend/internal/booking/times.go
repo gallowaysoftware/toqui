@@ -3,13 +3,14 @@ package booking
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
@@ -65,54 +66,81 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 // The legs of a flight have zones of their own, and so may a later mail about a
 // transfer.
 func (p *ParsedBooking) zoned(tr dbgen.Trip) {
-	if _, ok := LoadZone(p.Timezone); ok {
-		if news := p.MailKind == mailNotice || p.MailKind == mailCancellation; !news || p.Type == "flight" || p.saysPlace() {
-			return
-		}
-		if _, err := parseInstant(p.StartTime); err == nil {
-			return
-		}
+	_, ok := LoadZone(p.Timezone)
+	_, notOffset := parseInstant(p.StartTime)
+	if news := p.MailKind == mailNotice || p.MailKind == mailCancellation; news && notOffset != nil && p.Type != "flight" && !p.saysPlace() {
 		// Taken from the language of the mail: a tour in Kyoto was moved to an
 		// hour in London.
 		p.EndTimezone = ""
-		if _, ok := LoadZone(tr.Timezone.String); !ok && p.Type != "transfer" {
+		_, tripOK := LoadZone(tr.Timezone.String)
+		switch {
+		case p.Type == "transfer" && ok && tripOK:
+			// With no zone it would have no time if it is not booked yet. If it is,
+			// it is read on the booking's clock.
+			p.Timezone = tr.Timezone.String
+		case ok && tripOK:
+			ok = false
+		case ok && p.Type != "transfer":
 			p.guessed = true
-			return
 		}
+	}
+	if ok {
+		return
 	}
 	p.Timezone = ""
 	_, readable := parseBookingTime(p.StartTime, "UTC")
-	if _, err := parseInstant(p.StartTime); !readable || err == nil || p.Type == "flight" || p.Type == "transfer" {
+	if !readable || notOffset == nil || p.Type == "flight" || p.Type == "transfer" {
 		return
 	}
 	p.Timezone, p.guessed = trip.Clock(tr, p.EndTimezone).String(), true
 }
 
+// asBefore is said for a place in place of its name.
+var asBefore = regexp.MustCompile(`(?i)\b(?:same|unchanged|as before|as booked|tbd|tba|unverändert|inchangé|sin cambios|invariato|inalterado)\b|変更なし`)
+
 // saysPlace reports whether the mail names a place that its zone can be of, and
 // not just the hotel or the restaurant: a parser gives that as the place too.
 func (p ParsedBooking) saysPlace() bool {
+	names := []string{p.Provider, nameOf(p.Type, p.Details), withoutMark(p.Title)}
 	isPlace := func(s string) bool {
-		s = lettersOf(s)
-		return s != "" && !slices.Contains([]string{lettersOf(withoutMark(p.Title)), lettersOf(p.Provider), lettersOf(nameOf(p.Type, p.Details))}, s)
+		return placeKind(s) == placeNamed && !asBefore.MatchString(s) &&
+			!slices.ContainsFunc(names, func(name string) bool { return maps.Equal(placeWords(name), placeWords(s)) })
 	}
-	if isPlace(p.ZonePlace) && strings.Contains(lettersOf(p.text), lettersOf(p.ZonePlace)) {
+	// "Kikunoi Honten" of "Kikunoi" is the restaurant, and so is the reverse.
+	ofName := func(name string) bool {
+		theirs, its := placeWords(name), placeWords(p.ZonePlace)
+		return len(theirs) > 0 && len(its)-len(theirs) <= 1 && len(its) >= len(theirs) && allWordsIn(name, p.ZonePlace)
+	}
+	if isPlace(p.ZonePlace) && !slices.ContainsFunc(names, ofName) && !allWordsIn(p.ZonePlace, nameOf(p.Type, p.Details)) && saysWords(p.text, p.ZonePlace) {
 		return true
 	}
-	if p.Type == "transfer" && slices.ContainsFunc(p.mailedTrips(), func(t TransferTrip) bool { return t.PickupLocation+t.DropoffLocation != "" }) {
+	if p.Type == "transfer" && slices.ContainsFunc(p.mailedTrips(), func(t TransferTrip) bool { return isPlace(t.PickupLocation) || isPlace(t.DropoffLocation) }) {
 		return true
 	}
 	from, to := rideEnds(p.Details, p.DepartureLocation, p.ArrivalLocation)
-	return slices.ContainsFunc([]string{p.Address, from, to, detail(p.Details, "address"), detail(p.Details, "meeting_point", "location")}, isPlace) || p.Type == "car_rental" && detail(p.Details, "pickup_location") != ""
+	return slices.ContainsFunc([]string{p.Address, from, to, detail(p.Details, "address"), detail(p.Details, "meeting_point", "location")}, isPlace) ||
+		p.Type == "car_rental" && isPlace(detail(p.Details, "pickup_location"))
 }
 
-// lettersOf is a text without its accents, cases, spaces and marks.
-func lettersOf(s string) string {
-	return strings.Map(func(r rune) rune {
-		if !unicode.IsLetter(r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, norm.NFKD.String(s))
+// saysWords reports whether text has a place as words of its own, whatever its
+// accents and marks. One of three letters or fewer has to be written as it is
+// given, and not in lower case: "contact us" is not in the US.
+func saysWords(text, place string) bool {
+	words := func(s string) string { return " " + strings.Join(strings.Fields(plainText(s)), " ") + " " }
+	short := len([]rune(strings.TrimSpace(place))) <= 3
+	if strings.ContainsFunc(place, unwrittenSpaces) {
+		return strings.Contains(strings.ReplaceAll(words(text), " ", ""), strings.ReplaceAll(words(place), " ", ""))
+	}
+	if short && (place == strings.ToLower(place) || !regexp.MustCompile(`(?:^|[^\pL])`+regexp.QuoteMeta(strings.TrimSpace(place))+`(?:$|[^\pL])`).MatchString(text)) {
+		return false
+	}
+	return strings.TrimSpace(place) != "" && strings.Contains(words(text), words(place))
+}
+
+// unwrittenSpaces reports whether a letter is of a script that puts no space
+// between words.
+func unwrittenSpaces(r rune) bool {
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai)
 }
 
 const clockLayout = "2006-01-02T15:04:05"
@@ -175,7 +203,7 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 	}
 	p.StartTime = cmp.Or(p.StartTime, start)
 	if p.EndTime == "" && hasTime(p.StartTime) {
-		there := dbgen.Booking{Type: b.Type, StartTime: bookingTimestamptz(start, p.Timezone), EndTime: bookingTimestamptz(end, p.Timezone)}
+		there := dbgen.Booking{Type: b.Type, StartTime: bookingTimestamptz(start, p.Timezone), EndTime: bookingTimestamptz(end, p.Timezone), Timezone: pgtype.Text{String: p.Timezone, Valid: true}}
 		if later := endsLater(there, bookingTimestamptz(p.StartTime, p.Timezone)); later.Valid {
 			p.EndTime = later.Time.Format(time.RFC3339)
 		}
@@ -232,13 +260,27 @@ func (p *ParsedBooking) endZoneOf(b dbgen.Booking) {
 }
 
 // endsLater is when a booking ends that a mail gives another start and no end: a
-// tour that is moved takes as long as before. A stay has the end it had, and a
-// train's is not known.
+// tour that is moved takes as long as before, by the clock. A stay has the end it
+// had, and a train's is not known. Midnight may be a date with no time of day, and
+// a start within a tour of several days is that of one of them.
 func endsLater(b dbgen.Booking, start pgtype.Timestamptz) pgtype.Timestamptz {
-	if (b.Type != "tour" && b.Type != "activity" && b.Type != "restaurant") || !b.StartTime.Valid || !b.EndTime.Valid || !start.Valid || start.Time.Equal(b.StartTime.Time) {
+	loc, ok := LoadZone(b.Timezone.String)
+	if (b.Type != "tour" && b.Type != "activity" && b.Type != "restaurant") || !ok || !start.Valid || !b.StartTime.Valid || !b.EndTime.Valid ||
+		start.Time.Equal(b.StartTime.Time) || !b.EndTime.Time.After(b.StartTime.Time) {
 		return pgtype.Timestamptz{}
 	}
-	return pgtype.Timestamptz{Time: start.Time.Add(b.EndTime.Time.Sub(b.StartTime.Time)), Valid: true}
+	// As if in UTC, where no day is shorter than another.
+	shown := func(t time.Time) time.Time {
+		t = t.In(loc)
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.UTC)
+	}
+	from, to := shown(b.StartTime.Time), shown(b.EndTime.Time)
+	midnight := func(t time.Time) bool { return t.Equal(t.Truncate(24 * time.Hour)) }
+	if midnight(from) || midnight(to) || (to.Sub(from) > 24*time.Hour && start.Time.After(b.StartTime.Time) && start.Time.Before(b.EndTime.Time)) {
+		return pgtype.Timestamptz{}
+	}
+	end := shown(start.Time).Add(to.Sub(from))
+	return pgtype.Timestamptz{Time: time.Date(end.Year(), end.Month(), end.Day(), end.Hour(), end.Minute(), end.Second(), 0, loc), Valid: true}
 }
 
 // endsNoMore reports whether the end of a booking is not that of the start a mail

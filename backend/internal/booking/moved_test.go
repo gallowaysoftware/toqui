@@ -30,6 +30,13 @@ func TestZoned_NewsThatNamesNoPlaceKeepsTheBookingsClock(t *testing.T) {
 		{"a place in the mail", "Now in STOCKHOLM, 16:00", "Stockholm", "", "2027-03-15T15:00:00Z"},
 		{"with its accents", "Nu i Malmö, 16:00", "Malmo", "", "2027-03-15T15:00:00Z"},
 		{"only its name", "Night photography walk, 16:00", "Night photography walk", "Night Photography Walk", "2027-03-15T16:00:00Z"},
+		{"in lower case, as a word", "Questions? Contact us. 16:00", "US", "", "2027-03-15T16:00:00Z"},
+		{"in capitals", "Now in the UK, 16:00", "UK", "", "2027-03-15T15:00:00Z"},
+		{"within another word", "Open from eleven, 16:00", "Rome", "", "2027-03-15T16:00:00Z"},
+		{"in a script with no spaces", "集合場所は東京駅です 16:00", "東京", "", "2027-03-15T15:00:00Z"},
+		{"its name and a word more", "Night photography walk deluxe, 16:00", "Night photography walk deluxe", "", "2027-03-15T16:00:00Z"},
+		{"a spot", "Main entrance, 16:00", "", "Main entrance", "2027-03-15T16:00:00Z"},
+		{"the same place", "Place: same as before, 16:00", "", "same as before", "2027-03-15T16:00:00Z"},
 		{"an address", "Drottninggatan 1, 16:00", "", "Drottninggatan 1", "2027-03-15T15:00:00Z"},
 	} {
 		p := ParsedBooking{Type: "tour", Title: "Night photography walk", MailKind: mailNotice, StartTime: "2027-03-15T16:00", Timezone: "Europe/Stockholm", ZonePlace: tc.place, Address: tc.address, text: tc.text}
@@ -56,6 +63,26 @@ func TestEndsLater(t *testing.T) {
 			t.Errorf("%s ends %q, want %q", bookingType, got, want)
 		}
 	}
+	rome := func(from, to, at string) string {
+		stamp := func(s string) pgtype.Timestamptz { return bookingTimestamptz(s, "Europe/Rome") }
+		b := dbgen.Booking{Type: "tour", StartTime: stamp(from), EndTime: stamp(to), Timezone: pgtype.Text{String: "Europe/Rome", Valid: true}}
+		if end := endsLater(b, stamp(at)); end.Valid {
+			loc, _ := LoadZone("Europe/Rome")
+			return end.Time.In(loc).Format("2006-01-02T15:04")
+		}
+		return ""
+	}
+	for _, tc := range [][4]string{
+		{"2027-03-27T09:00", "2027-03-28T17:00", "2027-04-03T09:00", "2027-04-04T17:00"}, // over the change of the clocks
+		{"2027-03-15", "2027-03-15T17:00", "2027-03-15T08:30", ""},
+		{"2027-03-15T14:30", "2027-03-15", "2027-03-16T09:00", ""},
+		{"2027-03-15T09:00", "2027-03-18T17:00", "2027-03-17T08:00", ""},
+		{"2027-03-15T14:30", "2027-03-15T18:30", "2027-03-15T16:00", "2027-03-15T20:00"},
+	} {
+		if got := rome(tc[0], tc[1], tc[2]); got != tc[3] {
+			t.Errorf("%s to %s, moved to %s, ends %q, want %q", tc[0], tc[1], tc[2], got, tc[3])
+		}
+	}
 	if b := walkAs("tour"); endsLater(b, b.StartTime).Valid {
 		t.Error("one that is not moved has a new end")
 	}
@@ -72,9 +99,14 @@ func TestOnClockOf_ATourMovedTakesAsLong(t *testing.T) {
 }
 
 func TestPricedAsIn(t *testing.T) {
+	rides := 0
 	ride := func(price amount, currency string) ParsedBooking {
-		p := ParsedBooking{Type: "train", Price: price, Currency: currency}
-		p.priced()
+		rides++
+		p := ParsedBooking{
+			Type: "train", Title: "Train", Price: price, Currency: currency, StartTime: time.Date(2027, 3, rides, 9, 0, 0, 0, time.UTC).Format("2006-01-02T15:04"),
+			DepartureLocation: "Seoul", ArrivalLocation: "Busan",
+		}
+		p.tidy()
 		return p
 	}
 	for _, tc := range []struct {
@@ -90,12 +122,16 @@ func TestPricedAsIn(t *testing.T) {
 		{"one with none", "EUR 100.00", ride("100", "EUR"), ride("", "EUR"), [2]int64{10000, 0}},
 		{"thousands with dots", "₫2.814.400 and ₫3.052.400", ride("2814.4", "VND"), ride("3052.4", "VND"), [2]int64{2814400, 3052400}},
 		{"and in hundredths", "Rp 2.854.100 / Rp 2.234.500", ride("2854.1", "IDR"), ride("2234.5", "IDR"), [2]int64{285410000, 223450000}},
+		{"points", "Total $45.50. You earned 45,500 points. $12.00", ride("45.5", "USD"), ride("12", "USD"), [2]int64{4550, 1200}},
 		{"three digits after a dot", "KWD 12.500", ride("12.5", "KWD"), ride("", "KWD"), [2]int64{1250, 0}},
 	} {
 		p := tc.first
-		p.AlsoBooked = furtherBookings{tc.other}
-		p.pricedAsIn(tc.text)
-		if got := [2]int64{p.PriceCents, p.AlsoBooked[0].PriceCents}; got != tc.want {
+		p.AlsoBooked, p.text = furtherBookings{tc.other}, tc.text
+		all := p.each()
+		if len(all) != 2 {
+			t.Fatalf("%s: %d bookings", tc.name, len(all))
+		}
+		if got := [2]int64{all[0].PriceCents, all[1].PriceCents}; got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
 		}
 	}
@@ -125,5 +161,17 @@ func TestTypedAs(t *testing.T) {
 		if p.typedAs(tc.booked); p.Type != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, p.Type, tc.want)
 		}
+	}
+}
+
+func TestZoned_NewsOfARideThatNamesNoPlace(t *testing.T) {
+	athens := dbgen.Trip{Timezone: pgtype.Text{String: "Europe/Athens", Valid: true}}
+	ferry := ParsedBooking{Type: "ferry", MailKind: mailNotice, StartTime: "2027-06-02T10:00", EndTime: "2027-06-02T14:30", EndTimezone: "Europe/London"}
+	if ferry.zoned(athens); ferry.EndTimezone != "" || ferry.Timezone != "Europe/Athens" || !ferry.guessed {
+		t.Errorf("a ferry: from %q to %q", ferry.Timezone, ferry.EndTimezone)
+	}
+	driver := ParsedBooking{Type: "transfer", MailKind: mailNotice, StartTime: "2027-03-15T09:00", Timezone: "Europe/London", Details: []byte(`{"pickup_location":"Hotel lobby"}`)}
+	if driver.zoned(athens); driver.Timezone != "Europe/Athens" || driver.guessed {
+		t.Errorf("a transfer not booked yet: %q", driver.Timezone)
 	}
 }
