@@ -3,7 +3,9 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/go-pdf/fpdf"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -555,6 +558,35 @@ func TestIngestEmail_KeepsTheForwardsDateFromTheParser(t *testing.T) {
 	}
 	if !strings.Contains(ai.asked, "Your stay is confirmed") || strings.Contains(ai.asked, date) {
 		t.Errorf("asked %q, want the text without the date in the header", ai.asked)
+	}
+}
+
+func TestIngestEmail_HandsOverSubjectAndTicket(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	doc := fpdf.New("P", "mm", "A4", "")
+	doc.AddPage()
+	doc.SetFont("Helvetica", "", 11)
+	doc.Cell(40, 6, "Check-in")
+	doc.Cell(40, 6, "15:00")
+	var ticket bytes.Buffer
+	if err := doc.Output(&ticket); err != nil {
+		t.Fatal(err)
+	}
+	ai := &promptedProvider{cannedAIProvider: cannedAIProvider{json: stay("PNR1", hotel, "2027-03-14", "2027-03-20")}}
+	h := handlers.NewBookingHandler(booking.NewService(env.Pool, ai), dbgen.New(env.Pool))
+	resp, err := h.IngestEmail(auth.ContextWithUserID(context.Background(), user), connect.NewRequest(&toquiv1.IngestEmailRequest{
+		RawEmail: "From: a@example.com\r\nSubject: Fwd: Your stay PNR1\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n" +
+			"--b\r\nContent-Type: text/html\r\n\r\n<table><tr><td>Nights</td><td>6</td></tr></table>\r\n" +
+			"--b\r\nContent-Type: application/pdf; name=v.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n" + base64.StdEncoding.EncodeToString(ticket.Bytes()) + "\r\n--b--\r\n",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "Subject: Your stay PNR1\n\nNights | 6\n\nAttached: v.pdf\nCheck-in | 15:00"
+	if got := resp.Msg.Bookings[0].RawSource; got != want || !strings.Contains(ai.asked, want) {
+		t.Errorf("kept %q and asked %q, want %q in both", got, ai.asked, want)
 	}
 }
 

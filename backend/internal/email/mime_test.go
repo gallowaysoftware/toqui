@@ -120,6 +120,30 @@ func TestParse_Parts(t *testing.T) {
 	}
 }
 
+func TestParse_Calendar(t *testing.T) {
+	ics := func(lines string) string {
+		return "Content-Type: text/calendar; charset=utf-8\r\n\r\nBEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nDTSTART:19701025T030000\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:1@x\r\n" + lines +
+			"\r\nBEGIN:VALARM\r\nDESCRIPTION:Reminder\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR"
+	}
+	const dinner = "SUMMARY:Dinner\\, at Prova\r\nDTSTART;TZID=Europe/Rome:20270612T193000\r\nDTEND;TZID=Europe/Rome:20270612T213000\r\nLOCATION:Piazza Prova 5\\, \r\n Rome"
+	for name, tc := range map[string]struct{ text, event, want string }{
+		"details only there": {
+			"See the file", dinner, "See the file\n\nCalendar entry:\nDinner, at Prova\nStarts: 2027-06-12 19:30\nEnds: 2027-06-12 21:30\nPiazza Prova 5, Rome",
+		},
+		"a forward's own hour is none of the booking": {
+			"Sent: Monday, November 30, 2026 4:02 PM\nSee the file", "SUMMARY:Dinner", "Sent: Monday, November 30, 2026 4:02 PM\nSee the file\n\nCalendar entry:\nDinner",
+		},
+		"beside the times of the mail": {"Dinner at 19:30", dinner, "Dinner at 19:30"},
+		"in UTC":                       {"See the file", "SUMMARY:Class\r\nDTSTART:20270404T100500Z\r\nDTEND:20270404T123000Z", "See the file\n\nCalendar entry:\nClass\nStarts: 2027-04-04"},
+		"in UTC, near midnight":        {"See the file", "SUMMARY:Class\r\nDTSTART:20270404T230500Z", "See the file\n\nCalendar entry:\nClass"},
+		"whole days":                   {"See the file", "SUMMARY:Stay\r\nDTSTART;VALUE=DATE:20270701\r\nDTEND;VALUE=DATE:20270705", "See the file\n\nCalendar entry:\nStay\nStarts: 2027-07-01"},
+	} {
+		if got := Parse("From: a@b.com\r\n" + multipartOf("mixed", plainPart(tc.text), ics(tc.event), ics(tc.event))).Body; got != tc.want {
+			t.Errorf("%s: got\n%s\nwant\n%s", name, got, tc.want)
+		}
+	}
+}
+
 func TestParse_OnlySoManyPDFs(t *testing.T) {
 	parts := []string{plainPart("Tickets")}
 	for i := range maxPDFs + 2 {

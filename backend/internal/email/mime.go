@@ -28,7 +28,8 @@ func (c content) all() string {
 
 // mimeReader reads the parts of one mail.
 type mimeReader struct {
-	pdfs map[string]bool // those read, which some mails attach to two parts
+	pdfs   map[string]bool // those read, which some mails attach to two parts
+	events map[string]bool // what its calendar files say
 }
 
 type header interface{ Get(key string) string }
@@ -59,6 +60,12 @@ func (r mimeReader) read(h header, body io.Reader, depth int) content {
 		return r.pdf(name, body, encoding)
 	case kind == "message/rfc822", kind == "message/global", ext == ".eml":
 		return r.mail(body, encoding, depth)
+	case kind == "text/calendar", kind == "application/ics", ext == ".ics":
+		b, _ := io.ReadAll(io.LimitReader(body, maxPartBytes))
+		if said := events(toUTF8(undoEncoding(string(b), encoding), params["charset"])); said != "" {
+			r.events[said] = true
+		}
+		return content{}
 	case kind == "text/plain", kind == "text/html", kind == "application/octet-stream" && (ext == ".html" || ext == ".htm"),
 		strings.HasPrefix(kind, "text/") && depth == 0:
 		b, _ := io.ReadAll(io.LimitReader(body, maxPartBytes))

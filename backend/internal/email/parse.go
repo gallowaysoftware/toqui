@@ -3,10 +3,12 @@ package email
 import (
 	"encoding/base64"
 	"io"
+	"maps"
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -72,11 +74,19 @@ func Parse(raw string) ParsedEmail {
 		// Not a structured email — treat the whole thing as the body.
 		return ParsedEmail{Body: tidy(raw)}
 	}
-	r := mimeReader{pdfs: map[string]bool{}}
+	r := mimeReader{pdfs: map[string]bool{}, events: map[string]bool{}}
+	body := r.read(msg.Header, msg.Body, 0).all()
+	if !namesHour(body) {
+		// Its times are often in UTC, and beside those of the mail would be
+		// taken for a change or for another booking.
+		for _, said := range slices.Sorted(maps.Keys(r.events)) {
+			body += "\n\nCalendar entry:\n" + said
+		}
+	}
 	return ParsedEmail{
 		FromAddress: parseFromAddress(msg.Header.Get("From")),
 		Subject:     decodeHeader(msg.Header.Get("Subject")),
-		Body:        tidy(r.read(msg.Header, msg.Body, 0).all()),
+		Body:        tidy(body),
 	}
 }
 
