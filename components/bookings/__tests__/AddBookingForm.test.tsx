@@ -28,7 +28,7 @@ const press = async () => {
   });
 };
 const answer = (
-  booking: { title?: string; provider?: string },
+  booking: { title?: string; provider?: string; closedToMails?: boolean },
   extra: {
     wasUpdated?: boolean;
     matchedExisting?: boolean;
@@ -253,5 +253,20 @@ describe("AddBookingForm", () => {
     unmount();
     render(form({ autoFocus: true }));
     expect(screen.getByTestId("booking-text")).toHaveFocus();
+  });
+
+  it("says why a booking whose times the person set was left alone", async () => {
+    ingest.mutateAsync.mockResolvedValueOnce(
+      answer(
+        { title: "Hyatt Regency", closedToMails: true },
+        { matchedExisting: true },
+      ),
+    );
+    render(form());
+    paste("Hyatt changed");
+    await press();
+    expect(screen.getByTestId("booking-added")).toHaveTextContent(
+      "You set the times of Hyatt Regency yourself, so this email changed nothing.",
+    );
   });
 });

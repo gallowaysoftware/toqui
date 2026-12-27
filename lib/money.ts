@@ -48,7 +48,8 @@ export function priceText(cents: bigint, currency: string): string {
 }
 
 // Two digits at most after the last mark are cents; groups of three are thousands.
-const TYPED = /^(\d{1,10}|\d{1,3}([.,])\d{3}(?:\2\d{3}){0,2})(?:([.,])(\d{1,2}))?$/;
+const TYPED =
+  /^(\d{1,10}|\d{1,3}([.,])\d{3}(?:\2\d{3}){0,2})(?:([.,])(\d{1,2}))?$/;
 
 /** What was typed as a stored price; null for anything that is not one amount above zero. */
 export function parsePrice(typed: string, currency: string): bigint | null {

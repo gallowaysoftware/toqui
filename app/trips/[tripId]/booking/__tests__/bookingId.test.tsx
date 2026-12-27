@@ -129,9 +129,9 @@ beforeEach(() => {
 describe("a booking's page", () => {
   it("says what was booked, when, where and for how much", () => {
     open(hotel());
-    expect(screen.getByRole("heading", { name: "Hyatt Regency" })).toHaveTextContent(
-      "Hyatt Regency",
-    );
+    expect(
+      screen.getByRole("heading", { name: "Hyatt Regency" }),
+    ).toHaveTextContent("Hyatt Regency");
     expect(text("booking-when")).toContain(
       "Check-inSat, Mar 20, 2027 · 15:00Check-outTue, Mar 23, 2027",
     );
