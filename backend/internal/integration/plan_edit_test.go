@@ -755,13 +755,19 @@ func TestPlanEdit_OnATripThatFollowsItsBookings(t *testing.T) {
 	e.say(&recordingAIProvider{turns: [][]ai.Event{
 		planToolTurn("call_hike", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":4,"position":1}`, e.ref("Hike"))),
 		planToolTurn("call_cruise", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":2}`, e.ref("Cruise"))),
-		textTurn("Moved."),
+		textTurn("The cruise is booked for day 3."),
 	}}, e.owner.ID, planning, "Move the hike to day 4 and the cruise to day 2.")
-	moved := "0: Idea@7 | 1: Resort | 2: Cruise | 3: Lunch | 4: Hike Museum | 9: Late Early"
-	e.wantStored("the chat's moves", moved)
+	e.wantStored("what is booked stays at first", "0: Idea@7 | 1: Resort | 3: Cruise Lunch | 4: Hike Museum | 9: Late Early")
 	if got := e.planResult("call_hike").PlanNow; len(got) != 2 || got[1].Day != 4 || !strings.Contains(got[1].Date, "Mar 16 2027") || len(got[1].Items) != 2 {
 		t.Errorf("plan_now = %+v, want days 3 and 4 as stored, day 4 on Mar 16", got)
 	}
+	e.say(&recordingAIProvider{turns: [][]ai.Event{
+		planToolTurn("call_cruise_1", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":2}`, e.ref("Cruise"))),
+		planToolTurn("call_cruise_2", "move_itinerary_items", fmt.Sprintf(`{"items":[%q],"to_day":2}`, e.ref("Cruise"))),
+		textTurn("Moved."),
+	}}, e.owner.ID, planning, "Move the cruise to day 2, I have changed the booking.")
+	moved := "0: Idea@7 | 1: Resort | 2: Cruise | 3: Lunch | 4: Hike Museum | 9: Late Early"
+	e.wantStored("the chat's moves", moved)
 
 	book(cruise)
 	e.wantStored("the cruise sent again, unchanged", moved)

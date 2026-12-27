@@ -85,6 +85,20 @@ func TestWantsOnlyIdeas(t *testing.T) {
 		"where could we eat? please do not add any of them for now.",
 		"what else is there? don't add yet",
 		"give me some ideas, don't save them",
+		"Just give me three ideas for a rainy afternoon on day 5 — ideas only for now, don't book anything.",
+		"just need three ideas for now",
+		"Just three ideas for something for a rainy afternoon on Sunday please, and that's all for now",
+		"Tu peux nous proposer trois idées d'activité calme ? On veut juste des idées pour l'instant.",
+		"Nur ein paar Ideen für Samstag bitte",
+		"Solo ideas por ahora, gracias",
+		"土曜の午後、アイデアだけください",
+		"アイデアだけでいいです",
+		"Nur Ideen, bitte nichts buchen",
+		"Juste des idées, ne réserve rien",
+		"Juste quelques idées, ne mets rien dans le plan",
+		"Solo idee, non prenotare niente",
+		"Solo ideas por ahora, no añadas nada",
+		"ideas only please, don't plan anything",
 	} {
 		if !wantsOnlyIdeas(message) || HoldFor(message) != HoldIdeas {
 			t.Errorf("%q asks for ideas only", message)
@@ -112,6 +126,19 @@ func TestWantsOnlyIdeas(t *testing.T) {
 		"just ideas for day 2, but add the museum to day 3",
 		"day 3 is full, don't add anything",
 		"just some ideas we had: shrine on day 1, ramen on day 2",
+		"just add the ideas to day 3",
+		"Just give me three ideas for day 2 and add the best one",
+		"juste des idées pour lundi, et ajoute le musée à mardi",
+		"book anything you like for day 3",
+		"Nicht nur Ideen bitte, sondern ein volles Programm für Samstag",
+		"Pas seulement des idées, un vrai programme pour samedi",
+		"アイデアだけでなく、予定に組み込んでください",
+		"Find us a dinner place for Monday, but don't book anything yet.",
+		"We need a hotel in Kyoto for the first 3 nights, don't book it yet",
+		"Any solo travel ideas for day 3?",
+		"Nur ein paar Ideen für Samstag und verschiebe das Museum auf Sonntag",
+		"Solo unas ideas para el sábado, y mueve la cena al domingo",
+		"Juste des idées pour lundi et supprime le musée mardi",
 	} {
 		if wantsOnlyIdeas(message) {
 			t.Errorf("%q does not ask for ideas only", message)
@@ -620,6 +647,33 @@ func TestReply_ADayThatIsOverStaysHeld(t *testing.T) {
 				}
 				if len(tool.steps) != tc.calls {
 					t.Errorf("the tool was called %d times, want %d", len(tool.steps), tc.calls)
+				}
+				last := provider.requests[len(provider.requests)-1].Messages
+				if got := last[len(last)-1].Content; strings.Contains(got, "call again now") {
+					t.Errorf("the model was told %q", got)
+				}
+			})
+		})
+	}
+}
+
+// The traveler did ask for the move, and nothing but a changed booking makes it
+// right.
+func TestReply_WhatIsBookedStaysWhereItIs(t *testing.T) {
+	const booked, reply = `{"status":"it_is_booked","moved_count":0,"message":"NOTHING WAS MOVED: booked for the day it is on: \"Train\"."}`, "The train is booked for Thursday. Change it with the railway first."
+	for name, streams := range map[string][]scriptedStream{
+		"said so":               {toolStream("move_itinerary_items"), stream(text(reply), done("end_turn"))},
+		"said nothing at first": {toolStream("move_itinerary_items"), stream(done("end_turn")), stream(text(reply), done("end_turn"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				provider := &scriptedProvider{streams: streams}
+				svc, _ := planService(provider)
+				move := &answersTool{fakeTool: fakeTool{name: "move_itinerary_items"}, answers: []string{booked}}
+				create := &answersTool{fakeTool: fakeTool{name: "create_itinerary_items"}, answers: []string{`{"persisted":true}`}}
+				events := sendWith(t, svc, SendMessageParams{UserID: traveler, Content: "Add the train to Friday instead", Mode: "planning", ExtraTools: []tools.Tool{move, create}})
+				if got := completed(events); got != reply+"\n\n"+nothingChangedNote || len(move.steps) != 1 || len(create.steps) != 0 {
+					t.Errorf("reply = %q after %d moves and %d saves", got, len(move.steps), len(create.steps))
 				}
 				last := provider.requests[len(provider.requests)-1].Messages
 				if got := last[len(last)-1].Content; strings.Contains(got, "call again now") {

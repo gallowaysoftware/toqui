@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
@@ -22,7 +21,7 @@ const (
 	maxNotices        = 4
 	// How much of the mail is quoted about a notice.
 	quoteBefore, quoteAfter = 70, 40
-	// Within deadlinesNear of its start a booking or plan item gets the usual
+	// Within deadlinesNear of its start a booking gets the usual
 	// notices worked out even where no mail names one: the traveler may.
 	deadlinesNear = 72 * time.Hour
 )
@@ -204,7 +203,7 @@ func (u upcoming) line(now time.Time) string {
 // deadlineLines works out, for what starts next, when a notice of so many hours
 // or days before it runs out, and whether it has: a model that does the sum
 // tells travelers that they can still cancel for free when they cannot.
-func deadlineLines(now time.Time, tripZone string, start pgtype.Date, bookings []dbgen.Booking, items []dbgen.ItineraryItem) string {
+func deadlineLines(now time.Time, bookings []dbgen.Booking, items []dbgen.ItineraryItem) string {
 	var next []upcoming
 	add := func(u upcoming) {
 		over := u.at
@@ -252,14 +251,7 @@ func deadlineLines(now time.Time, tripZone string, start pgtype.Date, bookings [
 				continue
 			}
 			add(upcoming{title: it.Title.String, at: it.StartTime.Time.In(zone), notices: u.notices})
-			continue
 		}
-		zone, ok := booking.LoadZone(cmp.Or(it.Timezone.String, tripZone))
-		if !ok || !start.Valid || !it.LocalStartTime.Valid() || !it.DayNumber.Valid || it.DayNumber.Int32 < 1 {
-			continue
-		}
-		day := start.Time.AddDate(0, 0, int(it.DayNumber.Int32)-1)
-		add(upcoming{title: it.Title.String, at: time.Date(day.Year(), day.Month(), day.Day(), 0, it.LocalStartTime.Minute(), 0, 0, zone)})
 	}
 	if len(next) == 0 {
 		return ""
@@ -270,7 +262,7 @@ func deadlineLines(now time.Time, tripZone string, start pgtype.Date, bookings [
 	for _, u := range next[:min(len(next), maxDeadlineStarts)] {
 		sb.WriteString(u.line(now))
 	}
-	sb.WriteString("\nWhat a notice is for, and whether it is about this booking, is what the mail or the traveler says. One of 24 hours may be for checking in and not for cancelling.")
+	sb.WriteString("\nWhat a notice is for, and whether it is about this booking, is what the mail or the traveler says. One of 24 hours may be for checking in and not for cancelling. What is on the plan and not booked has nothing to cancel: give no deadline for it.")
 	return sb.String()
 }
 

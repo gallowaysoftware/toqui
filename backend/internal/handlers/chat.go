@@ -398,7 +398,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 			tripStatus = companionStatus
 		}
 		params.ExtraSystemContext = buildTripContext(todayLine(now, req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole, userID)
-		params.Clock = strings.TrimSpace(clockLine(now, req.Msg.TimeZone, zoneNow) + deadlineLines(now, zoneNow, tripStartDate, existingBookings, existingItinerary))
+		params.Clock = strings.TrimSpace(clockLine(now, req.Msg.TimeZone, zoneNow) + overLine(now, req.Msg.TimeZone, zoneNow, dateOrNil(tripEndDate)) + deadlineLines(now, existingBookings, existingItinerary))
 		if t == nil {
 			params.ExtraSystemContext = todayLine(now, req.Msg.TimeZone, "") + "\n\n" + noTripContext
 		}
@@ -1430,6 +1430,7 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	} else {
 		sb.WriteString("\n\nITINERARY TOOL USAGE: ALWAYS use the create_itinerary_items tool when you suggest specific activities, meals, sightseeing, or experiences for the trip. If you mention a concrete place or activity the traveler should do, save it to the itinerary — don't just describe it in prose. The user expects items to appear in their itinerary view. Only skip the tool for abstract questions about transport logistics, safety, budgets, or general destination info where no specific activity is being recommended.")
 		sb.WriteString("\nCRITICAL: NEVER describe an itinerary plan in text without also calling create_itinerary_items to save it. If you mention specific activities, restaurants, or attractions for specific days, you MUST create itinerary items for them. The user's itinerary is only useful if it's saved — text descriptions alone are not visible in their trip plan.")
+		sb.WriteString("\nTHE EXCEPTION: when the traveler says, in any language, that they only want ideas or suggestions, or that nothing is to be saved or booked yet (\"just give me three ideas\", \"juste des idées pour l'instant\"), call no itinerary tool: give the ideas in your reply and offer to add the ones they like.")
 	}
 	if !readOnly {
 		sb.WriteString(planEditingHead(len(itineraryItems) > 0))
