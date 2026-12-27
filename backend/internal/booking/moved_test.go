@@ -192,3 +192,21 @@ func TestZoned_NewsOfARideThatNamesNoPlace(t *testing.T) {
 		t.Errorf("a rental that names its return alone ends in %q", returned.EndTimezone)
 	}
 }
+
+func TestMergeTransfer_NewsWithAFurtherTripAndNoPlaceKeepsTheClock(t *testing.T) {
+	booked := dbgen.Booking{
+		Type: "transfer", Title: "Transfer", Timezone: pgtype.Text{String: "Asia/Tokyo", Valid: true}, StartTime: bookingTimestamptz("2027-05-10T08:00", "Asia/Tokyo"),
+		DetailsJson: []byte(`{"pickup_location":"Haneda Airport","dropoff_location":"Hotel Gracery","pickup_time":"2027-05-10T08:00","flight_number":"NH106"}`),
+	}
+	for _, zone := range []string{"", "Europe/London"} {
+		p := ParsedBooking{
+			Type: "transfer", Title: "Transfer", MailKind: mailNotice, StartTime: "2027-05-10T09:00", Timezone: zone,
+			Details: []byte(`{"trips":[{"pickup_time":"2027-05-10T09:00","flight_number":"NH106"},{"pickup_time":"2027-05-14T11:00","flight_number":"NH107"}]}`),
+		}
+		p.zoned(dbgen.Trip{Timezone: pgtype.Text{String: "Europe/Rome", Valid: true}})
+		m := p.mergeInto(booked, sameThingNamed, "").mail
+		if got := bookingTimestamptz(m.StartTime, m.Timezone); m.Timezone != "Asia/Tokyo" || !got.Time.Equal(bookingTimestamptz("2027-05-10T09:00", "Asia/Tokyo").Time) {
+			t.Errorf("parsed in %q: %s in %q", zone, m.StartTime, m.Timezone)
+		}
+	}
+}

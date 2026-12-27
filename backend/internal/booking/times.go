@@ -98,7 +98,7 @@ func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 }
 
 // asBefore are words said of a place in place of its name.
-var asBefore = []string{"same", "unchanged", "before", "tbd", "tba", "unverandert", "inchange", "inchangee", "mismo", "misma", "invariato", "inalterado", "変更なし"}
+var asBefore = []string{"same", "unchanged", "before", "tbd", "tba", "unverandert", "inchange", "inchangee", "mismo", "misma", "cambios", "invariato", "inalterado", "変更なし"}
 
 // namesPlace reports whether a text is the name of a place, and not of a spot
 // such as the lobby or word that it is as before.
@@ -108,8 +108,8 @@ func namesPlace(s string) bool {
 }
 
 // saysPlace reports whether the mail names a place that its zone can be of, and
-// not just the hotel or the restaurant: a parser gives that as the place too. A
-// meeting point is no such place: most are a spot, in any words.
+// not just the hotel or the restaurant: a parser gives that as the place too. Where
+// a tour meets is no such place: most are a spot, in any words.
 func (p ParsedBooking) saysPlace() bool {
 	names := []string{p.Provider, withoutMark(p.Title)}
 	if p.Type != "car_rental" { // which is named by its pickup
@@ -124,8 +124,10 @@ func (p ParsedBooking) saysPlace() bool {
 		return true
 	}
 	from, to := rideEnds(p.Details, p.DepartureLocation, p.ArrivalLocation)
-	places := []string{p.Address, from, to, detail(p.Details, "address")}
+	places := []string{p.Address, detail(p.Details, "address")}
 	switch p.Type {
+	case "train", "bus", "ferry", "cruise":
+		places = append(places, from, to)
 	case "car_rental":
 		places = append(places, detail(p.Details, "pickup_location"))
 	case "transfer":

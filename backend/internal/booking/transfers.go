@@ -254,7 +254,7 @@ func (m flightMerge) mergeTransfer(b dbgen.Booking, p ParsedBooking) flightMerge
 		}
 	}
 	// The parser guesses a zone for a notice that names no town.
-	guessed := p.MailKind == mailNotice && !adds
+	guessed := p.MailKind == mailNotice && (!adds || !p.saysPlace())
 	if _, ok := LoadZone(b.Timezone.String); ok && (fills || !m.all || !timed || guessed || m.mail.Timezone == "") {
 		m.mail.Timezone = b.Timezone.String
 	}
