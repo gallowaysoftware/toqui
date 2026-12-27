@@ -106,7 +106,7 @@ func (p ParsedBooking) each() []ParsedBooking {
 		case b.beside(all[i]) == wholeOf:
 			b.ConfirmationCode = cmp.Or(b.ConfirmationCode, all[i].ConfirmationCode)
 			if b.PriceCents <= 0 {
-				b.PriceCents, b.Currency = all[i].PriceCents, all[i].Currency
+				b.PriceCents, b.Currency, b.PriceIs = all[i].PriceCents, all[i].Currency, all[i].PriceIs
 			}
 			all[i] = b
 			trains := slices.DeleteFunc(slices.Clone(all[i+1:]), func(o ParsedBooking) bool { return o.beside(b) == partOf })
@@ -197,7 +197,7 @@ func (p ParsedBooking) firstOfSummary() ParsedBooking {
 	}
 	first = rest[trains[0]]
 	if !priced && p.PriceCents > 0 {
-		first.PriceCents, first.Currency = p.PriceCents, p.Currency
+		first.PriceCents, first.Currency, first.PriceIs = p.PriceCents, p.Currency, p.PriceIs
 	}
 	first.Title, first.Provider, first.Timezone = cmp.Or(first.Title, p.Title), cmp.Or(first.Provider, p.Provider), cmp.Or(first.Timezone, p.Timezone)
 	first.NumGuests = cmp.Or(first.NumGuests, p.NumGuests)
@@ -210,7 +210,7 @@ func (p *ParsedBooking) addPrice(b ParsedBooking) {
 	switch {
 	case b.PriceCents <= 0:
 	case p.PriceCents <= 0:
-		p.PriceCents, p.Currency = b.PriceCents, b.Currency
+		p.PriceCents, p.Currency, p.PriceIs = b.PriceCents, b.Currency, b.PriceIs
 	case strings.EqualFold(p.Currency, b.Currency):
 		p.PriceCents += b.PriceCents
 	}

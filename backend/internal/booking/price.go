@@ -5,6 +5,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 // wholeCurrencies have no smaller unit, so an amount of them in price_cents is
@@ -47,4 +52,84 @@ func (p *ParsedBooking) priced() {
 	if n, ok := p.Price.number(); ok {
 		p.PriceCents = int64(math.Round(n * float64(UnitsOf(p.Currency))))
 	}
+}
+
+// pricesAll is false of a later mail's price that is of a seat, a bag or a
+// refund and not of all that b books. A lower one in a notice is believed only
+// if it is said to be the total and the mail shows why it fell: other dates, or
+// the price there was. A receipt for a bag has a total too.
+func (p *ParsedBooking) pricesAll(b dbgen.Booking) bool {
+	if p.PriceIs == pricePart && (b.PriceCents.Valid || p.MailKind != mailItinerary) {
+		return false
+	}
+	if p.MailKind != mailNotice && p.MailKind != mailCancellation || !b.PriceCents.Valid {
+		return true
+	}
+	if p.Currency != b.Currency.String {
+		return false
+	}
+	return p.PriceCents >= b.PriceCents.Int64 ||
+		p.MailKind == mailNotice && p.PriceIs == priceTotal && (p.otherDates(b) || namesPrice(p.text, b.PriceCents.Int64, b.Currency.String))
+}
+
+const (
+	priceTotal = "total"
+	pricePart  = "part"
+)
+
+// otherDates compares dates as they are written, each on its own clock: two
+// mails about one stay may be read in neighboring zones.
+func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
+	loc, ok := LoadZone(b.Timezone.String)
+	if !ok {
+		return false
+	}
+	other := func(text string, was pgtype.Timestamptz) bool {
+		if len(text) < len(time.DateOnly) || !was.Valid {
+			return false
+		}
+		if at, err := parseInstant(text); err == nil {
+			text = at.In(loc).Format(time.DateOnly)
+		}
+		_, err := time.Parse(time.DateOnly, text[:len(time.DateOnly)])
+		return err == nil && text[:len(time.DateOnly)] != was.Time.In(loc).Format(time.DateOnly)
+	}
+	// A journey can end on another date there than it is where it starts.
+	return other(p.StartTime, b.StartTime) || b.Type != "flight" && !rides[b.Type] && other(p.EndTime, b.EndTime)
+}
+
+var (
+	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|[€£$¥₩])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩円원]))?`)
+
+	notDigits = regexp.MustCompile(`\D`)
+)
+
+// namesPrice reports whether text has an amount, however it is written. One
+// with no hundredths, thousands or currency is a flight or a room.
+func namesPrice(text string, cents int64, currency string) bool {
+	units := UnitsOf(currency)
+	for _, m := range money.FindAllStringSubmatch(text, -1) {
+		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") {
+			continue
+		}
+		whole := []string{m[2]}
+		if _, after, found := strings.Cut(m[2], " "); found {
+			whole = append(whole, after) // "Room 12 450.00"
+		}
+		for _, w := range whole {
+			n, err := strconv.ParseInt(notDigits.ReplaceAllString(w, ""), 10, 64)
+			if err != nil {
+				continue
+			}
+			n *= units
+			if m[3] != "" && units > 1 {
+				part, _ := strconv.ParseInt(m[3][1:], 10, 64)
+				n += part
+			}
+			if n == cents {
+				return true
+			}
+		}
+	}
+	return false
 }

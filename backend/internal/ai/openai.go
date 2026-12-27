@@ -280,9 +280,8 @@ func (o *OpenAIProvider) buildRequest(req *ChatRequest) map[string]any {
 		body["max_tokens"] = 4096
 	}
 
-	if req.Temperature > 0 {
-		body["temperature"] = req.Temperature
-	}
+	// Zero too: left out, the server samples at a default of its own.
+	body["temperature"] = req.Temperature
 
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))
