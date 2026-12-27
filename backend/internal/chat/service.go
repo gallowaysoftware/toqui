@@ -584,7 +584,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var held bool               // a plan call was held for confirmation (HeldStatus)
 	var dayHeld bool            // or because its day is over or none of the trip (HeldDayStatus, HeldNoSuchDayStatus), and nothing was changed since
 	var dayRetried bool         // told once that a change held for its day was not made
-	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus) or with its time (HeldTimeStatus)
+	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus) or with its time (HeldTimeStatus) or for the items named (HeldWholeDayStatus)
 	var bookedHeld bool         // or because it would move what is booked (HeldBookedStatus), and nothing was changed since
 	heldSteps := 0              // the steps that ended with a held call, up to maxHeldSteps
 	steps := maxToolLoopIterations
@@ -708,7 +708,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			switch statusOf(tr.Content) {
 			case HeldDayStatus, HeldNoSuchDayStatus:
 				dayHeld = true
-			case HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus:
+			case HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus, HeldWholeDayStatus:
 				heldToRedo = true
 			case HeldBookedStatus:
 				bookedHeld = true

@@ -1190,7 +1190,7 @@ func TestChat_MovingADayOntoAnotherAndDroppingWhatWasThere(t *testing.T) {
 		textTurn("The hike is on day 7 and what was there is gone."),
 	}}
 
-	e.say(provider, e.editor.ID, planning, "Move the hike to the second last day and drop whatever was there.")
+	e.say(provider, e.editor.ID, planning, "Move everything on the day of the hike to the second last day and drop whatever was there.")
 
 	e.wantStored("the hike day replaced day 7", "7: Hike Lunch | 8: Market")
 	got := e.planResult("call_move")

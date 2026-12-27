@@ -84,6 +84,9 @@ const (
 	HeldNoSuchDayStatus = "date_outside_trip"
 	// HeldBookedStatus is for a call that would move what is booked.
 	HeldBookedStatus = "it_is_booked"
+	// HeldWholeDayStatus is for a call that would move a day where one thing on it
+	// was named.
+	HeldWholeDayStatus = "one_item_was_named"
 	// ForThisTurn comes before what a result says for its own turn only.
 	ForThisTurn = " For this reply: "
 	// HeldMessage and HeldIdeasMessage open that result's message. The rest of
@@ -113,7 +116,7 @@ func HoldFor(message string) Hold {
 
 func wasHeld(result string) bool {
 	switch statusOf(result) {
-	case HeldStatus, HeldDayStatus, HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus, HeldNoSuchDayStatus, HeldBookedStatus:
+	case HeldStatus, HeldDayStatus, HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus, HeldNoSuchDayStatus, HeldBookedStatus, HeldWholeDayStatus:
 		return true
 	}
 	return false

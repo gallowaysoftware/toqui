@@ -14,7 +14,9 @@ import (
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
+	"github.com/gallowaysoftware/toqui/backend/internal/chat"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
+	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
 
 func TestDatesNamed(t *testing.T) {
@@ -296,5 +298,54 @@ func TestHoldWrongDays_AMoveFromOneDateToAnother(t *testing.T) {
 	}
 	if got := daysByNumber("day 5 may be better"); len(got) != 1 || got[0] != 5 {
 		t.Errorf("daysByNumber = %v", got)
+	}
+}
+
+func TestMoveTool_OneItemNamedIsNotItsDay(t *testing.T) {
+	plan := func() []dbgen.ItineraryItem {
+		return append(kyoto(), planItem(uuid.NewString(), 7, 2, "Picnic lunch"), booked(planItem(uuid.NewString(), 3, 4, "Train 4136 Kyoto - Osaka")))
+	}
+	for name, tc := range map[string]struct {
+		said, args string
+		held       bool
+	}{
+		"an item on the day":               {"Push Onsen or sento soak to day 5", `{"from_day":3,"to_day":5}`, true},
+		"two items to swap":                {"swap onsen or sento soak and picnic lunch", `{"from_day":3,"to_day":7,"existing":"swap"}`, true},
+		"only on the other day of a swap":  {"swap picnic lunch to day 3", `{"from_day":3,"to_day":7,"existing":"swap"}`, true},
+		"on the day moved to, and no swap": {"put day 3 with the picnic lunch", `{"from_day":3,"to_day":7,"existing":"keep"}`, false},
+		"a booked ride by its kind":        {"Move the train to November 2", `{"from_day":3,"to_day":5}`, true},
+		"another ride":                     {"Move the flight to November 2", `{"from_day":3,"to_day":5}`, false},
+		"alone among what can move":        {"move picnic lunch to day 5", `{"from_day":7,"to_day":5}`, false},
+		"the day":                          {"move day 3 to day 5", `{"from_day":3,"to_day":5}`, false},
+		"the whole day, by an item":        {"move everything on the day of the onsen or sento soak to day 5", `{"from_day":3,"to_day":5}`, false},
+		"the day called by an item":        {"move the onsen or sento soak day to day 5", `{"from_day":3,"to_day":5}`, false},
+		"an item and then its day":         {"put onsen or sento soak day 5", `{"from_day":3,"to_day":5}`, true},
+		"a part of a word":                 {"we want picnic lunches on day 5", `{"from_day":7,"to_day":5}`, false},
+		"a run of days":                    {"move onsen or sento soak and the rest", `{"from_day":3,"to_day":5,"day_count":2}`, false},
+	} {
+		p := &fakePlan{items: plan(), edit: &trip.PlanEdit{}}
+		move := NewMoveItineraryTool(p, uuid.New(), uuid.New())
+		move.turn = &planTurn{said: tc.said}
+		_, raw := runPlanTool(t, move, tc.args)
+		if held := strings.Contains(raw, chat.HeldWholeDayStatus); held != tc.held || (len(p.calls) == 0) != held {
+			t.Errorf("%s: %s", name, raw)
+		}
+	}
+	p := &fakePlan{items: plan(), edit: &trip.PlanEdit{}}
+	move := NewMoveItineraryTool(p, uuid.New(), uuid.New())
+	move.turn = &planTurn{said: "swap onsen or sento soak and picnic lunch"}
+	args := json.RawMessage(`{"from_day":3,"to_day":7,"existing":"swap"}`)
+	for call, want := range []int{0, 0, 1} {
+		if call == 2 { // the one before was in the same model call
+			earlier := -1
+			move.turn.day = &earlier
+		}
+		raw, err := move.Execute(context.Background(), args)
+		if err != nil || len(p.calls) != want {
+			t.Errorf("model call %d: %d moves, %v: %s", call, len(p.calls), err, raw)
+		}
+		if call == 0 && (!strings.Contains(string(raw), "to_day 7 for") || !strings.Contains(string(raw), "to_day 3 for")) {
+			t.Errorf("the answer does not give both calls: %s", raw)
+		}
 	}
 }
