@@ -173,10 +173,14 @@ func (u upcoming) line(now time.Time) string {
 		}
 		by := n.from(u.at)
 		if u.dated && !n.days {
-			// Which hour of that day is not known, only the day.
-			by = u.at.AddDate(0, 0, -n.n/24)
+			// The earliest it can be: which hour of the day it starts is not known.
+			by = u.at.AddDate(0, 0, -n.n/24).Add(-time.Duration(n.n%24) * time.Hour)
 		}
 		fmt.Fprintf(&sb, " %s before is %s", n, by.Format(layout))
+		twoDays := u.dated && !n.days && n.n%24 != 0
+		if twoDays {
+			sb.WriteString(" or the day after, by the hour it starts")
+		}
 		last := by
 		if u.dated {
 			last = by.AddDate(0, 0, 1)
@@ -188,6 +192,8 @@ func (u upcoming) line(now time.Time) string {
 			fmt.Fprintf(&sb, ": PASSED %s ago.", howLong(now.Sub(last)))
 		case by.After(now):
 			fmt.Fprintf(&sb, ": STILL OPEN, %s left.", howLong(by.Sub(now)))
+		case twoDays:
+			sb.WriteString(": it may have passed already.")
 		default:
 			sb.WriteString(": that is TODAY, so it may have passed already.")
 		}

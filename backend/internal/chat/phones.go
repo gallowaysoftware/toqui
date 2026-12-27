@@ -16,8 +16,8 @@ var (
 	// before it says so: prices and years are runs of digits too.
 	startsAsPhone = regexp.MustCompile(`^(?:\+|0|\(0\d{1,4}\)|\(\d{2,3}\))`)
 	saysPhone     = regexp.MustCompile(`(?i)(?:\b(?:tel|telephone|phone|call|dial|hotline|helpline|whatsapp)\b|☎|📞|電話)[^\d\n]{0,20}$`)
-	dateOrHours   = regexp.MustCompile(`^(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|(?:\d{1,2}\.)?\d{1,2}-\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}\.\d{1,2}\.\d{2}-|\d{1,2}\.\d{2}[ -]\d{1,2}\.\d{2}|[012]\d[0-5]\d-[012]\d[0-5]\d$)`)
-	pricedIn      = regexp.MustCompile(`^ ?(?:yen|won|euros?|dollars|[A-Z]{3}\b|[€£$¥₩円원])`)
+	dateOrHours   = regexp.MustCompile(`^(?:\d{1,2}\.\d{1,2}\.\d{2}-|(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|(?:\d{1,2}\.)?\d{1,2}-\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}\.\d{2}[ -]\d{1,2}\.\d{2})(?:\D|$)|(?:[01]\d|2[0-4])[0-5]\d-(?:[01]\d|2[0-4])[0-5]\d$)`)
+	pricedIn      = regexp.MustCompile(`^ ?(?:yen|won|euros?|dollars|(?:JPY|KRW|CNY|TWD|HKD|SGD|THB|USD|CAD|AUD|NZD|EUR|GBP|CHF|SEK|NOK|DKK|ISK|MXN)\b|[€£$¥₩円원])`)
 	digits        = regexp.MustCompile(`\d+`)
 )
 

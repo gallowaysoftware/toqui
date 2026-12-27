@@ -583,6 +583,7 @@ func TestFillMissingOrder(t *testing.T) {
 func TestIsDuplicateItem_AtTheHotel(t *testing.T) {
 	stay := dbgen.ItineraryItem{DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Type: pgtype.Text{String: "hotel", Valid: true}, Title: pgtype.Text{String: "Hotel Kanra Kyoto stay", Valid: true}}
 	lunch := dbgen.ItineraryItem{DayNumber: stay.DayNumber, Type: pgtype.Text{String: "meal", Valid: true}, Title: pgtype.Text{String: "Lunch at Hotel Kanra Kyoto", Valid: true}}
+	cruise := dbgen.ItineraryItem{DayNumber: stay.DayNumber, Type: pgtype.Text{String: "transport", Valid: true}, Title: pgtype.Text{String: "Seine dinner cruise", Valid: true}}
 	for _, tc := range []struct {
 		there       dbgen.ItineraryItem
 		kind, title string
@@ -600,6 +601,9 @@ func TestIsDuplicateItem_AtTheHotel(t *testing.T) {
 		{stay, "meal", "Hotel Kanra Kyoto stay", true},
 		{stay, "nightlife", "Drinks at Hotel Kanra Kyoto", false},
 		{lunch, "transport", "Taxi to Hotel Kanra Kyoto", false},
+		{lunch, "transport", "Taxi to lunch at Hotel Kanra Kyoto", false},
+		{stay, "transport", "Taxi to dinner at Hotel Kanra Kyoto", false},
+		{cruise, "meal", "Dinner cruise on the Seine", true},
 	} {
 		if got := isDuplicateItem([]dbgen.ItineraryItem{tc.there}, 1, tc.kind, tc.title); got != tc.want {
 			t.Errorf("%s %q beside %q = %v, want %v", tc.kind, tc.title, tc.there.Title.String, got, tc.want)

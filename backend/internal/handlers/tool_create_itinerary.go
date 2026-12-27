@@ -896,7 +896,8 @@ func planKind(itemType, title string) string {
 	case "meal", "restaurant", "nightlife":
 		return "meal"
 	case "transport", "transfer":
-		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") || mealIn(title) != "" {
+		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") ||
+			strings.Contains(title, "cruise") && mealIn(title) != "" {
 			return ""
 		}
 		return "ride"

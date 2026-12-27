@@ -107,9 +107,17 @@ func TestUpcomingLine_WithNoHour(t *testing.T) {
 	}
 	u := upcoming{title: "Stay", at: time.Date(2027, 3, 29, 0, 0, 0, 0, paris), dated: true, notices: []notice{{n: 24, quote: "24 hours"}, {n: 3, quote: "3 hours"}}}
 	got := u.line(time.Date(2027, 3, 28, 12, 0, 0, 0, paris)) // the clocks have changed that night
-	for _, want := range []string{"24 hours before is Sunday, March 28, 2027: that is TODAY", "3 hours before is Monday, March 29, 2027: STILL OPEN"} {
+	for _, want := range []string{"24 hours before is Sunday, March 28, 2027: that is TODAY", "3 hours before is Sunday, March 28, 2027 or the day after, by the hour it starts: STILL OPEN, 9 h left"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in %s", want, got)
 		}
+	}
+	// It may start at 09:00, and then this ran out an hour ago.
+	u.notices = []notice{{n: 12, quote: "12 hours"}}
+	if got := u.line(time.Date(2027, 3, 28, 22, 0, 0, 0, paris)); !strings.Contains(got, "it may have passed already") {
+		t.Errorf("12 hours before, the evening before: %s", got)
+	}
+	if got := u.line(time.Date(2027, 3, 29, 12, 0, 0, 0, paris)); !strings.Contains(got, "PASSED") {
+		t.Errorf("12 hours before, at noon: %s", got)
 	}
 }
