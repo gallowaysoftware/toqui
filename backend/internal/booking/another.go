@@ -297,9 +297,11 @@ func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Book
 		both := timed && c.StartTime.Valid
 		apart := start.Sub(c.StartTime.Time).Abs()
 		r := q.relationTo(c)
-		if (r >= someAlike && p.isOf(c)) || (both && q.sameByTheClock(c, r, apart, coded)) {
+		// A mail about one train of a journey is in the journey's text too.
+		again := r >= someAlike && p.isOf(c)
+		if (again && r != partOf && r != wholeOf) || (both && q.sameByTheClock(c, r, apart, coded)) {
 			r = sameThingNamed
-		} else if !q.fits(c, r, both, coded, len(bookings) == 1) {
+		} else if !again && !q.fits(c, r, both, coded, len(bookings) == 1) {
 			continue
 		}
 		switch {

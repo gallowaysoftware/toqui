@@ -25,6 +25,10 @@ func ride(kind, code, number, from, to, start string) string {
 		fmt.Sprintf(`{"train_number":%q,"departure_station":%q,"arrival_station":%q,"seat":"61"}`, number, from, to))
 }
 
+func until(mail, end string) string {
+	return strings.Replace(mail, `"end_time":""`, `"end_time":"`+end+`"`, 1)
+}
+
 func room(kind, code, name, from, to string) string {
 	return otherMail(kind, "hotel", code, "Booking.com", name, from, to, fmt.Sprintf(`{"hotel_name":%q}`, name))
 }
@@ -178,6 +182,8 @@ func TestIngestBooking_AnotherBookingDoesNotTakeTheFirstsPlace(t *testing.T) {
 			"Hilton Paris La Defense 05-21 12:00; Hilton Paris Opera 05-21 13:00"},
 		{"news of a tour not booked, under the code of one", []string{bare(it, "tour", "V1", "Guided tour of the Vatican", "2027-06-02T09:00"), bare(notice, "tour", "V1", "Guided tour of the Colosseum", "2027-06-02T17:00")},
 			"Guided tour of the Colosseum 06-02 15:00; Guided tour of the Vatican 06-02 07:00"},
+		{"one train of a journey, twice", []string{until(ride(it, "J1", "TGV 9211, IR 2465", "Strasbourg", "Luzern", "2027-05-26T11:21"), "2027-05-26T15:00"), ride(it, "J1", "9211", "Strasbourg", "Basel SBB", "2027-05-26T11:21"), ride(it, "J1", "9211", "Strasbourg", "Basel SBB", "2027-05-26T11:21")},
+			"Train Strasbourg to Luzern 05-26 09:21"},
 		{"news of a lunch not booked", []string{table(it, "", "Sostanza", "2027-06-02T20:30"), bare(notice, "restaurant", "", "Lunch at Mario", "2027-06-02T12:30")},
 			"Dinner at Sostanza 06-02 18:30; Lunch at Mario 06-02 10:30"},
 		{"two trains one way, the later one first", []string{on("2026-12-01T10:02:00Z", ride(it, "X1", "9501", "Roma", "Firenze", "2027-06-04T08:00")), on("2026-12-01T10:00:00Z", ride(it, "X1", "9525", "Roma", "Firenze", "2027-06-01T08:00"))},
