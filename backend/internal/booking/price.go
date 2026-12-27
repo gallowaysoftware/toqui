@@ -3,7 +3,6 @@ package booking
 import (
 	"math"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,24 +55,21 @@ func (p *ParsedBooking) priced() {
 }
 
 // pricesAll is false of a later mail's price that is of a seat, a bag or a
-// refund and not of all that b books. A lower one is believed only of a mail
-// that says it is the total and shows why it fell: other dates or guests, or
+// refund and not of all that b books. A lower one in a notice is believed only
+// if it is said to be the total and the mail shows why it fell: other dates, or
 // the price there was. A receipt for a bag has a total too.
 func (p *ParsedBooking) pricesAll(b dbgen.Booking) bool {
-	if p.MailKind != mailNotice && p.MailKind != mailCancellation {
-		return true
-	}
-	if p.PriceIs == pricePart {
+	if p.PriceIs == pricePart && (b.PriceCents.Valid || p.MailKind != mailItinerary) {
 		return false
 	}
-	if !b.PriceCents.Valid {
+	if p.MailKind != mailNotice && p.MailKind != mailCancellation || !b.PriceCents.Valid {
 		return true
 	}
 	if p.Currency != b.Currency.String {
 		return false
 	}
 	return p.PriceCents >= b.PriceCents.Int64 ||
-		p.MailKind == mailNotice && p.PriceIs == priceTotal && (p.changesStay(b) || namesPrice(p.text, b.PriceCents.Int64, b.Currency.String))
+		p.MailKind == mailNotice && p.PriceIs == priceTotal && (p.otherDates(b) || namesPrice(p.text, b.PriceCents.Int64, b.Currency.String))
 }
 
 const (
@@ -81,35 +77,50 @@ const (
 	pricePart  = "part"
 )
 
-// changesStay reports whether p gives other days or another number of guests.
-func (p *ParsedBooking) changesStay(b dbgen.Booking) bool {
-	if p.NumGuests > 0 && b.NumGuests.Valid && p.NumGuests != b.NumGuests.Int32 {
-		return true
+// otherDates compares dates as they are written, each on its own clock: two
+// mails about one stay may be read in neighboring zones.
+func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
+	loc, ok := LoadZone(b.Timezone.String)
+	if !ok {
+		return false
 	}
-	other := func(text, zone string, was pgtype.Timestamptz) bool {
-		at, ok := parseBookingTime(text, zone)
-		if !ok || !was.Valid {
+	other := func(text string, was pgtype.Timestamptz) bool {
+		if len(text) < len(time.DateOnly) || !was.Valid {
 			return false
 		}
-		return at.Format(time.DateOnly) != was.Time.In(at.Location()).Format(time.DateOnly)
+		_, err := time.Parse(time.DateOnly, text[:len(time.DateOnly)])
+		return err == nil && text[:len(time.DateOnly)] != was.Time.In(loc).Format(time.DateOnly)
 	}
-	return other(p.StartTime, p.Timezone, b.StartTime) || other(p.EndTime, endTimezone(p), b.EndTime)
+	// A flight, a train or a ferry can end in another zone than it starts in.
+	return other(p.StartTime, b.StartTime) || !EndsInAnotherZone(b.Type) && other(p.EndTime, b.EndTime)
 }
 
-var figure = regexp.MustCompile(`\d[\d.,'’\x{a0}\x{202f} ]*`)
+var (
+	money = regexp.MustCompile(`((?:[A-Z]{3}|Fr\.|[€£$¥₩])\s?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?(\s?(?:[A-Z]{3}\b|[€£$¥₩円원]))?`)
 
-// namesPrice reports whether text has an amount, however it is written.
+	notDigits = regexp.MustCompile(`\D`)
+)
+
+// namesPrice reports whether text has an amount, however it is written. One
+// with neither hundredths nor a currency beside it is a flight or a room.
 func namesPrice(text string, cents int64, currency string) bool {
-	want := []string{strconv.FormatInt(cents, 10)}
-	if u := UnitsOf(currency); u > 1 && cents%u == 0 {
-		want = append(want, strconv.FormatInt(cents/u, 10))
-	}
-	for _, f := range figure.FindAllString(text, -1) {
-		if digits := notDigits.ReplaceAllString(f, ""); slices.Contains(want, digits) {
+	units := UnitsOf(currency)
+	for _, m := range money.FindAllStringSubmatch(text, -1) {
+		if m[1]+m[3]+m[4] == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(notDigits.ReplaceAllString(m[2], ""), 10, 64)
+		if err != nil {
+			continue
+		}
+		n *= units
+		if m[3] != "" && units > 1 {
+			part, _ := strconv.ParseInt(m[3][1:], 10, 64)
+			n += part
+		}
+		if n == cents {
 			return true
 		}
 	}
 	return false
 }
-
-var notDigits = regexp.MustCompile(`\D`)

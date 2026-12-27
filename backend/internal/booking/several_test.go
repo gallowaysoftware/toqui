@@ -113,6 +113,19 @@ func TestParsedMail_PricesAndCodes(t *testing.T) {
 	}
 }
 
+// What the price is of goes with it, or a lower total is not believed.
+func TestParsedMail_ThePriceStaysATotal(t *testing.T) {
+	mail, err := parsedMail([]byte(`{"type":"train","title":"Both","currency":"EUR","price":80,"price_is":"total","start_time":"2027-05-26T11:21","also_booked":[
+		{"type":"train","title":"A","start_time":"2027-05-26T11:21"},{"type":"train","title":"B","start_time":"2027-05-27T10:04"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mail.tidy()
+	if first := mail.each()[0]; first.PriceCents != 8000 || first.PriceIs != priceTotal {
+		t.Errorf("the first train has %d, %q", first.PriceCents, first.PriceIs)
+	}
+}
+
 // The parser is to list the trips of a transfer, and may give them apart.
 func TestParsedMail_TransfersGivenApart(t *testing.T) {
 	mail, err := parsedMail([]byte(`{"type":"transfer","title":"There","start_time":"2027-03-13T13:00","timezone":"America/Cancun","details":{"pickup_location":"Cancun Airport","dropoff_location":"Hacienda","pickup_time":"2027-03-13T13:00"},"also_booked":[

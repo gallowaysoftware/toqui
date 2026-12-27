@@ -673,6 +673,9 @@ func (s *Service) fill(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UU
 	if len(flightLegs(existing.Type, existing.DetailsJson)) > 1 {
 		without = append(without, firstFlightOnly...)
 	}
+	if !parsed.pricesAll(existing) {
+		parsed.PriceCents, parsed.Currency = 0, ""
+	}
 	details := json.RawMessage("{}")
 	if parsed.Type == existing.Type {
 		details = overlay(parsed.Details, nil, without...)
@@ -1316,7 +1319,7 @@ Return a JSON object with these fields:
 - arrival_location: arrival city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's arrival (the destination), NOT the return leg's arrival.
 - num_guests: number of guests/passengers if available
 - price: total price as the text has it, as a number with a dot for decimals and nothing between thousands: 45.50 for "EUR 45.50", 1234.50 for "1.234,50 €", 12000 for "¥12,000". Do not convert it to cents. If no price is found, omit it.
-- price_is: "total" if price is what the whole booking costs, or now costs after a change; "part" if it is for something of it or beside it, such as a seat, a bag, an upgrade, a fee, a deposit, a refund, a difference to pay or an amount still due. Where a text has both, price is the total.
+- price_is: "total" if price is what the whole booking costs, or now costs after a change; "part" if it is for something of it or beside it, such as a seat, a bag, an upgrade, a fee, a refund, a deposit, a difference to pay or the rest after a deposit. Where a text has both, price is the total.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
