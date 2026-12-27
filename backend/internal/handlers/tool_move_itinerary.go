@@ -315,7 +315,7 @@ func besideAnchor(items []dbgen.ItineraryItem, ref string, day int, hasDay bool)
 
 var (
 	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of|and the rest)\b` +
-		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d+(?: (?:to|onto|and|with|for)\b|[.,!?]|$)|\bday \d+ (?:and|with|for) (?:day )?\d`)
+		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d+(?: (?:to|onto|and|with|for)\b|[.,!?]|$)|\bday \d+ (?:and|with|for) (?:day )?\d+(?: (?:should|to|so)\b|[.,!?]|$)`)
 	// itsDay is what follows the title in "move the hike day", and not in "the hike, day 5".
 	itsDay = regexp.MustCompile(`^day(?:$|[^\pL\pN ]| \D)`)
 	// notAllOfIt is in "move the hike, everything else stays", where the day must not go.

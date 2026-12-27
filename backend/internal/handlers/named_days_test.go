@@ -328,6 +328,7 @@ func TestMoveTool_OneItemNamedIsNotItsDay(t *testing.T) {
 		"the rest stays":                   {"move onsen or sento soak to day 5 and leave the rest as it is", `{"from_day":3,"to_day":5}`, true},
 		"everything else stays":            {"move onsen or sento soak to day 5, everything else stays", `{"from_day":3,"to_day":5}`, true},
 		"items by their days":              {"swap day 3's onsen or sento soak with day 7's picnic lunch", `{"from_day":3,"to_day":7,"existing":"swap"}`, true},
+		"an item, and another by its day":  {"swap onsen or sento soak on day 3 with day 7's picnic lunch", `{"from_day":3,"to_day":7,"existing":"swap"}`, true},
 		"an item by its day":               {"move day 3 onsen or sento soak to day 5", `{"from_day":3,"to_day":5}`, true},
 		"a day, with what is on it":        {"move day 3 to day 5, onsen or sento soak and all", `{"from_day":3,"to_day":5}`, false},
 		"a part of a word":                 {"we want picnic lunches on day 5", `{"from_day":7,"to_day":5}`, false},
