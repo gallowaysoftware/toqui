@@ -73,21 +73,28 @@ func clockLine(now time.Time, deviceZone, tripZone string) string {
 	return line + " What the plan has before now is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
 }
 
-// overLine tells of a trip that has ended, once it has on every clock there is:
+// overLine tells of a trip that has ended, once it has where the traveler is and on the trip:
 // asked what is next, the model listed the whole plan as coming up.
 func overLine(now time.Time, deviceZone, tripZone string, end *time.Time) string {
 	if end == nil {
 		return ""
 	}
-	loc := time.FixedZone("", -12*60*60)
+	zones := []*time.Location{}
 	for _, zone := range []string{tripZone, deviceZone} {
-		if known, ok := booking.LoadZone(zone); ok {
-			loc = known
-			break
+		if loc, ok := booking.LoadZone(zone); ok {
+			zones = append(zones, loc)
 		}
 	}
-	y, m, d := now.In(loc).Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if len(zones) == 0 {
+		zones = append(zones, time.FixedZone("", -12*60*60)) // where a day ends last
+	}
+	var today time.Time
+	for _, loc := range zones {
+		y, m, d := now.In(loc).Date()
+		if there := time.Date(y, m, d, 0, 0, 0, 0, time.UTC); today.IsZero() || there.Before(today) {
+			today = there
+		}
+	}
 	ago := tripDays(end, &today) - 1
 	if ago < 1 {
 		return ""

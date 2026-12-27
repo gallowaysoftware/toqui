@@ -21,7 +21,7 @@ const (
 	maxNotices        = 4
 	// How much of the mail is quoted about a notice.
 	quoteBefore, quoteAfter = 70, 40
-	// Within deadlinesNear of its start a booking or plan item gets the usual
+	// Within deadlinesNear of its start a booking gets the usual
 	// notices worked out even where no mail names one: the traveler may.
 	deadlinesNear = 72 * time.Hour
 )

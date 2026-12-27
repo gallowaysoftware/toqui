@@ -37,18 +37,22 @@ type heldDays struct {
 	// otherWeekdays is set once the model has made a call held for its weekday
 	// again: a plan saved day by day would be held on each of them.
 	otherWeekdays bool
-	redated       bool // the trip was changed in this turn, and its days with it
-	noTime        int  // the model call, from 1, whose item had not the time that was named
+	redated       bool // the dates of the trip were changed in this turn
+	// once is the model call that was held for each of the reasons that count once
+	// a turn: a plan is saved day by day, and would be held on each of them.
+	once map[string]int
 }
 
-// holdsTime holds the calls of one step for the time of day, once a turn.
-func (h *heldDays) holdsTime(modelCall int) bool {
+func (h *heldDays) holdsOnce(why string, modelCall int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.noTime == 0 {
-		h.noTime = modelCall + 1
+	if h.once == nil {
+		h.once = map[string]int{}
 	}
-	return h.noTime == modelCall+1
+	if _, seen := h.once[why]; !seen {
+		h.once[why] = modelCall
+	}
+	return h.once[why] == modelCall
 }
 
 // holds reports whether a call is to be held. Only the same tool for the same
@@ -82,8 +86,10 @@ func (h *heldDays) holdsWeekday(tool string, days []int, modelCall int) bool {
 // it is noted there. Asked to make the call again, the model at times said that
 // it had, or noted it on today.
 func tellsOf(said string, days []int, today int) bool {
-	return whatWasDone.MatchString(said) || (saysYesterday.MatchString(said) && slices.Equal(days, []int{today - 1}))
+	return whatWasDone.MatchString(said) || ((saysYesterday(said) || lastNight.MatchString(said)) && slices.Equal(days, []int{today - 1}))
 }
+
+var lastNight = regexp.MustCompile(`(?i)\blast night\b`)
 
 var whatWasDone = regexp.MustCompile(`(?i)\b(?:(?:we|i)(?: just| already| also)? (?:had|ate|went|visited|tried|walked)|(?:we|i)['’]ve(?: just| already| also)? (?:had|eaten|been|visited|tried))\b`)
 
@@ -103,18 +109,29 @@ func holdWrongDays(planTools []tools.Tool, said string, start time.Time, today, 
 	return out
 }
 
-// tripChange ends the gate's work for the turn once the trip is changed: the gate
-// knows the dates it had before.
+// tripChange ends the gate's work for the turn once the dates of the trip are
+// changed: the gate knows those it had before.
 type tripChange struct {
 	tools.Tool
 	held *heldDays
 }
 
 func (t *tripChange) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	t.held.mu.Lock()
-	t.held.redated = true
-	t.held.mu.Unlock()
-	return t.Tool.Execute(ctx, args)
+	result, err := t.Tool.Execute(ctx, args)
+	var call struct {
+		Start string `json:"start_date"`
+		End   string `json:"end_date"`
+	}
+	var done struct {
+		Error string `json:"error"`
+	}
+	_, _ = json.Unmarshal(args, &call), json.Unmarshal(result, &done)
+	if err == nil && done.Error == "" && call.Start+call.End != "" {
+		t.held.mu.Lock()
+		t.held.redated = true
+		t.held.mu.Unlock()
+	}
+	return result, err
 }
 
 func (h *heldDays) isRedated() bool {
@@ -131,35 +148,28 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 	}
 	name := g.inner.Definition().Name
 	named, outside := g.daysNamed()
-	if len(named) == 1 && name == "create_itinerary_items" && slices.ContainsFunc(newItems(args), newItem.hasNoDay) {
+	if len(named) == 1 && name == "create_itinerary_items" {
 		args = onDay(args, named[0])
 	}
-	yesterday := 0
-	if name == "create_itinerary_items" && len(named) == 0 && saysYesterday.MatchString(g.said) && !saysOtherDay.MatchString(g.said) {
-		yesterday = g.today - 1
-	}
-	if yesterday > 0 {
-		args = onDay(args, yesterday)
-	}
 	days, ahead := daysOf(args, g.today)
-	if outside != "" && g.held.holds(name, append(slices.Clone(days), ahead...), chat.ModelCall(ctx)) {
+	if outside != "" && g.held.holdsOnce("date_outside_trip", chat.ModelCall(ctx)) {
 		slog.Info("plan change held", "date_outside_trip", true, "tool", name)
 		return planResultJSON(map[string]any{
 			"status": chat.HeldNoSuchDayStatus,
-			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler named %s, and the trip runs from %s to %s.%stell them that this date is not in the trip and ask what they want: another day, or other dates for the trip. Do not pick a day for them. Only if their message does ask for the day you chose, make the same call again now.",
+			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler named %s, and the trip runs from %s to %s.%sif that is the day they want this on, tell them that it is not in the trip and ask what they want: another day, or other dates for the trip. Do not pick a day for them. If the date is about something else, make the same call again now.",
 				outside, tripDayLabel(g.start, 1), tripDayLabel(g.start, g.days), chat.ForThisTurn),
 		})
 	}
-	if yesterday > 0 && len(days) == 0 && len(ahead) > 0 && g.held.holds(name, ahead, chat.ModelCall(ctx)) {
-		slog.Info("plan change held", "yesterday_put_on", ahead[0], "tool", name)
+	if yesterday := g.today - 1; name == "create_itinerary_items" && yesterday > 0 && len(days) == 0 && speaksOfYesterday(g.said) && g.held.holdsOnce("yesterday", chat.ModelCall(ctx)) {
+		slog.Info("plan change held", "yesterday", yesterday, "tool", name)
 		return planResultJSON(map[string]any{
 			"status": chat.HeldOtherDayStatus,
-			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler speaks of yesterday, which was Day %d, %s, and this call is for Day %d.%smake the call again now for Day %d. Only if it is not about what they did yesterday, make the same call again now. Nothing is saved until you do.",
-				yesterday, tripDayLabel(g.start, yesterday), ahead[0], chat.ForThisTurn, yesterday),
+			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler speaks of yesterday, which was Day %d, %s, and this call is not for that day.%sif they are telling you what they did then, make the call again now with day_number %d. If not, make the same call again now. Nothing is saved until you do.",
+				yesterday, tripDayLabel(g.start, yesterday), chat.ForThisTurn, yesterday),
 		})
 	}
 	if items := newItems(args); name == "create_itinerary_items" && len(items) == 1 && len(nullAsAbsent(items[0].Start)) == 0 {
-		if at := timeNamed(g.said); at != "" && g.held.holdsTime(chat.ModelCall(ctx)) {
+		if at := timeNamed(g.said); at != "" && g.held.holdsOnce("time", chat.ModelCall(ctx)) {
 			slog.Info("plan change held", "without_its_time", true, "tool", name)
 			return planResultJSON(map[string]any{
 				"status": chat.HeldTimeStatus,
@@ -210,7 +220,7 @@ func (g *pastDayGate) namedInstead(ahead []int) int {
 		at := g.start.AddDate(0, 0, day-1)
 		return weekdays[at.Weekday()] || slices.ContainsFunc(dates, func(d namedDate) bool { return d.is(at) })
 	}
-	if len(weekdays)+len(dates) == 0 || len(ahead) == 0 || slices.ContainsFunc(ahead, isNamed) {
+	if len(weekdays)+len(dates) == 0 || len(ahead) == 0 || slices.ContainsFunc(ahead, func(day int) bool { return isNamed(day) || saysDay(g.said, day) }) {
 		return 0
 	}
 	for day := g.today; day <= g.days; day++ {
@@ -227,37 +237,50 @@ func (g *pastDayGate) namedInstead(ahead []int) int {
 }
 
 // daysNamed are the days of the trip a message means by a date or a weekday, a
-// weekday being the next one; and the date it names if that is none of them.
+// weekday being the next one; and the date it names if that is none of them and it
+// names no other day.
 func (g *pastDayGate) daysNamed() (days []int, outside string) {
 	if g.days <= 0 {
 		return nil, ""
 	}
 	dates, weekdays := datesNamed(g.said), weekdaysNamed(g.said)
+	own := map[time.Weekday]bool{} // those the dates fall on
 	for _, d := range dates {
 		found := false
 		for day := 1; day <= g.days; day++ {
-			if d.is(g.start.AddDate(0, 0, day-1)) {
+			if at := g.start.AddDate(0, 0, day-1); d.is(at) {
 				days, found = append(days, day), true
+				own[at.Weekday()] = true
 				break
 			}
 		}
-		if !found && len(dates) == 1 && !dayByNumber.MatchString(g.said) {
+		if !found {
+			for year := g.start.Year() - 1; year <= g.start.Year()+1; year++ {
+				own[time.Date(year, d.month, d.day, 0, 0, 0, 0, time.UTC).Weekday()] = true
+			}
 			outside = fmt.Sprintf("%s %d", d.month, d.day)
 			if d.year != 0 {
 				outside += fmt.Sprintf(", %d", d.year)
 			}
-			return nil, outside
 		}
 	}
 	for weekday := range weekdays {
-		for day := max(1, g.today); day <= g.days; day++ {
+		if own[weekday] {
+			continue
+		}
+		from := g.today
+		if strings.Contains(strings.ToLower(g.said), "next "+strings.ToLower(weekday.String())) {
+			from++
+		}
+		for day := from; day <= g.days; day++ {
 			if g.start.AddDate(0, 0, day-1).Weekday() == weekday {
-				if !slices.ContainsFunc(days, func(n int) bool { return g.start.AddDate(0, 0, n-1).Weekday() == weekday }) {
-					days = append(days, day)
-				}
+				days = append(days, day)
 				break
 			}
 		}
+	}
+	if len(dates) != 1 || len(days) > 0 || saysToday.MatchString(g.said) || dayByNumber.MatchString(g.said) {
+		outside = ""
 	}
 	return days, outside
 }

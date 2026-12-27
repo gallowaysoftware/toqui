@@ -172,29 +172,33 @@ func moveRefused(code, why string) (json.RawMessage, error) {
 	})
 }
 
-// offItsBookedDay names the first item that a call takes from the day it is
-// booked for: asked to "move the train to Sunday" the model did, and the plan had
-// a train on a day it is not booked for.
-func (t *MoveItineraryTool) offItsBookedDay(ctx context.Context, items []dbgen.ItineraryItem, ids []uuid.UUID, params moveItineraryArgs) string {
+// offTheirBookedDay are the items that a call takes from the day they are booked
+// for: asked to "move the train to Sunday" the model did, and the plan had a train
+// on a day it is not booked for.
+func (t *MoveItineraryTool) offTheirBookedDay(ctx context.Context, items []dbgen.ItineraryItem, ids []uuid.UUID, params moveItineraryArgs) (off []dbgen.ItineraryItem) {
 	to := params.ToDay
 	if params.Beside != "" {
 		anchor, refusal := besideAnchor(items, params.Beside, params.ToDay, params.hasToDay)
 		if refusal != "" {
-			return ""
+			return nil
 		}
 		to = planItemDay(anchor)
 	}
-	i := slices.IndexFunc(items, func(it dbgen.ItineraryItem) bool {
-		return it.BookingID.Valid && it.BookingDate.Valid && slices.Contains(ids, it.ID) && planItemDay(it) != to
-	})
-	if i < 0 {
-		return ""
+	for _, it := range items {
+		if it.BookingID.Valid && it.BookingDate.Valid && slices.Contains(ids, it.ID) && planItemDay(it) != to {
+			off = append(off, it)
+		}
+	}
+	if len(off) == 0 {
+		return nil
 	}
 	tr, err := t.tripSvc.GetByIDOrCollaborator(ctx, t.userID, t.tripID)
-	if err != nil || !tr.StartDate.Valid || tripDays(&tr.StartDate.Time, &items[i].BookingDate.Time) != planItemDay(items[i]) {
-		return ""
+	if err != nil || !tr.StartDate.Valid {
+		return nil
 	}
-	return fmt.Sprintf("%q", sanitizeForPrompt(items[i].Title.String, planTitleLen))
+	return slices.DeleteFunc(off, func(it dbgen.ItineraryItem) bool {
+		return tripDays(&tr.StartDate.Time, &it.BookingDate.Time) != planItemDay(it)
+	})
 }
 
 func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
@@ -226,13 +230,21 @@ func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryA
 		})
 	}
 
-	if held := t.offItsBookedDay(ctx, items, ids, params); held != "" && t.turn.holdsBooked(chat.ModelCall(ctx)) {
-		slog.Info("plan change held", "booked", true, "tool", "move_itinerary_items")
+	if off := t.offTheirBookedDay(ctx, items, ids, params); t.turn.holdsBooked(off, chat.ModelCall(ctx)) {
+		slog.Info("plan change held", "booked", len(off), "tool", "move_itinerary_items")
+		var titles []string
+		for _, it := range off {
+			titles = append(titles, fmt.Sprintf("%q", sanitizeForPrompt(it.Title.String, planTitleLen)))
+		}
+		rest := ""
+		if len(off) < len(ids) {
+			rest = " Make the call again now for the other items alone."
+		}
 		return planResultJSON(map[string]any{
 			"status":      chat.HeldBookedStatus,
 			"moved_count": 0,
-			"message": "NOTHING WAS MOVED: " + held + " is booked for the day it is on, and moving it here does not change the booking: the plan would show it on a day it is not." + chat.ForThisTurn +
-				"tell the traveler that this has to be changed with whoever it is booked with, and that the plan follows once they forward the new confirmation or edit the booking. Change nothing else for it. Only if they say that the booking itself is changed already, make the same call again now.",
+			"message": "NOTHING WAS MOVED: booked for the day it is on: " + strings.Join(titles, ", ") + ". Moving it here does not change the booking: the plan would show it on a day it is not." + chat.ForThisTurn +
+				"tell the traveler that this has to be changed with whoever it is booked with, and that the plan follows once they forward the new confirmation or edit the booking." + rest + " Only if they say that the booking itself is changed already, make the same call again now.",
 		})
 	}
 

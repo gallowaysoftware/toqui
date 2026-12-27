@@ -361,23 +361,27 @@ func ReadsAsQuestion(message string) bool {
 	return answerable
 }
 
-const unsaved = `(?:don't|dont|do not) (?:save|add|book|plan|schedule) (?:it|them|anything|any of (?:it|them|these|those))`
+const unsaved = `(?:don't|dont|do not) (?:save|add) (?:it|them|anything|any of (?:it|them|these|those))`
 
 var (
 	saysOnlyIdeas = regexp.MustCompile(`\b(?:just|only) (?:(?:looking for|after|give|send|tell|show|need|want|me|us|some|a|few|couple of|quick|\d+|two|three|four|five|six|ten) ){0,5}(?:ideas|suggestions)\b|\b(?:ideas|suggestions) only\b|\bjust brainstorming\b` +
 		`|\b(?:` + unsaved + `|(?:don't|dont|do not) (?:save|add)) (?:just )?(?:yet|for now) *(?:$|[.!?;\n)])` +
-		`|(?:^|[\s,.;:(])(?:nur|bloß|juste|seulement|simplement|solo|sólo|solamente|únicamente|soltanto|só|somente|apenas) (?:\S+ ){0,3}(?:ideen|vorschläge|idées|ideas|sugerencias|idee|suggerimenti|ideias|sugestões|suggestions)` +
-		`|(?:アイデア|アイディア|案|提案)だけ`)
+		`|(?:^|[\s,.;:(])(?:nur|bloß|juste|seulement|simplement|solo|sólo|solamente|soltanto|só|somente|apenas) (?:(?:ein|paar|einige|zwei|drei|\d+|quelques|des|de|deux|trois|unas|algunas|dos|tres|qualche|delle|due|tre|umas|algumas|três) ){0,3}(?:ideen|vorschläge|idées|ideas|sugerencias|idee|suggerimenti|ideias|sugestões|suggestions)` +
+		`|(?:アイデア|アイディア|案|提案)だけ(?:$|[^でじ])`)
 
 	// Without "yet" this is said of ideas only when the message asks for some.
 	asksForIdeas  = regexp.MustCompile(`\b(?:give|send|tell|show|some|any|few|more|what|got)\b[^.!?\n]*\b(?:ideas|suggestions)\b`)
 	leavesUnsaved = regexp.MustCompile(`\b` + unsaved + ` *(?:$|[.!?;\n)])`)
 
+	// Said of reservations, it asks for no change and for no ideas either.
+	booksNothing = regexp.MustCompile(`\b(?:don't|dont|do not) (?:book|reserve) (?:it|them|anything)\b`)
+
 	// "not just ideas", and ideas that are the traveler's own.
-	notOnlyIdeas = regexp.MustCompile(`\b(?:not|than|is|are|was|were|they're|these|those) (?:just|only) (?:\w+ ){0,2}(?:ideas|suggestions)\b|\b(?:ideas|suggestions) (?:i|we|of (?:mine|ours|my|our))\b|\b(?:my|our|no) (?:\w+ )?(?:ideas|suggestions)\b`)
+	notOnlyIdeas = regexp.MustCompile(`\b(?:not|than|is|are|was|were|they're|these|those) (?:just|only) (?:\w+ ){0,2}(?:ideas|suggestions)\b|\b(?:ideas|suggestions) (?:i|we|of (?:mine|ours|my|our))\b|\b(?:my|our|no) (?:\w+ )?(?:ideas|suggestions)\b` +
+		`|(?:^|[\s,.;:(])(?:nicht|pas|no|non|não) (?:nur|bloß|juste|seulement|simplement|solo|sólo|solamente|soltanto|só|somente|apenas) `)
 
 	asksForAChange = regexp.MustCompile(`\b(?:add|build|plan|fill|move|save|put|make|create|draft|book|schedule|swap|switch|flip|change|replace|remove|delete|drop|clear|cut|include|set|update|arrange|organi[sz]e|adding|building|planning|filling|moving|saving|go ahead)\b` +
-		`|(?:^|\s)(?:ajoute|mets|hinzufüg|füg|trag|añad|agreg|pon |aggiung|metti|adicion|coloca)|追加|入れて`)
+		`|(?:^|\s)(?:ajoute|mets|déplace|supprime|enlève|remplace|réserve|planifie|hinzufüg|füg|trag|verschieb|lösch|streich|ersetz|entfern|buch|plan[e ]|añad|agreg|pon |mueve|quita|borra|elimina|cambia|reserva|aggiung|metti|sposta|togli|sostitui|prenota|adicion|coloca|move|tira |remove|troca)|追加|入れて|移動|削除|変更|予約して`)
 )
 
 // wantsOnlyIdeas reports whether a message says outright that it is after ideas
@@ -390,7 +394,7 @@ func wantsOnlyIdeas(message string) bool {
 	text = notOnlyIdeas.ReplaceAllString(text, " ")
 	said := saysOnlyIdeas.MatchString(text) || (asksForIdeas.MatchString(text) && leavesUnsaved.MatchString(text))
 	rest := leavesUnsaved.ReplaceAllString(saysOnlyIdeas.ReplaceAllString(text, " . "), " . ")
-	return said && !asksForAChange.MatchString(rest)
+	return said && !asksForAChange.MatchString(booksNothing.ReplaceAllString(rest, " "))
 }
 
 var firstPersonSave = regexp.MustCompile(`(?i)\bi(?:['’]ve| have)? (?:(?:just|now|also|already|gone ahead and|went ahead and) )*(?:added|saved)\b`)

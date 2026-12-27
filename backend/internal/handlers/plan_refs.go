@@ -41,21 +41,28 @@ const placedStay = `Clearing a day does not take what was put on it earlier in t
 type planTurn struct {
 	mu     sync.Mutex
 	placed []uuid.UUID
-	booked int // the model call, from 1, that was held for moving what is booked
+	booked map[uuid.UUID]int // the booked items a move was held for, with the model call
 }
 
-// holdsBooked reports whether a move of what is booked is held: the calls of one
-// step are, once a turn.
-func (p *planTurn) holdsBooked(modelCall int) bool {
+// holdsBooked reports whether a move of booked items is held: that of each is,
+// once a turn.
+func (p *planTurn) holdsBooked(items []dbgen.ItineraryItem, modelCall int) (held bool) {
 	if p == nil {
 		return false
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.booked == 0 {
-		p.booked = modelCall + 1
+	if p.booked == nil {
+		p.booked = map[uuid.UUID]int{}
 	}
-	return p.booked == modelCall+1
+	for _, it := range items {
+		in, seen := p.booked[it.ID]
+		if !seen {
+			p.booked[it.ID] = modelCall
+		}
+		held = held || !seen || in == modelCall
+	}
+	return held
 }
 
 func (p *planTurn) created(items []dbgen.ItineraryItem) {

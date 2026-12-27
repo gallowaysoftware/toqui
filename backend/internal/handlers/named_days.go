@@ -36,8 +36,8 @@ var (
 			groups = append(groups, "("+m.names+")")
 		}
 		any := strings.Join(groups, "|")
-		return regexp.MustCompile(`(?:^|[^\d.:/-])(\d{1,2})(?:st|nd|rd|th|er|º|\.)? (?:of |de |do )?(?:` + any + `)(?:$|[^\pL])(?:,? ?(\d{4}))?`),
-			regexp.MustCompile(`(?:^|[^\pL])(?:` + any + `)\.? (?:the )?(\d{1,2})(?:st|nd|rd|th)?(?:$|[^\d:])(?:,? ?(\d{4}))?`)
+		return regexp.MustCompile(`(?:^|[^\d.:/-])(\d{1,2})(?:st|nd|rd|th|er|º|\.)? (?:of |de |do )?(?:` + any + `)(?:$|[^\pL])(?:,? ?(20\d{2}))?`),
+			regexp.MustCompile(`(?:^|[^\pL])(?:` + any + `)\.? (?:the )?(\d{1,2})(?:st|nd|rd|th)?(?:$|[^\d:])(?:,? ?(20\d{2}))?`)
 	}()
 	isoDate      = regexp.MustCompile(`(?:^|\D)(\d{4})-(\d{2})-(\d{2})(?:$|\D)`)
 	japaneseDate = regexp.MustCompile(`(\d{1,2})月(\d{1,2})日`)
@@ -48,29 +48,70 @@ type namedDate struct {
 	day, year int // year 0 where none is said
 }
 
-// datesNamed are the calendar dates a message says, in no order.
+// notTheTarget is what stands before a date that is not where a thing is to go:
+// "move the hike from 29 December to day 4".
+var notTheTarget = regexp.MustCompile(`(?:^|[^\pL])(?:from|since|before|after|until|till|starting|starting on|vom|von|seit|vor|nach|bis|ab|du|depuis|avant|après|del|desde|antes del?|después del?|hasta|dal|dopo|prima del) (?:the |el |le |il )?$`)
+
+// aRange is several days, as in "3-5 May" and "May 3 to 5".
+var aRange = regexp.MustCompile(`(?:^|[^\d:./-])\d{1,2}(?:st|nd|rd|th|er|º|\.)? ?(?:-|–|—|to|through|until|till|and|bis|und|au|et|al|a|y|e|&) ?(?:the )?\d{1,2}(?:st|nd|rd|th|er|º|\.)?(?:$|[^\d:])`)
+
+// "7 may be late" and "may 1 person skip it" have no month.
+var (
+	mayBefore = regexp.MustCompile(`(?:^|[^\pL])(?:day|at|or) $`)
+	mayAfter  = regexp.MustCompile(`^[ ,]*(?:be|not|have|work|need|also|just|still|get|take|want|suit|fit|feel|seem|cost|make|go|person|people|of us|more)(?:$|[^\pL])`)
+)
+
+// datesNamed are the calendar dates that a message says something is to be on, in
+// no order: none where it says a range of days.
 func datesNamed(said string) (dates []namedDate) {
 	said = strings.ToLower(said)
-	number := func(s string) int { n, _ := strconv.Atoi(s); return n }
-	add := func(d namedDate) {
-		if d.day >= 1 && d.day <= 31 && d.month >= 1 && d.month <= 12 && !slices.Contains(dates, d) {
+	if aRange.MatchString(said) {
+		return nil
+	}
+	add := func(at int, year, month, day string, m time.Month) {
+		number := func(s string) int { n, _ := strconv.Atoi(s); return n }
+		if month != "" {
+			m = time.Month(number(month))
+		}
+		d := namedDate{m, number(day), number(year)}
+		if d.day >= 1 && d.day <= 31 && d.month >= 1 && d.month <= 12 && !notTheTarget.MatchString(said[:at]) && !slices.Contains(dates, d) {
 			dates = append(dates, d)
 		}
 	}
-	monthOf := func(groups []string) time.Month {
-		return time.Month(1 + slices.IndexFunc(groups, func(g string) bool { return g != "" }))
+	// Of a match, the text of a group, "" if it has none.
+	group := func(m []int, n int) string {
+		if m[2*n] < 0 {
+			return ""
+		}
+		return said[m[2*n]:m[2*n+1]]
 	}
-	for _, m := range dayThenMonth.FindAllStringSubmatch(said, -1) {
-		add(namedDate{monthOf(m[2:14]), number(m[1]), number(m[14])})
+	monthIn := func(m []int, first int) (month time.Month, at, end int) {
+		for i := range monthNames {
+			if group(m, first+i) != "" {
+				return time.Month(i + 1), m[2*(first+i)], m[2*(first+i)+1]
+			}
+		}
+		return 0, 0, 0
 	}
-	for _, m := range monthThenDay.FindAllStringSubmatch(said, -1) {
-		add(namedDate{monthOf(m[1:13]), number(m[13]), number(m[14])})
+	for _, m := range dayThenMonth.FindAllStringSubmatchIndex(said, -1) {
+		month, at, end := monthIn(m, 2)
+		if said[at:end] == "may" && (mayBefore.MatchString(said[:m[2]]) || mayAfter.MatchString(said[end:])) {
+			continue
+		}
+		add(m[2], group(m, 14), "", group(m, 1), month)
 	}
-	for _, m := range isoDate.FindAllStringSubmatch(said, -1) {
-		add(namedDate{time.Month(number(m[2])), number(m[3]), number(m[1])})
+	for _, m := range monthThenDay.FindAllStringSubmatchIndex(said, -1) {
+		month, at, end := monthIn(m, 1)
+		if said[at:end] == "may" && mayAfter.MatchString(said[m[2*13+1]:]) {
+			continue
+		}
+		add(at, group(m, 14), "", group(m, 13), month)
 	}
-	for _, m := range japaneseDate.FindAllStringSubmatch(said, -1) {
-		add(namedDate{time.Month(number(m[1])), number(m[2]), 0})
+	for _, m := range isoDate.FindAllStringSubmatchIndex(said, -1) {
+		add(m[2], group(m, 1), group(m, 2), group(m, 3), 0)
+	}
+	for _, m := range japaneseDate.FindAllStringSubmatchIndex(said, -1) {
+		add(m[2], "", group(m, 1), group(m, 2), 0)
 	}
 	return dates
 }
@@ -81,13 +122,19 @@ func (d namedDate) is(at time.Time) bool {
 }
 
 var (
-	saysYesterday = regexp.MustCompile(`(?i)\b(?:yesterday|last night|gestern|ayer|anoche|ieri|ontem)\b|(?:^|\s)hier(?:$|[\s,.!?])|昨日|昨夜`)
-	saysOtherDay  = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|heute|morgen|aujourd|demain|hoy|mañana|oggi|domani|hoje|this (?:morning|afternoon|evening))\b|amanhã|今日|明日|(?:mon|tues|wednes|thurs|fri|satur|sun)day`)
+	yesterdayWord = regexp.MustCompile(`(?i)\b(?:yesterday|gestern|ayer|ieri|ontem)\b|昨日`)
+	// "hier" is here in German.
+	hierWord     = regexp.MustCompile(`(?i)(?:^|\s)hier(?:$|[\s,.!?])`)
+	inFrench     = regexp.MustCompile(`(?i)(?:^|[\s'’])(?:on|nous|avons|était|au|une|le|la|les)(?:$|[\s,.!?])`)
+	saysToday    = regexp.MustCompile(`(?i)\b(?:today|tonight|tomorrow|heute|morgen|aujourd|demain|hoy|mañana|oggi|domani|hoje|this (?:morning|afternoon|evening))\b|amanhã|今日|明日`)
+	saysOtherDay = regexp.MustCompile(saysToday.String() + `|(?i:(?:mon|tues|wednes|thurs|fri|satur|sun)day|rest of|the days? (?:after|ahead))`)
 
 	// dayByNumber is a day of the plan, as in "day 4".
-	dayByNumber = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:days?|tag|jour|día|dia|giorno) ?\d|\d日目`)
+	dayByNumber = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:days?|tag|jour|día|dia|giorno) ?(\d{1,3})|(\d{1,3})日目`)
 
-	clockTimes = regexp.MustCompile(`(?i)(?:^|[^\d.,:€$£¥])(?:(\d{1,2})[:h](\d{2})(?: ?([ap])\.?m\b)?|(\d{1,2}) ?([ap])\.?m\b|(\d{1,2}) ?(?:uhr|h|heures)\b|(\d{1,2})時(?:(\d{1,2})分)?)`)
+	clockTimes = regexp.MustCompile(`(?i)(?:^|[^\d.,:€$£¥])(?:(\d{1,2})[:h](\d{2})(?: ?([ap])\.?m\b)?|(\d{1,2}) ?([ap])\.?m\b|(\d{1,2}) ?(?:uhr|heures?|h)\b|(\d{1,2})時(?:(\d{1,2})分)?)`)
+	// Without a word such as "at" before it, "2h" is how long a thing takes.
+	atTheHour = regexp.MustCompile(`(?i)(?:^|[^\pL])(?:à|vers|dès|at|um|gegen|às|alle|las?) *$`)
 	// notItsStart are the words before a time that is not when a thing starts.
 	notItsStart = regexp.MustCompile(`(?i)\b(?:before|after|until|till|by|from|lands?|arrives?|leaves?|vor|nach|bis|ab|avant|après|jusqu'à|antes|después|hasta|prima|dopo|depois|até)(?: de(?: las?)?| delle| das?| the)? *$`)
 )
@@ -113,6 +160,12 @@ func timeNamed(said string) string {
 	}
 	if notItsStart.MatchString(said[:first]) {
 		return ""
+	}
+	matched := strings.ToLower(said[first:all[0][1]])
+	if strings.Contains(matched, "h") && !strings.Contains(matched, "uhr") && !atTheHour.MatchString(said[:first]) {
+		if h, _ := strconv.Atoi(group(1) + group(6)); h < 13 {
+			return ""
+		}
 	}
 	hour, _ := strconv.Atoi(group(1) + group(4) + group(6) + group(7))
 	minute, _ := strconv.Atoi(group(2) + group(8))
@@ -153,23 +206,36 @@ func (i newItem) hasNoDay() bool {
 	return err == nil && day <= 0 && len(nullAsAbsent(i.After)) == 0 && len(nullAsAbsent(i.Before)) == 0
 }
 
-// onDay gives the items of a call that have no day the one the traveler named.
-// The tool would choose one.
+// onDay gives the one item of a call the day that the traveler named, where the
+// model gives none. The tool would choose one.
 func onDay(args json.RawMessage, day int) json.RawMessage {
 	var call map[string]json.RawMessage
 	var items []map[string]json.RawMessage
-	if json.Unmarshal(args, &call) != nil || json.Unmarshal(call["items"], &items) != nil {
+	if json.Unmarshal(args, &call) != nil || json.Unmarshal(call["items"], &items) != nil || len(items) != 1 || items[0] == nil || !newItems(args)[0].hasNoDay() {
 		return args
 	}
-	for i, item := range newItems(args) {
-		if item.hasNoDay() {
-			items[i]["day_number"] = json.RawMessage(strconv.Itoa(day))
-		}
-	}
+	items[0]["day_number"] = json.RawMessage(strconv.Itoa(day))
 	call["items"], _ = json.Marshal(items)
 	out, err := json.Marshal(call)
 	if err != nil {
 		return args
 	}
 	return out
+}
+
+// speaksOfYesterday reports whether a message says yesterday and no other day.
+func speaksOfYesterday(said string) bool {
+	return saysYesterday(said) && !saysOtherDay.MatchString(said) && !dayByNumber.MatchString(said) && len(datesNamed(said)) == 0
+}
+
+func saysYesterday(said string) bool {
+	return yesterdayWord.MatchString(said) || (hierWord.MatchString(said) && inFrench.MatchString(said))
+}
+
+// saysDay reports whether a message names a day of the plan by its number.
+func saysDay(said string, day int) bool {
+	return slices.ContainsFunc(dayByNumber.FindAllStringSubmatch(said, -1), func(m []string) bool {
+		n, _ := strconv.Atoi(m[1] + m[2])
+		return n == day
+	})
 }

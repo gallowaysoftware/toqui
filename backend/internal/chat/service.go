@@ -465,6 +465,10 @@ const (
 	// web_search (Run 16 R-02 P2: exhausted at 5).
 	maxToolLoopIterations = 7
 
+	// maxHeldSteps is how many steps held calls may add to a turn: the gates have
+	// several reasons, and a call may meet more than one.
+	maxHeldSteps = 3
+
 	// streamQuietLimit is how long one model stream may deliver nothing before
 	// it is abandoned. Some OpenAI-compatible servers send a tool call as a
 	// single chunk and nothing while the model writes it: 22 plan items took
@@ -581,6 +585,8 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var dayHeld bool            // or because its day is over or none of the trip (HeldDayStatus, HeldNoSuchDayStatus), and nothing was changed since
 	var dayRetried bool         // told once that a change held for its day was not made
 	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus) or with its time (HeldTimeStatus)
+	var bookedHeld bool         // or because it would move what is booked (HeldBookedStatus), and nothing was changed since
+	heldSteps := 0              // the steps that ended with a held call, up to maxHeldSteps
 	steps := maxToolLoopIterations
 
 	// The model can say it made a change that was held and that it never made.
@@ -704,10 +710,13 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				dayHeld = true
 			case HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus:
 				heldToRedo = true
+			case HeldBookedStatus:
+				bookedHeld = true
 			}
 		}
-		if heldNow && !held {
-			held = true
+		held = held || heldNow
+		if heldNow && heldSteps < maxHeldSteps {
+			heldSteps++
 			steps++
 		}
 
@@ -719,11 +728,11 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			)
 			if itinerarySettled(toolCalls, toolResults) {
 				itineraryDone = true
-				dayHeld = false
+				dayHeld, bookedHeld = false, false
 			}
 			if planEdited(toolCalls, toolResults) {
 				planChanged = true
-				dayHeld = false
+				dayHeld, bookedHeld = false, false
 			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
@@ -854,6 +863,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				if dayHeld {
 					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over or not in the trip. Tell me so and ask which day I mean. Change nothing.)"
 				}
+				if bookedHeld {
+					nudge = "(Automated follow-up: your last turn produced no output. The move was held because the item is booked for the day it is on. Tell me that the booking itself has to be changed first, and change nothing.)"
+				}
 				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})
 				continue
 			}
@@ -903,7 +915,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		_, canCreateItems := extraTools["create_itinerary_items"]
 		// After a day that is over the reply asks which one is meant; told to
 		// save something, the model saved it on that day.
-		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone && !dayHeld {
+		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone && !dayHeld && !bookedHeld {
 			// Neither asks for anything to be saved, so only a claim to have
 			// saved something is held against the reply.
 			plainQuestion := onlyAsksWhatIsPlanned(latestUserMsg)
