@@ -138,13 +138,19 @@ interface UseChatOptions {
 // this quiet is dead, however long the turn itself is allowed to run.
 const STREAM_SILENCE_LIMIT_MS = 90_000;
 
-/** A message at the end that did not get an answer, with its error, less what the server did store of it. */
+/** The last message that failed, with its error, unless the server did store it. */
 function failedSend(shown: ChatMessage[], stored: ChatMessage[]): ChatMessage[] {
-  if (!shown.at(-1)?.isError) return [];
-  const from = shown.findLastIndex((m) => m.role === "user");
-  if (from < 0) return [];
-  const last = stored.findLast((m) => m.role === "user");
-  return shown.slice(last?.content === shown[from].content ? from + 1 : from);
+  const at = shown.findLastIndex((m) => m.isError);
+  const failed = shown[at - 1];
+  const known = new Set(shown.map((m) => m.id));
+  const storedIds = new Set(stored.map((m) => m.id));
+  if (failed?.role !== "user" || storedIds.has(failed.id)) return [];
+  // What is shown of an attachment is only its name, which the server does not store.
+  const same = (m: ChatMessage) =>
+    m.role === "user" && (m.content === failed.content || failed.content.startsWith(`${m.content}\n[`));
+  const arrived = stored.filter((m) => !known.has(m.id) && same(m)).length;
+  const sentHere = shown.filter((m) => !storedIds.has(m.id) && same(m)).length;
+  return arrived >= sentHere ? [] : [failed, shown[at]];
 }
 
 /** The backend tool loop can store intermediate and final versions of one reply: keep the longest. */

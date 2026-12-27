@@ -2169,6 +2169,52 @@ describe("useChat", () => {
       expect(contents(result)).toEqual(shown);
     });
 
+    it("shows once what the server did store of a failed message", async () => {
+      const result = await opened();
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("skip dinner"));
+      const turn = [
+        ...first.messages,
+        { id: "3", role: "user", content: "skip dinner" },
+        { id: "4", role: "assistant", content: "Dinner is off the plan." },
+      ];
+      mockGetChatHistory.mockResolvedValue(historyResponse(turn));
+      const want = ["hi", "hello", "skip dinner", "Dinner is off the plan."];
+      for (let visit = 0; visit < 3; visit++) {
+        await act(() => result.current.refreshHistory());
+        expect(contents(result)).toEqual(want);
+      }
+    });
+
+    it("keeps an unsent message that says the same as an earlier one", async () => {
+      const result = await opened();
+      mockSendMessage.mockReturnValueOnce(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Moved", messageId: "4", sessionId: "s" }),
+        ]),
+      );
+      await act(() => result.current.sendMessage("yes"));
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("yes"));
+      const shown = contents(result);
+      expect(shown).toHaveLength(6);
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([
+          ...first.messages,
+          { id: "3", role: "user", content: "yes" },
+          { id: "4", role: "assistant", content: "Moved" },
+        ]),
+      );
+      for (let visit = 0; visit < 2; visit++) {
+        await act(() => result.current.refreshHistory());
+        expect(contents(result)).toEqual(shown);
+      }
+    });
+
     it("does not write over a message sent meanwhile", async () => {
       const result = await opened();
       let answer: (r: typeof first) => void = () => {};

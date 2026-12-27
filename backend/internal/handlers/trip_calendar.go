@@ -69,7 +69,12 @@ func clockLine(now time.Time, deviceZone, tripZone string) string {
 			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(layout))
 		}
 	}
-	return line + " What the plan has before that is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
+	in := there
+	if known {
+		in = here
+	}
+	line += fmt.Sprintf(" What starts before %s there is less than 24 hours away: a deadline of 24 hours before it HAS PASSED.", now.Add(24*time.Hour).In(in).Format(layout))
+	return line + " What the plan has before now is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
 }
 
 // zoneOfTrip is the zone the trip is in now: its own, else that of a booking
@@ -79,7 +84,7 @@ func zoneOfTrip(now time.Time, tripZone string, bookings []dbgen.Booking) string
 	if _, ok := booking.LoadZone(tripZone); ok {
 		return tripZone
 	}
-	zone, nearest := "", 24*time.Hour
+	zone, nearest, began := "", 24*time.Hour, time.Time{}
 	for _, b := range bookings {
 		if _, ok := booking.LoadZone(b.Timezone.String); !ok || b.Type == "flight" || !b.StartTime.Valid {
 			continue
@@ -91,8 +96,9 @@ func zoneOfTrip(now time.Time, tripZone string, bookings []dbgen.Booking) string
 				away = max(0, now.Sub(b.EndTime.Time))
 			}
 		}
-		if away < nearest {
-			zone, nearest = b.Timezone.String, away
+		// Of two that are on, the later: parking at the airport at home goes on too.
+		if away < nearest || (away == nearest && b.StartTime.Time.After(began)) {
+			zone, nearest, began = b.Timezone.String, away, b.StartTime.Time
 		}
 	}
 	return zone

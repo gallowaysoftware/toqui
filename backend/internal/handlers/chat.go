@@ -442,8 +442,8 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 					onItineraryCreated, onTripUpdated,
 				)
 				start, end := dateOrNil(tripStartDate), dateOrNil(tripEndDate)
-				if day := dayUnderWay(now, req.Msg.TimeZone, zoneNow, start, end); day > 1 {
-					planTools = holdPastDays(planTools, *start, day)
+				if start != nil {
+					planTools = holdWrongDays(planTools, req.Msg.Content, *start, max(1, dayUnderWay(now, req.Msg.TimeZone, zoneNow, start, end)), tripDays(start, end))
 				}
 				params.ExtraTools = append(params.ExtraTools, planTools...)
 			}

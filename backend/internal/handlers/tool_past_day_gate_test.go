@@ -12,7 +12,7 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
-func TestHoldPastDays(t *testing.T) {
+func TestHoldWrongDays(t *testing.T) {
 	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name, args string
@@ -25,7 +25,7 @@ func TestHoldPastDays(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			plan := &fakePlan{items: kyoto()}
-			move := holdPastDays([]tools.Tool{NewMoveItineraryTool(plan, uuid.New(), uuid.New())}, start, 3)[0]
+			move := holdWrongDays([]tools.Tool{NewMoveItineraryTool(plan, uuid.New(), uuid.New())}, "move it", start, 3, 7)[0]
 			_, raw := runPlanTool(t, move, tc.args)
 			if held := strings.Contains(raw, "day_is_over"); held != tc.held || (len(plan.calls) == 0) != tc.held {
 				t.Fatalf("held = %v with %d changes, want %v: %s", held, len(plan.calls), tc.held, raw)
@@ -48,22 +48,23 @@ func TestPastDay_OfNewItems(t *testing.T) {
 		`{"items":[{"title":"Ramen"}]}`:                                               {},
 		`{"items":"Ramen"}`:                                                           {},
 	} {
-		days, others := pastDays([]byte(args), 3)
+		days, ahead := daysOf([]byte(args), 3)
+		others := len(ahead) > 0
 		if len(days) == 0 {
 			days = []int{0}
 		}
 		if days[0] != want.day || others != want.others {
-			t.Errorf("pastDays(%s) = %d, %v, want %v", args, days, others, want)
+			t.Errorf("daysOf(%s) = %d, %v, want %v", args, days, others, want)
 		}
 	}
 }
 
 func TestClockLine(t *testing.T) {
 	now := time.Date(2026, 12, 26, 23, 10, 0, 0, time.UTC)
-	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What") {
+	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What starts before 08:10 on Monday, December 28, 2026 there ") {
 		t.Errorf("clockLine = %q", got)
 	}
-	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What") {
+	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What starts before 19:10 on Sunday, December 27, 2026 there ") {
 		t.Errorf("clockLine from home = %q", got)
 	}
 	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 on the trip (Asia/Tokyo).") {
@@ -154,11 +155,54 @@ func TestZoneOfTrip(t *testing.T) {
 	}{
 		{"its own", "Europe/Paris", []dbgen.Booking{tokyo}, "Europe/Paris"},
 		{"the hotel stayed in, not the next", "", []dbgen.Booking{booked("hotel", "Europe/London", 5, 48), tokyo}, "Asia/Tokyo"},
+		{"the hotel, not the car left at home", "", []dbgen.Booking{booked("other", "America/Halifax", -96, 96), tokyo}, "Asia/Tokyo"},
 		{"nothing near", "", []dbgen.Booking{booked("hotel", "Europe/London", -200, -120)}, ""},
 		{"a flight from home", "", []dbgen.Booking{booked("flight", "America/Halifax", -1, 6)}, ""},
 	} {
 		if got := zoneOfTrip(now, tc.own, tc.bookings); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestTellsOfThePast(t *testing.T) {
+	for said, want := range map[string]bool{
+		"we already had okonomiyaki at Issen Yoshoku yesterday evening, put it in the plan": true,
+		"put last night's ramen on the plan":                                                true,
+		"I went to the Nezu museum on Friday, add it":                                       true,
+		"We’ve been to Nara on Friday, note it":                                             true,
+		"add a day trip to Arashiyama on Friday":                                            false,
+		"put ramen on Friday, we already have sushi today":                                  false,
+		"we have to eat something on Friday":                                                false,
+	} {
+		if got := tellsOfThePast.MatchString(said); got != want {
+			t.Errorf("%q: %v, want %v", said, got, want)
+		}
+	}
+}
+
+// Friday, December 25 is Day 1, and Sunday, Day 3, is today.
+func TestPastDayGate_NamedInstead(t *testing.T) {
+	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		said  string
+		ahead []int
+		days  int
+		want  int
+	}{
+		{"move arashiyama to friday", []int{4}, 7, 1},
+		{"move arashiyama to Friday", []int{4}, 10, 8}, // there is another Friday
+		{"move arashiyama to friday", []int{8}, 10, 0},
+		{"add ramen to thursday", []int{4}, 7, 7}, // called "Thursday (Dec 28)"
+		{"actually no, wednesday", []int{7}, 7, 6},
+		{"move Monday's tour to tomorrow", []int{4}, 7, 0},
+		{"we liked Friday's ramen, again on Monday please", []int{4}, 7, 0},
+		{"move arashiyama to tomorrow", []int{4}, 7, 0},
+		{"move arashiyama to friday", nil, 7, 0},
+	} {
+		g := &pastDayGate{said: tc.said, start: start, today: 3, days: tc.days}
+		if got := g.namedInstead(tc.ahead); got != tc.want {
+			t.Errorf("%q on %v of %d days: %d, want %d", tc.said, tc.ahead, tc.days, got, tc.want)
 		}
 	}
 }

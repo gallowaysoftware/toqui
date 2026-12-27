@@ -579,7 +579,8 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
 	var held bool               // a plan call was held for confirmation (HeldStatus)
 	var dayHeld bool            // or because its day is over (HeldDayStatus), and nothing was changed since
-	var someDaysHeld bool       // or because some of its days are (HeldSomeDaysStatus)
+	var dayRetried bool         // told once that a change held for its day was not made
+	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus)
 	steps := maxToolLoopIterations
 
 	// The model can say it made a change that was held and that it never made.
@@ -694,8 +695,8 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			switch statusOf(tr.Content) {
 			case HeldDayStatus:
 				dayHeld = true
-			case HeldSomeDaysStatus:
-				someDaysHeld = true
+			case HeldSomeDaysStatus, HeldOtherDayStatus:
+				heldToRedo = true
 			}
 		}
 		if heldNow && !held {
@@ -840,8 +841,8 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				if held && !planWasChanged(work) {
 					nudge = "(Automated follow-up: your last turn produced no output. The change you were going to make to my plan was held, because my message does not plainly ask for it. If I asked for that change or agreed to it, make the same call again now. If I only asked something, answer it with text and change nothing.)"
 				}
-				if someDaysHeld && !planWasChanged(work) {
-					nudge = "(Automated follow-up: your last turn produced no output. Nothing was changed, because some of the items are for days that are over. Make the call again now with the other items, and tell me what you left out.)"
+				if heldToRedo && !planWasChanged(work) {
+					nudge = "(Automated follow-up: your last turn produced no output. Nothing was changed. Make the call again now as the result of the last one says, and tell me what you did and what you left out.)"
 				}
 				if dayHeld {
 					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over. Tell me so and ask which day I mean. Change nothing.)"
@@ -858,6 +859,15 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				return complete(said, iteration+1), false
 			}
 			return fail(errors.New("no response from AI — please try again"), cutShortLead, iteration+1)
+		}
+
+		// Asked to note down last night's dinner, the model said that it had.
+		if dayHeld && !dayRetried && (claimsASave(responseText) || saysDone.MatchString(responseText)) {
+			dayRetried = true
+			slog.Warn("tool loop: a change held for its day was said to be made — re-prompting", "session_id", sessionID, "iteration", iteration)
+			aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: "(Automated follow-up: nothing was saved, because the day it is for is over. If I was telling you what we have already done, make the same call again now. Otherwise change nothing, tell me that the day is over and ask which day I mean.)"})
+			said = said[:saidBefore]
+			continue
 		}
 
 		// Fabrication detection: planning mode, the AI sometimes claims it

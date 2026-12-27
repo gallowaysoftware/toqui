@@ -602,12 +602,18 @@ func TestReply_ADayThatIsOverStaysHeld(t *testing.T) {
 			toolStream("move_itinerary_items"), stream(done("end_turn")),
 			stream(text("Friday is over. Which day?"), done("end_turn")),
 		}, "Friday is over. Which day?\n\n" + nothingChangedNote, 1},
+		{"said it was done", "we had okonomiyaki last night, put it in the plan", "create_itinerary_items", []scriptedStream{
+			toolStream("create_itinerary_items"),
+			stream(text("Adding that memory to yesterday for you.\n\nDone — logged on Day 2 (Sat Dec 26) as the last item of the day: **Okonomiyaki at Issen Yoshoku**."), done("end_turn")),
+			toolStream("create_itinerary_items"),
+			stream(text("Okonomiyaki is on Day 2 now."), done("end_turn")),
+		}, "Okonomiyaki is on Day 2 now.", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				provider := &scriptedProvider{streams: tc.streams}
 				svc, _ := planService(provider)
-				tool := &answersTool{fakeTool: fakeTool{name: tc.tool}, answers: []string{over, `{"moved_count":1,"newly_created_count":1}`}}
+				tool := &answersTool{fakeTool: fakeTool{name: tc.tool}, answers: []string{over, `{"persisted":true,"moved_count":1,"newly_created_count":1}`}}
 				events := sendWith(t, svc, SendMessageParams{UserID: traveler, Content: tc.said, Mode: "planning", ExtraTools: []tools.Tool{tool}})
 				if got := completed(events); got != tc.want {
 					t.Errorf("reply = %q, want %q", got, tc.want)
