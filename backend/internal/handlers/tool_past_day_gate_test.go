@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 func TestHoldPastDays(t *testing.T) {
@@ -46,8 +48,12 @@ func TestPastDay_OfNewItems(t *testing.T) {
 		`{"items":[{"title":"Ramen"}]}`:                                               {},
 		`{"items":"Ramen"}`:                                                           {},
 	} {
-		if day, others := pastDay([]byte(args), 3); day != want.day || others != want.others {
-			t.Errorf("pastDay(%s) = %d, %v, want %v", args, day, others, want)
+		days, others := pastDays([]byte(args), 3)
+		if len(days) == 0 {
+			days = []int{0}
+		}
+		if days[0] != want.day || others != want.others {
+			t.Errorf("pastDays(%s) = %d, %v, want %v", args, days, others, want)
 		}
 	}
 }
@@ -57,7 +63,7 @@ func TestClockLine(t *testing.T) {
 	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What") {
 		t.Errorf("clockLine = %q", got)
 	}
-	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026: ") {
+	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What") {
 		t.Errorf("clockLine from home = %q", got)
 	}
 	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 on the trip (Asia/Tokyo).") {
@@ -107,8 +113,52 @@ func TestHeldDays_OnlyTheSameCallGoesThrough(t *testing.T) {
 		{"move", 1, 1, false},
 		{"move", 2, 2, false},
 	} {
-		if got := held.holds(tc.tool, tc.day, tc.call); got != tc.want {
+		if got := held.holds(tc.tool, []int{tc.day}, tc.call); got != tc.want {
 			t.Errorf("%d: %s to Day %d in call %d held = %v", i, tc.tool, tc.day, tc.call, got)
+		}
+	}
+}
+
+func TestDayUnderWay_IsNotOverWhileItGoesOnSomewhere(t *testing.T) {
+	now := time.Date(2026, 12, 26, 17, 0, 0, 0, time.UTC)
+	start, end := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		device, trip string
+		want         int
+	}{
+		{"Europe/London", "Asia/Tokyo", 5}, // a London day of a trip with a Tokyo hotel
+		{"Asia/Tokyo", "Europe/London", 5},
+		{"Asia/Tokyo", "", 6},
+		{"", "Asia/Tokyo", 6},
+		{"", "", 0},
+	} {
+		if got := dayUnderWay(now, tc.device, tc.trip, &start, &end); got != tc.want {
+			t.Errorf("dayUnderWay(%q, %q) = %d, want %d", tc.device, tc.trip, got, tc.want)
+		}
+	}
+}
+
+func TestZoneOfTrip(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	booked := func(kind, zone string, from, to int) dbgen.Booking {
+		at := func(h int) pgtype.Timestamptz {
+			return pgtype.Timestamptz{Time: now.Add(time.Duration(h) * time.Hour), Valid: true}
+		}
+		return dbgen.Booking{Type: kind, Timezone: pgtype.Text{String: zone, Valid: true}, StartTime: at(from), EndTime: at(to)}
+	}
+	tokyo := booked("hotel", "Asia/Tokyo", -48, 24)
+	for _, tc := range []struct {
+		name, own string
+		bookings  []dbgen.Booking
+		want      string
+	}{
+		{"its own", "Europe/Paris", []dbgen.Booking{tokyo}, "Europe/Paris"},
+		{"the hotel stayed in, not the next", "", []dbgen.Booking{booked("hotel", "Europe/London", 5, 48), tokyo}, "Asia/Tokyo"},
+		{"nothing near", "", []dbgen.Booking{booked("hotel", "Europe/London", -200, -120)}, ""},
+		{"a flight from home", "", []dbgen.Booking{booked("flight", "America/Halifax", -1, 6)}, ""},
+	} {
+		if got := zoneOfTrip(now, tc.own, tc.bookings); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }

@@ -6,18 +6,20 @@ import "@/lib/i18n";
 const mockSend = vi.fn();
 const mockUseChat = vi.fn();
 const mockRefetch = vi.fn();
-const mockRetryHistory = vi.fn();
+const mockRefreshHistory = vi.fn();
 const state: {
   params: { tripId?: string };
   trips: { id: string; title: string; startDate: string; endDate: string }[];
   location: { latitude: number; longitude: number } | null;
   listFailed: boolean;
+  offline: boolean;
   tripError: Error | null;
 } = {
   params: {},
   trips: [],
   location: null,
   listFailed: false,
+  offline: false,
   tripError: null,
 };
 
@@ -47,10 +49,14 @@ vi.mock("@/lib/hooks/useTrips", () => ({
     trips: state.trips,
     isLoading: false,
     isError: state.listFailed,
+    isPending: state.offline,
     refetch: mockRefetch,
   }),
   useTrip: (id: string) => ({
-    trip: state.tripError ? undefined : state.trips.find((t) => t.id === id),
+    trip:
+      state.tripError || state.offline
+        ? undefined
+        : state.trips.find((t) => t.id === id),
     isLoading: false,
     error: id ? state.tripError : null,
     refetch: mockRefetch,
@@ -74,7 +80,7 @@ vi.mock("@/lib/hooks/useChat", () => ({
       toolActivity: null,
       sendMessage: mockSend,
       abortStream: vi.fn(),
-      retryHistory: mockRetryHistory,
+      refreshHistory: mockRefreshHistory,
     };
   },
 }));
@@ -112,6 +118,7 @@ describe("CompanionScreen", () => {
     state.trips = [lisbon, kyoto];
     state.location = null;
     state.listFailed = false;
+    state.offline = false;
     state.tripError = null;
     vi.useRealTimers();
   });
@@ -155,6 +162,18 @@ describe("CompanionScreen", () => {
     expect(screen.getByText("Try Again")).toBeTruthy();
   });
 
+  it("does not say that there is no trip while offline", () => {
+    state.trips = [];
+    state.offline = true;
+    const { unmount } = render(<CompanionScreen />);
+    expect(screen.queryByText(/No trip is under way/)).toBeNull();
+    expect(screen.getByText("Try Again")).toBeTruthy();
+    unmount();
+    state.params = { tripId: "lisbon" };
+    render(<CompanionScreen />);
+    expect(screen.getByText("Try Again")).toBeTruthy();
+  });
+
   it("goes to the trip under way when the one it was opened from is gone", () => {
     state.params = { tripId: "deleted" };
     state.tripError = new ConnectError("gone", Code.NotFound);
@@ -178,9 +197,9 @@ describe("CompanionScreen", () => {
 
   it("reads the conversation again when it is come back to", () => {
     render(<CompanionScreen />);
-    expect(mockRetryHistory).not.toHaveBeenCalled();
+    expect(mockRefreshHistory).not.toHaveBeenCalled();
     act(() => focus());
-    expect(mockRetryHistory).toHaveBeenCalledTimes(1);
+    expect(mockRefreshHistory).toHaveBeenCalledTimes(1);
   });
 
   it("sends the location beside the message, not in it", () => {

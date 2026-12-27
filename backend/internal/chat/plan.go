@@ -74,6 +74,8 @@ const (
 	HeldStatus = "held_for_question"
 	// HeldDayStatus is that of a call held because its day is over.
 	HeldDayStatus = "day_is_over"
+	// HeldSomeDaysStatus is for a call that also has items for days ahead.
+	HeldSomeDaysStatus = "some_days_are_over"
 	// ForThisTurn comes before what a result says for its own turn only.
 	ForThisTurn = " For this reply: "
 	// HeldMessage and HeldIdeasMessage open that result's message. The rest of
@@ -103,7 +105,7 @@ func HoldFor(message string) Hold {
 
 func wasHeld(result string) bool {
 	status := statusOf(result)
-	return status == HeldStatus || status == HeldDayStatus
+	return status == HeldStatus || status == HeldDayStatus || status == HeldSomeDaysStatus
 }
 
 func statusOf(result string) string {

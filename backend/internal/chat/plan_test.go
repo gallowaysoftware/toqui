@@ -623,3 +623,27 @@ func TestReply_ADayThatIsOverStaysHeld(t *testing.T) {
 		})
 	}
 }
+
+// Of a batch with one item for a day that is over, the others are still wanted.
+func TestReply_TheRestOfABatchIsStillSaved(t *testing.T) {
+	const over = `{"status":"some_days_are_over","message":"NOTHING WAS CHANGED: Day 3 is over."}`
+	for name, second := range map[string]scriptedStream{
+		"said nothing":           stream(done("end_turn")),
+		"claimed it and did not": stream(text("I've added ramen on Day 5 and tea on Day 6."), done("end_turn")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				provider := &scriptedProvider{streams: []scriptedStream{
+					toolStream("create_itinerary_items"), second, toolStream("create_itinerary_items"),
+					stream(text("Ramen and tea are on the plan."), done("end_turn")),
+				}}
+				svc, _ := planService(provider)
+				create := &answersTool{fakeTool: fakeTool{name: "create_itinerary_items"}, answers: []string{over, `{"persisted":true,"newly_created_count":2}`}}
+				events := sendWith(t, svc, SendMessageParams{UserID: traveler, Content: "Build my itinerary for the rest of the trip", Mode: "planning", ExtraTools: []tools.Tool{create}})
+				if got := completed(events); got != "Ramen and tea are on the plan." || len(create.steps) != 2 {
+					t.Errorf("reply = %q after %d calls", got, len(create.steps))
+				}
+			})
+		})
+	}
+}

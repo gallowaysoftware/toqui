@@ -68,17 +68,20 @@ export default function CompanionScreen() {
     companionTrip(list.trips, localToday());
   if (current?.id !== chosen) setChosen(current?.id);
   const trip = openedFor && !gone ? opened.trip : current;
-  const loadFailed =
+  // Offline a request waits: there is no trip, no error and nothing loading.
+  const notLoaded =
     openedFor && !gone
-      ? !!opened.error && !opened.trip
-      : list.isError && list.trips.length === 0;
+      ? !opened.trip
+      : list.isPending || (list.isError && list.trips.length === 0);
   const {
     messages,
     isStreaming,
     toolActivity,
     sendMessage,
     abortStream,
+    historyError,
     retryHistory,
+    refreshHistory,
   } = useChat(trip?.id, "companion");
 
   // The trip's own chat is the same conversation, and may have gone on since.
@@ -87,7 +90,7 @@ export default function CompanionScreen() {
     comeBack.current = () => {
       if (isStreaming) return;
       setChosen(undefined);
-      if (trip) retryHistory();
+      void refreshHistory();
     };
   });
   const visited = useRef(false);
@@ -176,7 +179,7 @@ export default function CompanionScreen() {
     );
   }
 
-  if (accessToken && loadFailed) {
+  if (accessToken && notLoaded) {
     return (
       <View style={styles.center}>
         <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
@@ -281,22 +284,46 @@ export default function CompanionScreen() {
             if (hasMessages) scrollToLatest(flatListRef.current, isStreaming);
           }}
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.emptyTitle, { color: colors.textPrimary }]}
-              >
-                {t("companion.emptyTitle")}
-              </Text>
-              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                {t("companion.subtitle")}
-              </Text>
-              <SuggestionChips
-                suggestions={suggestions}
-                onSelect={sendWithLocation}
-              />
-              {feedbackLink}
-            </View>
+            historyError && !isStreaming ? (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
+                  {t("chat.couldNotLoadMessages")}
+                </Text>
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("chat.couldNotLoadMessagesHint")}
+                </Text>
+                <Button
+                  label={t("chat.retry")}
+                  variant="outline"
+                  onPress={retryHistory}
+                  style={styles.start}
+                />
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
+                  {t("companion.emptyTitle")}
+                </Text>
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("companion.subtitle")}
+                </Text>
+                <SuggestionChips
+                  suggestions={suggestions}
+                  onSelect={sendWithLocation}
+                />
+                {feedbackLink}
+              </View>
+            )
           }
           ListFooterComponent={
             <>

@@ -244,7 +244,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 	}
 
 	now := time.Now()
-	tripZone = zoneOfTrip(now, tripZone, existingBookings)
+	zoneNow := zoneOfTrip(now, tripZone, existingBookings)
 
 	// Inject ephemeral location (companion mode only).
 	// Priority: request-level location > cached location from UpdateLocation RPC.
@@ -392,7 +392,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 			tripStatus = companionStatus
 		}
 		params.ExtraSystemContext = buildTripContext(todayLine(now, req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole, userID)
-		params.Clock = clockLine(now, req.Msg.TimeZone, tripZone)
+		params.Clock = clockLine(now, req.Msg.TimeZone, zoneNow)
 		if t == nil {
 			params.ExtraSystemContext = todayLine(now, req.Msg.TimeZone, "") + "\n\n" + noTripContext
 		}
@@ -442,7 +442,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 					onItineraryCreated, onTripUpdated,
 				)
 				start, end := dateOrNil(tripStartDate), dateOrNil(tripEndDate)
-				if day := dayUnderWay(now, req.Msg.TimeZone, tripZone, start, end); day > 1 {
+				if day := dayUnderWay(now, req.Msg.TimeZone, zoneNow, start, end); day > 1 {
 					planTools = holdPastDays(planTools, *start, day)
 				}
 				params.ExtraTools = append(params.ExtraTools, planTools...)

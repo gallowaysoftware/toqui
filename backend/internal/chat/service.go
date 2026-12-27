@@ -578,7 +578,8 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
 	var held bool               // a plan call was held for confirmation (HeldStatus)
-	var dayHeld bool            // or because its day is over (HeldDayStatus)
+	var dayHeld bool            // or because its day is over (HeldDayStatus), and nothing was changed since
+	var someDaysHeld bool       // or because some of its days are (HeldSomeDaysStatus)
 	steps := maxToolLoopIterations
 
 	// The model can say it made a change that was held and that it never made.
@@ -689,7 +690,14 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// A held call asks the model something, so it is never the last step:
 		// the turn goes on, and has a step more to make the call again in.
 		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return wasHeld(tr.Content) })
-		dayHeld = dayHeld || slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return statusOf(tr.Content) == HeldDayStatus })
+		for _, tr := range toolResults {
+			switch statusOf(tr.Content) {
+			case HeldDayStatus:
+				dayHeld = true
+			case HeldSomeDaysStatus:
+				someDaysHeld = true
+			}
+		}
 		if heldNow && !held {
 			held = true
 			steps++
@@ -703,9 +711,11 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			)
 			if itinerarySettled(toolCalls, toolResults) {
 				itineraryDone = true
+				dayHeld = false
 			}
 			if planEdited(toolCalls, toolResults) {
 				planChanged = true
+				dayHeld = false
 			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
@@ -830,7 +840,10 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				if held && !planWasChanged(work) {
 					nudge = "(Automated follow-up: your last turn produced no output. The change you were going to make to my plan was held, because my message does not plainly ask for it. If I asked for that change or agreed to it, make the same call again now. If I only asked something, answer it with text and change nothing.)"
 				}
-				if dayHeld && !planWasChanged(work) {
+				if someDaysHeld && !planWasChanged(work) {
+					nudge = "(Automated follow-up: your last turn produced no output. Nothing was changed, because some of the items are for days that are over. Make the call again now with the other items, and tell me what you left out.)"
+				}
+				if dayHeld {
 					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over. Tell me so and ask which day I mean. Change nothing.)"
 				}
 				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})

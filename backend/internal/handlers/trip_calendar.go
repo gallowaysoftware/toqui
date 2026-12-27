@@ -52,7 +52,7 @@ func todayLine(now time.Time, deviceZone, tripZone string) string {
 
 // clockLine is the time for the note beside a message, or "" where no zone
 // tells it: a wrong hour is worse than none. Where the device is in another zone
-// than the trip it gives both, as the plan and its deadlines go by the trip's.
+// than the trip it gives both.
 func clockLine(now time.Time, deviceZone, tripZone string) string {
 	const layout = "15:04 on " + dateFormatToday
 	here, known := booking.LoadZone(deviceZone)
@@ -66,42 +66,59 @@ func clockLine(now time.Time, deviceZone, tripZone string) string {
 	default:
 		line = fmt.Sprintf("It is now %s where the traveler is (%s).", now.In(here).Format(layout), here)
 		if planned && now.In(here).Format(layout) != now.In(there).Format(layout) {
-			line += fmt.Sprintf(" On the trip (%s) it is %s: the plan, its bookings and their deadlines go by that.", there, now.In(there).Format(layout))
+			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(layout))
 		}
 	}
-	return line + " What the plan has before that is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed."
+	return line + " What the plan has before that is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
 }
 
-// zoneOfTrip is the zone the trip is in now: its own, else that of the booking
-// nearest in time, but for flights, which may start from home.
+// zoneOfTrip is the zone the trip is in now: its own, else that of a booking
+// that is on now, or within a day of it. Not of a flight, which may start from
+// home.
 func zoneOfTrip(now time.Time, tripZone string, bookings []dbgen.Booking) string {
 	if _, ok := booking.LoadZone(tripZone); ok {
 		return tripZone
 	}
-	zone, nearest := "", time.Duration(0)
+	zone, nearest := "", 24*time.Hour
 	for _, b := range bookings {
 		if _, ok := booking.LoadZone(b.Timezone.String); !ok || b.Type == "flight" || !b.StartTime.Valid {
 			continue
 		}
-		if away := now.Sub(b.StartTime.Time).Abs(); zone == "" || away < nearest {
+		away := b.StartTime.Time.Sub(now)
+		if away < 0 {
+			away = -away
+			if b.EndTime.Valid {
+				away = max(0, now.Sub(b.EndTime.Time))
+			}
+		}
+		if away < nearest {
 			zone, nearest = b.Timezone.String, away
 		}
 	}
 	return zone
 }
 
-// dayUnderWay is the number of the trip's day that it is on the trip, or 0 when
-// the trip is not under way, has no end or the date there is not known.
+// dayUnderWay is the number of the trip's day that it is, or 0 when the trip is
+// not under way, has no end or no zone tells the date. Between two zones it is
+// the earlier day: one is not over while it goes on in either.
 func dayUnderWay(now time.Time, deviceZone, tripZone string, start, end *time.Time) int {
-	loc, ok := booking.LoadZone(tripZone)
-	if !ok {
-		if loc, ok = booking.LoadZone(deviceZone); !ok {
+	day := 0
+	for _, zone := range []string{deviceZone, tripZone} {
+		loc, ok := booking.LoadZone(zone)
+		if !ok {
+			continue
+		}
+		y, m, d := now.In(loc).Date()
+		today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+		n := tripDays(start, &today)
+		if n < 1 {
 			return 0
 		}
+		if day == 0 || n < day {
+			day = n
+		}
 	}
-	y, m, d := now.In(loc).Date()
-	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-	if day := tripDays(start, &today); day <= tripDays(start, end) {
+	if day <= tripDays(start, end) {
 		return day
 	}
 	return 0

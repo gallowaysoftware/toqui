@@ -138,6 +138,37 @@ interface UseChatOptions {
 // this quiet is dead, however long the turn itself is allowed to run.
 const STREAM_SILENCE_LIMIT_MS = 90_000;
 
+/** A message at the end that did not get an answer, with its error, less what the server did store of it. */
+function failedSend(shown: ChatMessage[], stored: ChatMessage[]): ChatMessage[] {
+  if (!shown.at(-1)?.isError) return [];
+  const from = shown.findLastIndex((m) => m.role === "user");
+  if (from < 0) return [];
+  const last = stored.findLast((m) => m.role === "user");
+  return shown.slice(last?.content === shown[from].content ? from + 1 : from);
+}
+
+/** The backend tool loop can store intermediate and final versions of one reply: keep the longest. */
+function withoutRepeats(loaded: ChatMessage[]): ChatMessage[] {
+  const deduped: ChatMessage[] = [];
+  for (const msg of loaded) {
+    const dupIdx = deduped.findIndex(
+      (m) =>
+        m.role === msg.role &&
+        m.role === "assistant" &&
+        (m.content.startsWith(msg.content) || msg.content.startsWith(m.content)),
+    );
+    if (dupIdx >= 0) {
+      // Keep the longer version
+      if (msg.content.length > deduped[dupIdx].content.length) {
+        deduped[dupIdx] = msg;
+      }
+    } else {
+      deduped.push(msg);
+    }
+  }
+  return deduped;
+}
+
 export function useChat(
   tripId: string | undefined,
   mode: "planning" | "companion" | "selection",
@@ -165,6 +196,7 @@ export function useChat(
   // Incremented by retryHistory() to force a fresh initial load.
   const [historyKey, setHistoryKey] = useState(0);
   const isSendingRef = useRef(false);
+  const sendsRef = useRef(0);
   const isLoadingMoreRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const sessionIdRef = useRef("");
@@ -245,7 +277,7 @@ export function useChat(
       if (!cancelled) sessionIdRef.current = id;
     });
     return () => { cancelled = true; };
-  }, [tripId, userId, historyKey]);
+  }, [tripId, userId]);
 
   // Load chat history — wait for auth to finish loading so the transport has a
   // valid Bearer token. Without this guard, direct navigation (page reload) fires
@@ -274,26 +306,7 @@ export function useChat(
           if (converted) loaded.push(converted);
         }
         if (loaded.length > 0) {
-          // Deduplicate: the backend tool loop can store intermediate
-          // and final versions of the same assistant message. Keep only
-          // the longest version when two messages share a content prefix.
-          const deduped: ChatMessage[] = [];
-          for (const msg of loaded) {
-            const dupIdx = deduped.findIndex(
-              (m) =>
-                m.role === msg.role &&
-                m.role === "assistant" &&
-                (m.content.startsWith(msg.content) || msg.content.startsWith(m.content)),
-            );
-            if (dupIdx >= 0) {
-              // Keep the longer version
-              if (msg.content.length > deduped[dupIdx].content.length) {
-                deduped[dupIdx] = msg;
-              }
-            } else {
-              deduped.push(msg);
-            }
-          }
+          const deduped = withoutRepeats(loaded);
           setMessages((prev) => {
             if (prev.length === 0) return deduped;
             const existingIds = new Set(prev.map((m) => m.id));
@@ -356,8 +369,37 @@ export function useChat(
     }
   }, [tripId, transport]);
 
-  // Reset history state and re-trigger the initial load: for the retry button,
-  // and for a screen that comes back after the trip's other chat went on.
+  // Reads the history again for a screen that is come back to, after the trip's
+  // other chat went on. What is shown stays until the answer is there, and for
+  // good if a message was sent meanwhile.
+  const refreshHistory = useCallback(async () => {
+    if (!tripId || !signedIn || isSendingRef.current) return;
+    const conversation = conversationRef.current;
+    const sends = sendsRef.current;
+    try {
+      const res = await createClient(ChatService, transport).getChatHistory({
+        tripId,
+        sessionId: "",
+        pagination: { pageSize: 100, pageToken: "" },
+      });
+      const session = await getPersistedSessionId(userId, tripId);
+      if (conversationRef.current !== conversation || sendsRef.current !== sends) return;
+      sessionIdRef.current = session;
+      const stored = withoutRepeats(
+        res.messages.map(protoToFrontendMessage).filter((m) => m !== null),
+      );
+      setMessages((prev) => [...stored, ...failedSend(prev, stored)]);
+      nextPageTokenRef.current = res.pagination?.nextPageToken ?? "";
+      setHasMoreHistory(nextPageTokenRef.current !== "");
+      historyLoadedRef.current = tripId;
+      setHistoryError(null);
+      setIsHistoryLoaded(true);
+    } catch (error) {
+      console.error("Failed to refresh chat history:", error);
+    }
+  }, [tripId, userId, signedIn, transport]);
+
+  // Reset history state and re-trigger the initial load (used by the retry button).
   const retryHistory = useCallback(() => {
     historyLoadedRef.current = null;
     historyKeyLoadedRef.current = -1;
@@ -372,6 +414,7 @@ export function useChat(
     async (content: string, attachments?: { filename: string; mediaType: string; data: Uint8Array }[], location?: { latitude: number; longitude: number }) => {
       if (isSendingRef.current) return;
       isSendingRef.current = true;
+      sendsRef.current += 1;
 
       const conversation = conversationRef.current;
       const controller = new AbortController();
@@ -718,6 +761,7 @@ export function useChat(
     hasMoreHistory,
     loadMoreHistory,
     retryHistory,
+    refreshHistory,
     lastFailedMessage,
     clearLastFailedMessage,
   };
