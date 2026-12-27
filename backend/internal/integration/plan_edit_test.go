@@ -1182,7 +1182,24 @@ func TestChat_AnItemForADayAfterTheTripEndsIsNotCreated(t *testing.T) {
 	}
 }
 
-// X-02: "move the hike to the second last day and drop whatever was there".
+// X-02: "move the hike to the second last day and drop whatever was there", sent as
+// a move of its day: that is held, and the hike then goes alone.
+func TestChat_MovingOneItemByItsDayIsHeld(t *testing.T) {
+	e := newPlanEnv(t, 8, "6: Hike Lunch | 7: Villa Shop | 8: Market")
+	provider := &recordingAIProvider{turns: [][]ai.Event{
+		planToolTurn("call_day", "move_itinerary_items", `{"from_day":6,"to_day":7,"existing":"remove"}`),
+		planToolTurn("call_item", "move_itinerary_items", `{"items":["`+e.ref("Hike")+`"],"to_day":7,"existing":"remove"}`),
+		textTurn("The hike is on day 7 and what was there is gone."),
+	}}
+
+	e.say(provider, e.editor.ID, planning, "Move the hike to the second last day and drop whatever was there.")
+
+	if held := e.planResult("call_day"); !strings.Contains(held.raw, "one_item_was_named") {
+		t.Errorf("the move of the day was not held: %s", held.raw)
+	}
+	e.wantStored("the hike alone replaced day 7", "6: Lunch | 7: Hike | 8: Market")
+}
+
 func TestChat_MovingADayOntoAnotherAndDroppingWhatWasThere(t *testing.T) {
 	e := newPlanEnv(t, 8, "6: Hike Lunch | 7: Villa Shop | 8: Market")
 	provider := &recordingAIProvider{turns: [][]ai.Event{

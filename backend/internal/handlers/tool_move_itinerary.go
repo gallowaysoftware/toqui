@@ -314,7 +314,8 @@ func besideAnchor(items []dbgen.ItineraryItem, ref string, day int, hasDay bool)
 }
 
 var (
-	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of)\b`)
+	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of|the rest|day (?:of|with))\b` +
+		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d|\bday \d+ (?:and|with|for) (?:day )?\d`)
 	// itsDay is what follows the title in "move the hike day", and not in "the hike, day 5".
 	itsDay = regexp.MustCompile(`^day(?:$|[^\pL\pN ]| \D)`)
 	aRide  = regexp.MustCompile(`\b(?:flight|train|ferry|bus)\b`)
@@ -363,24 +364,32 @@ func (t *MoveItineraryTool) heldForTheItemNamed(ctx context.Context, params move
 			switch {
 			case planItemDay(it) != way[0]:
 			case isNamedIn(said, it):
-				named, titles = append(named, refs[it.ID]), append(titles, fmt.Sprintf("%q", planTitle(it)))
+				named, titles = append(named, fmt.Sprintf("%q", refs[it.ID])), append(titles, fmt.Sprintf("%q", planTitle(it)))
 			case !it.BookingID.Valid:
 				more = true
 			}
 		}
 		if len(named) > 0 {
-			calls = append(calls, fmt.Sprintf("items %q and to_day %d for %s", named, way[1], strings.Join(titles, ", ")))
+			calls = append(calls, fmt.Sprintf("items [%s] and to_day %d for %s", strings.Join(named, ", "), way[1], strings.Join(titles, ", ")))
 		}
 	}
 	if len(calls) == 0 || !more || !t.turn.holdsDay(chat.ModelCall(ctx)) {
 		return nil, nil
 	}
+	also := ""
+	switch {
+	case displaced == trip.DisplacedSwap && len(calls) == 1:
+		also = " If something is to come back in its place, move that with a call of its own."
+	case displaced == trip.DisplacedRemove:
+		also = ` Send existing "remove" with it, if what is there now is to go.`
+	}
 	slog.Info("plan change held", "whole_day", params.FromDay, "tool", "move_itinerary_items")
 	return planResultJSON(map[string]any{
 		"status":      chat.HeldWholeDayStatus,
 		"moved_count": 0,
-		"message": "NOTHING WAS MOVED: the traveler named single items, and this call moves everything that is on their day with them." + chat.ForThisTurn +
-			"if they mean only what they named, move that alone, leaving from_day out: call now with " + strings.Join(calls, ", and once more with ") + ". Only if they mean the whole day, make the same call again now.",
+		"message": "NOTHING WAS MOVED: the traveler named single items, and this call moves what else is planned on that day." + chat.ForThisTurn +
+			"if they mean only what they named, move that alone, leaving from_day out: call now with " + strings.Join(calls, ", and once more with ") +
+			". Add the refs of anything else they named, and leave out what is to stay." + also + " If they mean the whole day, make the same call again now.",
 	})
 }
 

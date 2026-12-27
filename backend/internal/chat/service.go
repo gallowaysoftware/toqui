@@ -585,6 +585,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var dayHeld bool            // or because its day is over or none of the trip (HeldDayStatus, HeldNoSuchDayStatus), and nothing was changed since
 	var dayRetried bool         // told once that a change held for its day was not made
 	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus) or with its time (HeldTimeStatus) or for the items named (HeldWholeDayStatus)
+	var moveHeld bool           // the last of these was a move (HeldWholeDayStatus), and nothing was changed since
 	var bookedHeld bool         // or because it would move what is booked (HeldBookedStatus), and nothing was changed since
 	heldSteps := 0              // the steps that ended with a held call, up to maxHeldSteps
 	steps := maxToolLoopIterations
@@ -708,8 +709,10 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			switch statusOf(tr.Content) {
 			case HeldDayStatus, HeldNoSuchDayStatus:
 				dayHeld = true
-			case HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus, HeldWholeDayStatus:
+			case HeldSomeDaysStatus, HeldOtherDayStatus, HeldTimeStatus:
 				heldToRedo = true
+			case HeldWholeDayStatus:
+				heldToRedo, moveHeld = true, true
 			case HeldBookedStatus:
 				bookedHeld = true
 			}
@@ -732,7 +735,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			}
 			if planEdited(toolCalls, toolResults) {
 				planChanged = true
-				dayHeld, bookedHeld = false, false
+				dayHeld, bookedHeld, moveHeld = false, false, false
 			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
@@ -964,6 +967,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				}
 				if held || nothingToSave {
 					nudge = "(Automated follow-up: nothing was saved in this reply. If I asked for something to be put on the plan, or agreed to it, call create_itinerary_items now with those items. If I only asked a question or for ideas, call no tool and give your answer again, without saying that anything was saved.)"
+				}
+				if moveHeld {
+					nudge = "(Automated follow-up: nothing was moved in this reply. If I asked for a move, call move_itinerary_items now, as its last result says. Do not add an item that is on the plan already. If I asked for no change, call no tool and give your answer again, without saying that anything was moved.)"
 				}
 				if planChanged {
 					nudge = "(Automated follow-up: you said you added or saved something, but create_itinerary_items was not called, so nothing new is on the plan. If you meant new items, call it now with those items only. What you moved is already on the plan, and so is every item you changed: do not add any of it again. If there was nothing new, call no tool and say again what you changed, without saying you added or saved anything.)"

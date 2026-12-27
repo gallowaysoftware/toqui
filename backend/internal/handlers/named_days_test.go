@@ -320,6 +320,11 @@ func TestMoveTool_OneItemNamedIsNotItsDay(t *testing.T) {
 		"the whole day, by an item":        {"move everything on the day of the onsen or sento soak to day 5", `{"from_day":3,"to_day":5}`, false},
 		"the day called by an item":        {"move the onsen or sento soak day to day 5", `{"from_day":3,"to_day":5}`, false},
 		"an item and then its day":         {"put onsen or sento soak day 5", `{"from_day":3,"to_day":5}`, true},
+		"the day with an item":             {"move the day with the onsen or sento soak to day 5", `{"from_day":3,"to_day":5}`, false},
+		"an item and the rest":             {"move onsen or sento soak and the rest of that day to day 5", `{"from_day":3,"to_day":5}`, false},
+		"a day without one item":           {"move day 3 to day 5 but leave onsen or sento soak", `{"from_day":3,"to_day":5}`, false},
+		"two days":                         {"day 3 and day 7 should trade, so onsen or sento soak is later", `{"from_day":3,"to_day":7,"existing":"swap"}`, false},
+		"an item from day to day":          {"move onsen or sento soak from day 3 to day 5", `{"from_day":3,"to_day":5}`, true},
 		"a part of a word":                 {"we want picnic lunches on day 5", `{"from_day":7,"to_day":5}`, false},
 		"a run of days":                    {"move onsen or sento soak and the rest", `{"from_day":3,"to_day":5,"day_count":2}`, false},
 	} {
@@ -329,6 +334,20 @@ func TestMoveTool_OneItemNamedIsNotItsDay(t *testing.T) {
 		_, raw := runPlanTool(t, move, tc.args)
 		if held := strings.Contains(raw, chat.HeldWholeDayStatus); held != tc.held || (len(p.calls) == 0) != held {
 			t.Errorf("%s: %s", name, raw)
+		}
+	}
+	for said, tc := range map[string]struct{ args, want string }{
+		"move onsen or sento soak to day 7 and drop whatever was there": {`{"from_day":3,"to_day":7,"existing":"remove"}`, `Send existing "remove" with it`},
+		"swap onsen or sento soak with what is on day 7":                {`{"from_day":3,"to_day":7,"existing":"swap"}`, "move that with a call of its own"},
+		"onsen or sento soak and lunch & coffee in arashiyama to day 5": {`{"from_day":3,"to_day":5}`, `", "`},
+	} {
+		move := NewMoveItineraryTool(&fakePlan{items: plan(), edit: &trip.PlanEdit{}}, uuid.New(), uuid.New())
+		move.turn = &planTurn{said: said}
+		var got struct{ Message string }
+		_, raw := runPlanTool(t, move, tc.args)
+		_ = json.Unmarshal([]byte(raw), &got)
+		if !strings.Contains(got.Message, tc.want) {
+			t.Errorf("%q: %s", said, got.Message)
 		}
 	}
 	p := &fakePlan{items: plan(), edit: &trip.PlanEdit{}}
