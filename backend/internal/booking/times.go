@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"cmp"
 	"encoding/json"
 	"strings"
 	"time"
@@ -57,15 +58,85 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 // zoned gives a booking whose zone the parser left out, or made up, that of where
 // it ends, its trip's, or else UTC: its times would not be stored, and a stay
 // with no dates is on no plan. On any clock it has the hour and the date the mail
-// says, and guessed says that nothing more is known. The legs of a flight have zones of their own, and so may a later mail
-// about a transfer.
+// says; that the zone is a guess is kept, for the mail that says it (onClockOf).
+// The legs of a flight have zones of their own, and so may a later mail about a
+// transfer.
 func (p *ParsedBooking) zoned(tr dbgen.Trip) {
-	_, known := LoadZone(p.Timezone)
-	_, lost := parseBookingTime(p.StartTime, "UTC")
-	if _, err := parseInstant(p.StartTime); known || !lost || err == nil || p.Type == "flight" || p.Type == "transfer" {
+	if _, ok := LoadZone(p.Timezone); ok {
+		return
+	}
+	p.Timezone = ""
+	_, readable := parseBookingTime(p.StartTime, "UTC")
+	if _, err := parseInstant(p.StartTime); !readable || err == nil || p.Type == "flight" || p.Type == "transfer" {
 		return
 	}
 	p.Timezone, p.guessed = trip.Clock(tr, p.EndTimezone).String(), true
+}
+
+const clockLayout = "2006-01-02T15:04:05"
+
+// wallClock is a time as the clock at the place shows it, without its offset.
+func wallClock(s string) string {
+	if t, ok := legTime(s); ok && !onlyDate(s) {
+		return t.Format(clockLayout)
+	}
+	return s
+}
+
+// inHoursOf is a mail to compare with a booking: where the zone of either is a
+// guess, only what a clock shows can be compared.
+func (p ParsedBooking) inHoursOf(b dbgen.Booking) ParsedBooking {
+	if _, ok := LoadZone(b.Timezone.String); ok && (p.guessed || b.ZoneGuessed) {
+		p.Timezone, p.StartTime, p.EndTime = b.Timezone.String, wallClock(p.StartTime), wallClock(p.EndTime)
+	}
+	return p
+}
+
+// onClockOf is a mail and the booking it is about as they are to be merged, where
+// the zone of either is a guess: the guess gives way. A booking that takes the
+// mail's zone keeps its hours, which the mail then has where it says no other, and
+// is as one with no times of its own yet.
+func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, dbgen.Booking) {
+	loc, known := LoadZone(b.Timezone.String)
+	switch {
+	case !known:
+		if p.guessed && b.StartTime.Valid {
+			// The booking's time had an offset: that is more than the mail knows.
+			p.Timezone, p.guessed = "", false
+		}
+		return p, b
+	case p.guessed, b.ZoneGuessed && p.Timezone == "":
+		p.guessed = true
+		p = p.inHoursOf(b)
+		p.guessed = b.ZoneGuessed
+		return p, b
+	case !b.ZoneGuessed, rel == partOf:
+		return p, b
+	}
+	booked := func(t pgtype.Timestamptz) string {
+		if !t.Valid {
+			return ""
+		}
+		return t.Time.In(loc).Format(clockLayout)
+	}
+	start, end := booked(b.StartTime), booked(b.EndTime)
+	keepKnownTimes(b, &p)
+	if p.issuedBefore(b) && start != "" {
+		if end != "" || (p.StartTime != "" && wallClock(p.StartTime) != start) {
+			p.EndTime = ""
+		}
+		p.StartTime = ""
+	}
+	p.StartTime = cmp.Or(p.StartTime, start)
+	if p.EndTime == "" && end != "" && (!rides[b.Type] || wallClock(p.StartTime) == start) {
+		if at := b.EndTime; crossZoneTypes[b.Type] && !broughtBack(b.Type, b.DetailsJson) {
+			p.EndTime = at.Time.Format(time.RFC3339)
+		} else if there, ok := parseBookingTime(end, p.Timezone); ok {
+			p.EndTime = there.Format(time.RFC3339)
+		}
+	}
+	b.StartTime, b.EndTime, b.Timezone = pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.Text{}
+	return p, b
 }
 
 // keepEndZone puts the zone a booking ends in with its details, where a flight
@@ -77,32 +148,23 @@ func (p *ParsedBooking) keepEndZone() {
 	}
 }
 
-// onClockOf is a mail on the clock of the booking it is about, where the zone of
-// one of them is a guess: the guess gives way, and the hours that were read in it
-// stay what a clock shows.
-func (p ParsedBooking) onClockOf(b dbgen.Booking) ParsedBooking {
-	loc, known := LoadZone(b.Timezone.String)
-	if b.ZoneGuessed && p.Timezone == "" {
-		p.StartTime, p.EndTime = wallClock(p.StartTime), wallClock(p.EndTime)
-	}
-	if _, zoned := LoadZone(p.Timezone); !known || !zoned || (!p.guessed && !b.ZoneGuessed) {
-		return p
-	}
-	if p.guessed {
-		p.Timezone, p.guessed = b.Timezone.String, b.ZoneGuessed
-		return p
-	}
-	keepKnownTimes(b, &p)
-	const clock = "2006-01-02T15:04:05"
-	if p.StartTime == "" && b.StartTime.Valid {
-		p.StartTime = b.StartTime.Time.In(loc).Format(clock)
-	}
-	if p.EndTime == "" && b.EndTime.Valid {
-		if p.EndTime = b.EndTime.Time.In(loc).Format(clock); endTimezone(&p) != p.Timezone {
-			p.EndTime = b.EndTime.Time.Format(time.RFC3339)
+// endZoneOf gives a mail that does not say in which zone a booking ends the one
+// the booking has, and all its details if the mail has none: those it has take
+// the place of the booking's.
+func (p *ParsedBooking) endZoneOf(b dbgen.Booking) {
+	if _, ok := LoadZone(p.EndTimezone); !ok {
+		p.EndTimezone = arrivalZone(b.Type, b.DetailsJson)
+		if p.EndTimezone != "" && broughtBack(p.Type, p.Details) {
+			p.EndTimezone = p.Timezone
 		}
 	}
-	return p
+	if len(saidIn(p.Details)) == 0 {
+		p.Details = nil
+		if p.EndTimezone != "" {
+			p.Details = overlay(b.DetailsJson, nil)
+		}
+	}
+	p.keepEndZone()
 }
 
 // endsNoMore reports whether the end of a booking is not that of the start a mail

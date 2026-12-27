@@ -5,6 +5,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -83,6 +84,19 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 	car := func(start, end, zone, endZone string) string {
 		return fmt.Sprintf(`{"type":"car_rental","title":"Car","start_time":%q,"end_time":%q,"timezone":%q,"end_timezone":%q,"details":{"pickup_location":"A","dropoff_location":"B"}}`, start, end, zone, endZone)
 	}
+	issued := func(mail, on string) string {
+		return strings.Replace(mail, "{", fmt.Sprintf(`{"issued_at":%q,`, on), 1)
+	}
+	lounge := func(start, end, zone string) string {
+		return fmt.Sprintf(`{"mail_kind":"notice","type":"other","confirmation_code":"O1","title":"Lounge","start_time":%q,"end_time":%q,"timezone":%q}`, start, end, zone)
+	}
+	hired := func(start, end, zone, details string) string {
+		return fmt.Sprintf(`{"mail_kind":"notice","type":"car_rental","confirmation_code":"C1","title":"Car","start_time":%q,"end_time":%q,"timezone":%q%s}`, start, end, zone, details)
+	}
+	const back, away = `,"details":{"pickup_location":"Haneda","dropoff_location":"Haneda"}`, `,"end_timezone":"America/New_York","details":{"pickup_location":"LAX","dropoff_location":"JFK"}`
+	unzoned := room("itinerary", "2027-04-08T15:00", "2027-04-12T11:00", "")
+	offset := room("itinerary", "2027-04-08T15:00+09:00", "2027-04-12T11:00+09:00", "")
+	const kept = "04-08 06:00 - 04-12 02:00 none; trip 2027-04-08 to 2027-04-12"
 	const it, notice, off, tokyo, cancun, paris = "itinerary", "notice", "cancellation", "Asia/Tokyo", "America/Cancun", "Europe/Paris"
 	stay := room(it, "2027-04-08T15:00", "2027-04-12T11:00", tokyo)
 	const same = "04-08 15:00 - 04-12 11:00 Asia/Tokyo; trip 2027-04-08 to 2027-04-12"
@@ -101,6 +115,23 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 		{"the zone comes with the same mail", []string{room(it, "2027-04-08T15:00", "2027-04-12T11:00", ""), stay}, same},
 		{"an offset and no zone", []string{room(it, "2027-04-08T15:00", "2027-04-12T11:00", ""), room(it, "2027-04-08T15:00+09:00", "2027-04-12T11:00+09:00", "")},
 			"04-08 15:00 - 04-12 11:00 UTC guessed; trip 2027-04-08 to 2027-04-12"},
+		{"a move with an offset and no zone", []string{unzoned, room(notice, "2027-04-09T17:00+09:00", "2027-04-13T10:00+09:00", "")},
+			"04-09 17:00 - 04-13 10:00 UTC guessed; trip 2027-04-09 to 2027-04-13"},
+		{"offsets, then the same mail without", []string{offset, unzoned}, kept},
+		{"offsets, then the date alone", []string{offset, room(notice, "2027-04-08", "", "")}, kept},
+		{"and then the zone", []string{offset, room(notice, "2027-04-08", "", ""), room(notice, "", "", tokyo)}, same},
+		{"a type of its own, now with no zone", []string{lounge("2027-04-08T08:00", "2027-04-08T10:00", tokyo), lounge("2027-04-08T08:00", "2027-04-08T10:00", "")},
+			"04-08 08:00 - 04-08 10:00 Asia/Tokyo; trip 2027-04-08 to 2027-04-08"},
+		{"a type of its own, then the zone", []string{lounge("2027-04-08", "2027-04-09", ""), lounge("", "", cancun)},
+			"04-08 00:00 - 04-09 00:00 America/Cancun; trip 2027-04-08 to 2027-04-09"},
+		{"a zone from a receipt, then a change issued before it", []string{issued(unzoned, "2026-12-01"), issued(room(notice, "", "", tokyo), "2026-12-20"), issued(room(notice, "2027-04-09T15:00", "2027-04-13T11:00", tokyo), "2026-12-15")},
+			"04-09 15:00 - 04-13 11:00 Asia/Tokyo; trip 2027-04-09 to 2027-04-13"},
+		{"a reminder, then the older confirmation with the zone", []string{issued(room(notice, "2027-04-08T15:00", "", ""), "2026-12-20"), issued(stay, "2026-12-10")}, same},
+		{"a made-up zone, then the real one", []string{unzoned, room(notice, "", "", "Asia/Kyoto"), room(notice, "", "", tokyo)}, same},
+		{"a car brought back, then the zone", []string{hired("2027-04-02T15:00", "2027-04-10T09:00", "", back), hired("", "", tokyo, "")},
+			"04-02 15:00 - 04-10 09:00 Asia/Tokyo; trip 2027-04-02 to 2027-04-10"},
+		{"a car left elsewhere, then brought back", []string{hired("2027-04-02T15:00", "2027-04-10T09:00", "America/Los_Angeles", away), hired("2027-04-02T15:00", "2027-04-10T09:00", "America/Los_Angeles", back)},
+			"04-02 15:00 - 04-10 09:00 America/Los_Angeles; trip 2027-04-02 to 2027-04-10"},
 		{"dates alone, then a receipt from the west", []string{room(it, "2027-04-08", "2027-04-12", ""), room(notice, "", "", cancun)},
 			"04-08 00:00 - 04-12 00:00 America/Cancun; trip 2027-04-08 to 2027-04-12"},
 		{"two mails with no zone", []string{room(it, "2027-04-08T15:00", "2027-04-12T11:00", ""), room(notice, "2027-04-08T16:00", "", "")},
@@ -124,8 +155,8 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 				pasteBooking(t, env, user, tripID, m)
 			}
 			var got string
-			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(to_char(b.start_time AT TIME ZONE b.timezone,'MM-DD HH24:MI')||' - '||COALESCE(to_char(b.end_time AT TIME ZONE b.timezone,'MM-DD HH24:MI'),'none')
-				||' '||b.timezone||CASE WHEN b.zone_guessed THEN ' guessed' ELSE '' END||'; trip '||t.start_date||' to '||t.end_date, ' / ')
+			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(to_char(b.start_time AT TIME ZONE COALESCE(b.timezone,'UTC'),'MM-DD HH24:MI')||' - '||COALESCE(to_char(b.end_time AT TIME ZONE COALESCE(b.timezone,'UTC'),'MM-DD HH24:MI'),'none')
+				||' '||COALESCE(b.timezone,'none')||CASE WHEN b.zone_guessed THEN ' guessed' ELSE '' END||'; trip '||t.start_date||' to '||t.end_date, ' / ')
 				FROM bookings b JOIN trips t ON t.id = b.trip_id WHERE t.id = $1`, tripID).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
@@ -133,5 +164,24 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 				t.Errorf("got  %s\nwant %s", got, tc.want)
 			}
 		})
+	}
+}
+
+// News with no details says nothing against those there.
+func TestIngestBooking_AMailWithNoDetailsKeepsThem(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "parent").ID
+	mail := func(kind, details string) string {
+		return fmt.Sprintf(`{"mail_kind":%q,"type":"train","confirmation_code":"T1","title":"Train","start_time":"2027-05-25T10:31","end_time":"2027-05-25T13:47","timezone":"Europe/Paris","end_timezone":"Europe/Paris"%s}`, kind, details)
+	}
+	for _, kind := range []string{"itinerary", "notice", "cancellation"} {
+		for _, none := range []string{"", `,"details":{}`} {
+			tripID := newTrip(t, env, user)
+			pasteBooking(t, env, user, tripID, mail("itinerary", `,"details":{"train_number":"9","seat":"61"}`))
+			if d := pasteBooking(t, env, user, tripID, mail(kind, none)).Booking.DetailsJson; !strings.Contains(d, "61") || !strings.Contains(d, "arrival_timezone") {
+				t.Errorf("%s%s left %s", kind, none, d)
+			}
+		}
 	}
 }

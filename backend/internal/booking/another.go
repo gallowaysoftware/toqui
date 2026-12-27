@@ -130,11 +130,7 @@ func (p ParsedBooking) relationTo(b dbgen.Booking) relation {
 func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Booking, rel relation, ok bool) {
 	var nearest time.Duration
 	for _, c := range bookings {
-		p := p
-		if _, ok := LoadZone(c.Timezone.String); ok && (p.guessed || c.ZoneGuessed) {
-			// Of two times one of which is in a guessed zone the hours compare.
-			p.Timezone, p.StartTime, p.EndTime = c.Timezone.String, wallClock(p.StartTime), wallClock(p.EndTime)
-		}
+		p := p.inHoursOf(c)
 		start, timed := parseBookingTime(p.StartTime, p.Timezone)
 		apart := start.Sub(c.StartTime.Time).Abs()
 		r, both := p.relationTo(c), timed && c.StartTime.Valid
@@ -157,14 +153,6 @@ func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Book
 		}
 	}
 	return b, rel, ok
-}
-
-// wallClock is a time as the clock at the place shows it, without its offset.
-func wallClock(s string) string {
-	if t, ok := legTime(s); ok && !onlyDate(s) {
-		return t.Format("2006-01-02T15:04:05")
-	}
-	return s
 }
 
 // during reports whether a time is within that of a journey booked.

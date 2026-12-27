@@ -248,13 +248,13 @@ var ofOneRide = []string{"seat", "car_number", "platform"}
 // of one train of a journey is not news of the journey: it changes neither when
 // that starts nor from where.
 func (p ParsedBooking) mergeInto(b dbgen.Booking, rel relation, key string) flightMerge {
-	p = p.onClockOf(b)
-	if zone := arrivalZone(b.Type, b.DetailsJson); zone != "" && len(saidIn(p.Details)) > 0 && arrivalZone(p.Type, p.Details) == "" {
-		// The end it had may stay, and with it the clock that is on.
-		p.EndTimezone = zone
-		p.keepEndZone()
-	}
+	starts := p.StartTime != ""
+	p, b = p.onClockOf(b, rel)
+	p.endZoneOf(b)
 	m := mergeOther(b, p, key)
+	if !starts && p.MailKind != mailCancellation {
+		m.mail.IssuedAt = ""
+	}
 	switch start, ok := parseBookingTime(p.StartTime, p.Timezone); {
 	case rel == partOf && (p.MailKind != mailItinerary || !ok || !start.Before(b.StartTime.Time)):
 		m.mail = p.withoutWhatIsBooked(b).withoutWhoIsBooked(b)
@@ -296,7 +296,6 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		parsed.IssuedAt = ""
 	}
 	parsed.zoned(tripRow)
-	parsed.keepEndZone()
 	end := parsed.EndTime
 	timesFromLegs(parsed)
 	var trips []TransferTrip
@@ -451,7 +450,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			if i := slices.IndexFunc(others, func(b dbgen.Booking) bool {
 				return parsed.Type == "other" && b.Type == "other" && sameOther(*parsed, b)
 			}); i >= 0 {
-				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], mergeOther(others[i], *parsed, ""), rawText, via("confirmation_code"), source)
+				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], parsed.mergeInto(others[i], sameThingNamed, ""), rawText, via("confirmation_code"), source)
 			}
 			key = firstKey(parsed.Type)
 			if parsed.Type == "other" || len(coded) > 0 {
@@ -519,6 +518,7 @@ func (p ParsedBooking) saysWhat() bool {
 // lounge pass and an insurance as well as one lounge pass twice, are one: by
 // the name or by the start, to the minute.
 func sameOther(p ParsedBooking, b dbgen.Booking) bool {
+	p = p.inHoursOf(b)
 	start := bookingTimestamptz(p.StartTime, p.Timezone)
 	return sameName(p, b) || (start.Valid && !onlyDate(p.StartTime) && b.StartTime.Valid && start.Time.Equal(b.StartTime.Time))
 }
@@ -531,6 +531,7 @@ var likeTypes = map[string]string{"vacation_rental": "hotel", "tour": "activity"
 // another type this time: it starts at the same time and has the same name, if
 // one of the types is the one for anything, or is as good as the other type.
 func sameByAnotherType(p ParsedBooking, b dbgen.Booking) bool {
+	p = p.inHoursOf(b)
 	start := bookingTimestamptz(p.StartTime, p.Timezone)
 	if start.Valid != b.StartTime.Valid || !start.Time.Equal(b.StartTime.Time) {
 		return false
@@ -1084,6 +1085,7 @@ func flightLeaves(b dbgen.Booking) (time.Time, bool) {
 // flight a title that says which it is.
 func (p ParsedBooking) asBooked() ParsedBooking {
 	if p.Type != "flight" {
+		p.keepEndZone()
 		return p
 	}
 	if !p.namesFlight() {
