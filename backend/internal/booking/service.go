@@ -126,6 +126,7 @@ type ParsedBooking struct {
 	PriceCents        int64           `json:"price_cents"`
 	Currency          string          `json:"currency"`
 	Timezone          string          `json:"timezone"`
+	ZonePlace         string          `json:"timezone_place"`
 	EndTimezone       string          `json:"end_timezone"`
 	guessed           bool            // Timezone is a guess (zoned)
 	text              string          // the mail itself
@@ -283,6 +284,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	if err != nil {
 		return nil, fmt.Errorf("parse booking: %w", err)
 	}
+	mail.pricedAsIn(rawText)
 	mails := mail.each()
 	for i := range mails {
 		mails[i].timed(tripRow, dated, today, rawText)
@@ -291,6 +293,9 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		booked, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
 		if err != nil {
 			slog.WarnContext(ctx, "could not look for a mail imported before", "trip_id", tripUUID, "error", err)
+		}
+		for i := range mails {
+			mails[i].typedAs(booked)
 		}
 		shareOut(mails, booked)
 	}
@@ -588,6 +593,22 @@ func sameOther(p ParsedBooking, b dbgen.Booking) bool {
 // likeTypes are the types a parser gives one booking, now one and then the
 // other.
 var likeTypes = map[string]string{"vacation_rental": "hotel", "tour": "activity"}
+
+// typedAs gives news of a booking the type it is booked as: a parser calls one
+// thing a tour now and an activity then.
+func (p *ParsedBooking) typedAs(booked []dbgen.Booking) {
+	if p.MailKind == mailItinerary || slices.ContainsFunc(booked, func(b dbgen.Booking) bool {
+		return b.Type == p.Type && !otherCode(p, b) && p.relationTo(b) == sameThingNamed
+	}) {
+		return
+	}
+	for _, b := range booked {
+		if b.Type != p.Type && likeType(b.Type) == likeType(p.Type) && !otherCode(p, b) && p.relationTo(b) == sameThingNamed {
+			p.Type = b.Type
+			return
+		}
+	}
+}
 
 // sameByAnotherType reports whether a mail is a booking's own again, read as
 // another type this time: it starts at the same time and has the same name, if
@@ -1003,6 +1024,9 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 	}
 	startTime := bookingTimestamptz(parsed.StartTime, parsed.Timezone)
 	endTime := bookingTimestamptz(parsed.EndTime, endTimezone(parsed))
+	if !endTime.Valid && hasTime(parsed.StartTime) {
+		endTime = endsLater(existing, startTime)
+	}
 
 	// Type intentionally NOT passed — the SQL no longer mutates type on
 	// merge (see db/queries/bookings.sql MergeBooking comment).
@@ -1325,9 +1349,10 @@ Return a JSON object with these fields:
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
 - cancelled_flights: only if the text says that a flight is cancelled, or that another takes its place: the numbers of the flights that no longer go, such as ["AC1373"], without those the text only lists or says still go, and without the new ones; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
-- also_booked: only for a text that itself confirms several bookings of different types, such as a package with a flight, a hotel and a transfer, or with confirmation codes of their own, or several journeys by train, bus or ferry, such as there and back or on two days (a change of trains on the way is one journey): an array with one object for each booking but the first, which is the one given at the top level. Each has all the fields above and below that apply to it, with its own type, title, times, timezone, places and details, and the top level has those of the first alone, its timezone too. Give a price to the one it is for, and a price for all of them to the top level only. Never list there a further flight of a flight booking (that is a leg), a further property or transfer trip (their details have arrays), a seat, bag, meal or insurance of a booking, or anything offered, suggested or not yet booked.
-- timezone: always given when the booking has a date or a place. The IANA timezone of the place it is at or starts from, such as "America/New_York", "Europe/Rome" or "America/Cancun": work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it. Give only names that exist: most cities have none of their own, so it is "Europe/Paris" for Strasbourg.
-- end_timezone: for trains, ferries, buses, cruises and car rentals that have an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there.
+- also_booked: only for a text that itself confirms several bookings of different types, such as a package with a flight, a hotel and a transfer, or with confirmation codes of their own, or several journeys by train, bus or ferry, such as there and back or on two days (a change of trains on the way is one journey): an array with one object for each booking but the first, which is the one given at the top level. Each has all the fields above and below that apply to it, with its own type, title, times, timezone, places and details, and the top level has those of the first alone, its timezone too. Give each the price the text has for it, the top level the one of the first alone; only a price for all of them together goes to the top level. Never add prices up. Never list there a further flight of a flight booking (that is a leg), a further property or transfer trip (their details have arrays), a seat, bag, meal or insurance of a booking, or anything offered, suggested or not yet booked.
+- timezone: always given when the text names the place the booking is at or starts from: its IANA timezone, such as "America/New_York", "Europe/Rome" or "America/Cancun". Work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it. Omit it if the text names no place, as a short note of a change may: the language, the currency and the hour a mail was sent do not tell where a booking is. Give only names that exist: most cities have none of their own, so it is "Europe/Paris" for Strasbourg.
+- timezone_place: the words of the text, exactly as they stand there, that name the city, address, airport, station or country that timezone was worked out from, such as "Porto", and not the name of a hotel, a restaurant or a tour. Omit it if there are none, and timezone with it.
+- end_timezone: for trains, ferries, buses, cruises and car rentals, always given with an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there.
 - details: a type-specific JSON object with the following schema based on type:
 
 flight: {"airline":"","flight_number":"","departure_airport":"","arrival_airport":"","arrival_timezone":"","departure_terminal":"","arrival_terminal":"","seat":"","cabin_class":"","passengers":[],"legs":[{"flight_number":"","airline":"","departure_airport":"","arrival_airport":"","departure_time":"","arrival_time":"","departure_timezone":"","arrival_timezone":"","cabin":""}]}

@@ -3,10 +3,13 @@ package booking
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5/pgtype"
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
@@ -63,7 +66,19 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 // transfer.
 func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	if _, ok := LoadZone(p.Timezone); ok {
-		return
+		if news := p.MailKind == mailNotice || p.MailKind == mailCancellation; !news || p.Type == "flight" || p.saysPlace() {
+			return
+		}
+		if _, err := parseInstant(p.StartTime); err == nil {
+			return
+		}
+		// Taken from the language of the mail: a tour in Kyoto was moved to an
+		// hour in London.
+		p.EndTimezone = ""
+		if _, ok := LoadZone(tr.Timezone.String); !ok && p.Type != "transfer" {
+			p.guessed = true
+			return
+		}
 	}
 	p.Timezone = ""
 	_, readable := parseBookingTime(p.StartTime, "UTC")
@@ -71,6 +86,33 @@ func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 		return
 	}
 	p.Timezone, p.guessed = trip.Clock(tr, p.EndTimezone).String(), true
+}
+
+// saysPlace reports whether the mail names a place that its zone can be of, and
+// not just the hotel or the restaurant: a parser gives that as the place too.
+func (p ParsedBooking) saysPlace() bool {
+	isPlace := func(s string) bool {
+		s = lettersOf(s)
+		return s != "" && !slices.Contains([]string{lettersOf(withoutMark(p.Title)), lettersOf(p.Provider), lettersOf(nameOf(p.Type, p.Details))}, s)
+	}
+	if isPlace(p.ZonePlace) && strings.Contains(lettersOf(p.text), lettersOf(p.ZonePlace)) {
+		return true
+	}
+	if p.Type == "transfer" && slices.ContainsFunc(p.mailedTrips(), func(t TransferTrip) bool { return t.PickupLocation+t.DropoffLocation != "" }) {
+		return true
+	}
+	from, to := rideEnds(p.Details, p.DepartureLocation, p.ArrivalLocation)
+	return slices.ContainsFunc([]string{p.Address, from, to, detail(p.Details, "address"), detail(p.Details, "meeting_point", "location")}, isPlace) || p.Type == "car_rental" && detail(p.Details, "pickup_location") != ""
+}
+
+// lettersOf is a text without its accents, cases, spaces and marks.
+func lettersOf(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsLetter(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, norm.NFKD.String(s))
 }
 
 const clockLayout = "2006-01-02T15:04:05"
@@ -132,6 +174,12 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 		}
 	}
 	p.StartTime = cmp.Or(p.StartTime, start)
+	if p.EndTime == "" && hasTime(p.StartTime) {
+		there := dbgen.Booking{Type: b.Type, StartTime: bookingTimestamptz(start, p.Timezone), EndTime: bookingTimestamptz(end, p.Timezone)}
+		if later := endsLater(there, bookingTimestamptz(p.StartTime, p.Timezone)); later.Valid {
+			p.EndTime = later.Time.Format(time.RFC3339)
+		}
+	}
 	if p.EndTime == "" && end != "" && (!rides[b.Type] || wallClock(p.StartTime) == start) {
 		if at := b.EndTime; crossZoneTypes[b.Type] && !broughtBack(b.Type, b.DetailsJson) {
 			p.EndTime = at.Time.Format(time.RFC3339)
@@ -181,6 +229,16 @@ func (p *ParsedBooking) endZoneOf(b dbgen.Booking) {
 		}
 	}
 	p.keepEndZone()
+}
+
+// endsLater is when a booking ends that a mail gives another start and no end: a
+// tour that is moved takes as long as before. A stay has the end it had, and a
+// train's is not known.
+func endsLater(b dbgen.Booking, start pgtype.Timestamptz) pgtype.Timestamptz {
+	if (b.Type != "tour" && b.Type != "activity" && b.Type != "restaurant") || !b.StartTime.Valid || !b.EndTime.Valid || !start.Valid || start.Time.Equal(b.StartTime.Time) {
+		return pgtype.Timestamptz{}
+	}
+	return pgtype.Timestamptz{Time: start.Time.Add(b.EndTime.Time.Sub(b.StartTime.Time)), Valid: true}
 }
 
 // endsNoMore reports whether the end of a booking is not that of the start a mail
