@@ -14,7 +14,11 @@ import { BookingType } from "@gen/toqui/v1/booking_pb";
 const MAX_TEXT = 50000;
 
 type Outcome =
-  | { kind: "added" | "updated" | "kept"; title: string; conflicts: string[] }
+  | {
+      kind: "read";
+      bookings: { said: "added" | "updated" | "kept"; title: string }[];
+      conflicts: string[];
+    }
   | { kind: "error"; message: string };
 
 const SAID = {
@@ -61,15 +65,18 @@ export function AddBookingForm({ tripId, autoFocus, disabled }: Props) {
       });
       setText("");
       setOutcome({
-        kind: result.wasUpdated
-          ? "updated"
-          : result.matchedExisting
-            ? "kept"
-            : "added",
-        title:
-          result.booking?.title ||
-          result.booking?.provider ||
-          t("bookings.untitled"),
+        kind: "read",
+        bookings: result.ingested.map((one) => ({
+          said: one.wasUpdated
+            ? "updated"
+            : one.matchedExisting
+              ? "kept"
+              : "added",
+          title:
+            one.booking?.title ||
+            one.booking?.provider ||
+            t("bookings.untitled"),
+        })),
         // Two clashes of one kind carry the same sentence.
         conflicts: [
           ...new Set(result.conflicts.map((c) => c.message).filter(Boolean)),
@@ -104,14 +111,17 @@ export function AddBookingForm({ tripId, autoFocus, disabled }: Props) {
           testID="booking-add-error"
         />
       ) : null}
-      {outcome && outcome.kind !== "error" ? (
-        <Notice
-          tone="success"
-          message={t(SAID[outcome.kind], { title: outcome.title })}
-          testID="booking-added"
-        />
-      ) : null}
-      {outcome && outcome.kind !== "error"
+      {outcome?.kind === "read"
+        ? outcome.bookings.map((one, i) => (
+            <Notice
+              key={i}
+              tone="success"
+              message={t(SAID[one.said], { title: one.title })}
+              testID="booking-added"
+            />
+          ))
+        : null}
+      {outcome?.kind === "read"
         ? outcome.conflicts.map((message) => (
             <Notice
               key={message}

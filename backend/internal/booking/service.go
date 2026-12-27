@@ -106,6 +106,8 @@ type IngestResult struct {
 	stale       bool
 	Conflicts   []Conflict
 	CoverageGap *CoverageGap
+	// Also is what became of the further bookings of a mail that has several.
+	Also []*IngestResult
 }
 
 type ParsedBooking struct {
@@ -126,10 +128,14 @@ type ParsedBooking struct {
 	EndTimezone       string          `json:"end_timezone"`
 	guessed           bool            // Timezone is a guess (zoned)
 	text              string          // the mail itself
+	besides           []uuid.UUID     // what other bookings of the mail are, or were found to be
+	siblings          []uuid.UUID     // what the mail has just made of its other bookings
+	behindSeveral     bool            // more than one booked thing of its type has this very mail
 	Details           json.RawMessage `json:"details"`
 	MailKind          string          `json:"mail_kind"`
 	IssuedAt          string          `json:"issued_at"`
 	CancelledFlights  flightList      `json:"cancelled_flights"`
+	AlsoBooked        furtherBookings `json:"also_booked"`
 }
 
 // mailItinerary is the MailKind of a confirmation or an itinerary, and
@@ -230,6 +236,10 @@ func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
 	}
 	if m.older {
 		m.mail = m.mail.withoutWhatIsBooked(b).withoutWhoIsBooked(b)
+		if p.behindSeveral {
+			// It may be that of all.
+			m.mail.PriceCents, m.mail.Currency = 0, ""
+		}
 	}
 	if p.StartTime == "" && p.MailKind != mailCancellation {
 		m.mail.IssuedAt = ""
@@ -268,54 +278,98 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 	today := s.today()
 	tripRow, hasTrip := s.tripFor(ctx, userID, tripUUID)
 	dated := hasTrip && tripRow.StartDate.Valid && tripRow.EndDate.Valid
-	parsed, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, dated))
+	mail, err := s.parseWithAI(ctx, rawText, typeHint, dateContext(today, tripRow, dated))
 	if err != nil {
 		return nil, fmt.Errorf("parse booking: %w", err)
 	}
-	if issued, _, ok := parsed.issued(); ok && (issued.After(today.Add(24*time.Hour)) || noTimeToday(parsed.IssuedAt, today)) {
+	mails := mail.each()
+	for i := range mails {
+		mails[i].timed(tripRow, dated, today, rawText)
+	}
+	if tripUUID.Valid {
+		booked, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+		if err != nil {
+			slog.WarnContext(ctx, "could not look for a mail imported before", "trip_id", tripUUID, "error", err)
+		}
+		shareOut(mails, booked)
+	}
+	var results []*IngestResult
+	var found, made []uuid.UUID
+	var failed error
+	for i := range mails {
+		mails[i].besides, mails[i].siblings = append(mails[i].besides, found...), made
+		one, err := s.ingestOne(ctx, userID, tripUUID, &mails[i], rawText, source)
+		if one != nil {
+			results = append(results, one)
+			if one.PreviousID == "" {
+				made = append(made, one.Booking.ID)
+			} else {
+				found = append(found, one.Booking.ID)
+			}
+		}
+		failed = errors.Join(failed, err)
+	}
+	if failed != nil {
+		// Said rather than lost; what is stored is found again on another try.
+		return nil, fmt.Errorf("store %d of %d bookings: %w", len(mails)-len(results), len(mails), failed)
+	}
+	result := results[0]
+	result.Also = results[1:]
+	s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
+	return result, nil
+}
+
+// timed makes the times of a booking of a mail those it is stored with. tripRow is
+// the trip as it was before the mail, dated whether it has dates.
+func (p *ParsedBooking) timed(tripRow dbgen.Trip, dated bool, today time.Time, rawText string) {
+	if issued, _, ok := p.issued(); ok && (issued.After(today.Add(24*time.Hour)) || noTimeToday(p.IssuedAt, today)) {
 		// Misread, or the date the parser was told, and every other mail would
 		// be older.
-		parsed.IssuedAt = ""
+		p.IssuedAt = ""
 	}
-	parsed.text = rawText
-	parsed.zoned(tripRow)
-	end := parsed.EndTime
-	timesFromLegs(parsed)
+	p.text = rawText
+	p.zoned(tripRow)
+	end := p.EndTime
+	timesFromLegs(p)
 	var trips []TransferTrip
-	if parsed.Type == "transfer" {
+	if p.Type == "transfer" {
 		// Read before any year is moved: top level and list are matched by date.
-		trips = parsed.mailedTrips()
-		parsed.StartTime = cmp.Or(parsed.StartTime, trips[0].PickupTime)
+		trips = p.mailedTrips()
+		p.StartTime = cmp.Or(p.StartTime, trips[0].PickupTime)
 	}
 	frame, past := tripRow, today
 	if !tripRow.StartDate.Valid && !tripRow.EndDate.Valid {
-		frame, past, dated = yearAhead(parsed, rawText, today)
-	} else if dated && tripRow.DatesFromBookings && !parsed.printsYear(rawText) {
+		frame, past, dated = yearAhead(p, rawText, today)
+	} else if dated && tripRow.DatesFromBookings && !p.printsYear(rawText) {
 		// The dates cover only what is booked so far: the way back may come
 		// in a mail of its own.
 		frame.StartDate.Time = frame.StartDate.Time.AddDate(0, 0, -trip.MaxFollowedDays)
 		frame.EndDate.Time = frame.EndDate.Time.AddDate(0, 0, trip.MaxFollowedDays)
-		if issued, _, ok := parsed.issued(); ok {
+		if issued, _, ok := p.issued(); ok {
 			past = issued.AddDate(0, 0, -60)
 		}
 	}
 	if dated {
-		start, derived := parsed.StartTime, parsed.EndTime != end
-		correctLastYear(parsed, past, frame)
-		if derived && parsed.StartTime != start {
+		start, derived := p.StartTime, p.EndTime != end
+		correctLastYear(p, past, frame)
+		if derived && p.StartTime != start {
 			// The clocks may change on another date in that year.
-			parsed.EndTime = nextYear(end)
-			timesFromLegs(parsed)
+			p.EndTime = nextYear(end)
+			timesFromLegs(p)
 		}
 	}
-	if parsed.Type == "transfer" {
+	if p.Type == "transfer" {
 		if dated {
-			tripsNextYear(trips, parsed.Timezone, past, frame)
+			tripsNextYear(trips, p.Timezone, past, frame)
 		}
 		trips, _ = inOrder(trips)
-		parsed.setTrips(trips)
+		p.setTrips(trips)
 	}
+}
 
+// ingestOne stores one booking of a mail, and puts it on its trip. With an error
+// it may still return what it stored.
+func (s *Service) ingestOne(ctx context.Context, userID uuid.UUID, tripUUID pgtype.UUID, parsed *ParsedBooking, rawText, source string) (*IngestResult, error) {
 	result, err := s.store(ctx, userID, tripUUID, parsed, rawText, source)
 	if err != nil {
 		return nil, err
@@ -334,7 +388,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 				for _, it := range was {
 					had.marks = append(had.marks, it.mark)
 				}
-				if b.Type == "flight" || TransferTrips(*b) != nil {
+				if b.Type == "flight" || rides[b.Type] || TransferTrips(*b) != nil {
 					for _, it := range was {
 						had.titles = append(had.titles, it.title)
 					}
@@ -346,11 +400,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 			slog.WarnContext(ctx, "put booking on its trip failed", "user_id", userID, "booking_id", b.ID, "trip_id", uuid.UUID(b.TripID.Bytes), "error", err)
 		}
 	}
-	if cancelErr != nil {
-		return nil, cancelErr
-	}
-	s.attachPostIngestAnalysis(ctx, userID, tripUUID, result)
-	return result, nil
+	return result, cancelErr
 }
 
 // storeTries is how often a mail is compared again with what is booked, each
@@ -415,6 +465,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 		if err != nil {
 			return nil, fmt.Errorf("check duplicate booking: %w", err)
 		}
+		coded = parsed.withoutBesides(coded)
 		if len(coded) > 0 && parsed.Type != "other" {
 			existing, rel, ok := coded[0], sameThingNamed, true
 			if parsed.Type != "transfer" {
@@ -434,7 +485,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 		}
 		if len(others) > 0 {
 			if i := slices.IndexFunc(others, func(b dbgen.Booking) bool {
-				return parsed.Type == "other" && b.Type == "other" && sameOther(*parsed, b)
+				return parsed.Type == "other" && b.Type == "other" && !slices.Contains(parsed.besides, b.ID) && !slices.Contains(parsed.siblings, b.ID) && sameOther(*parsed, b)
 			}); i >= 0 {
 				return s.tryMergeOrPreserve(ctx, userID, tripUUID, others[i], parsed.mergeInto(others[i], sameThingNamed, ""), rawText, via("confirmation_code"), source)
 			}
@@ -445,7 +496,7 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			if !parsed.saysWhat() {
 				return s.fill(ctx, userID, tripUUID, others[0], parsed)
 			}
-			for _, b := range others {
+			for _, b := range parsed.withoutBesides(others) {
 				if (b.Type == "other" && b.ApartKey == key) || (b.Type != parsed.Type && (sameByAnotherType(*parsed, b) || parsed.retyped(b))) {
 					return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
 				}
@@ -467,15 +518,15 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 
 	// The very mail of a booking with no date, or one that was moved further than
 	// step 2 looks.
-	if parsed.Type != "transfer" && parsed.Type != "other" {
-		all, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
-		if err != nil {
-			slog.Warn("could not look for a mail imported before", "trip_id", tripUUID, "error", err)
-		}
-		for _, b := range all {
-			if b.Type == parsed.Type && parsed.isOf(b) && !otherCode(parsed, b) && parsed.relationTo(b) >= someAlike {
-				return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
-			}
+	all, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+	if err != nil {
+		slog.Warn("could not look for a mail imported before", "trip_id", tripUUID, "error", err)
+	}
+	for _, b := range parsed.withoutBesides(all) {
+		r := parsed.relationTo(b)
+		same := r >= someAlike && ((r != partOf && r != wholeOf) || parsed.meets(b))
+		if same && b.Type == parsed.Type && parsed.isOf(b) && !otherCode(parsed, b) {
+			return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
 		}
 	}
 
@@ -509,6 +560,15 @@ func noTimeToday(s string, today time.Time) bool {
 }
 
 var midnight = regexp.MustCompile(`^[T ]00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$`)
+
+// withoutBesides leaves out what the same mail has already made or been matched
+// with: one text is behind them all. A journey booked before stays, as several of
+// its trains may be in the mail.
+func (p ParsedBooking) withoutBesides(bookings []dbgen.Booking) []dbgen.Booking {
+	return slices.DeleteFunc(slices.Clone(bookings), func(b dbgen.Booking) bool {
+		return slices.Contains(p.siblings, b.ID) || (slices.Contains(p.besides, b.ID) && p.relationTo(b) != partOf)
+	})
+}
 
 // saysWhat reports whether a mail names what is booked, or when or where it is.
 func (p ParsedBooking) saysWhat() bool {
@@ -1132,7 +1192,7 @@ func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID
 		if err != nil {
 			return dbgen.Booking{}, unclear, false, err
 		}
-		closest, found := closestTransfer(parsed, bookings)
+		closest, found := closestTransfer(parsed, parsed.withoutBesides(bookings))
 		return closest, sameThingNamed, found, nil
 	}
 	startTime, ok := parseBookingTime(parsed.StartTime, parsed.Timezone)
@@ -1149,7 +1209,7 @@ func (s *Service) findFuzzyMatch(ctx context.Context, userID uuid.UUID, tripUUID
 	if err != nil {
 		return dbgen.Booking{}, unclear, false, err
 	}
-	near = slices.DeleteFunc(near, func(b dbgen.Booking) bool {
+	near = slices.DeleteFunc(parsed.withoutBesides(near), func(b dbgen.Booking) bool {
 		return !sameBrand(parsed, b) || (parsed.Type == "other" && !sameOther(*parsed, b))
 	})
 	b, rel, found := parsed.about(near, false)
@@ -1262,6 +1322,7 @@ Return a JSON object with these fields:
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
 - cancelled_flights: only if the text says that a flight is cancelled, or that another takes its place: the numbers of the flights that no longer go, such as ["AC1373"], without those the text only lists or says still go, and without the new ones; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
+- also_booked: only for a text that itself confirms several bookings of different types, such as a package with a flight, a hotel and a transfer, or with confirmation codes of their own, or several journeys by train, bus or ferry, such as there and back or on two days (a change of trains on the way is one journey): an array with one object for each booking but the first, which is the one given at the top level. Each has all the fields above and below that apply to it, with its own type, title, times, timezone, places and details, and the top level has those of the first alone, its timezone too. Give a price to the one it is for, and a price for all of them to the top level only. Never list there a further flight of a flight booking (that is a leg), a further property or transfer trip (their details have arrays), a seat, bag, meal or insurance of a booking, or anything offered, suggested or not yet booked.
 - timezone: always given when the booking has a date or a place. The IANA timezone of the place it is at or starts from, such as "America/New_York", "Europe/Rome" or "America/Cancun": work it out from the city, address, airport or station, or else from the country, as the text hardly ever states it. Give only names that exist: most cities have none of their own, so it is "Europe/Paris" for Strasbourg.
 - end_timezone: for trains, ferries, buses, cruises and car rentals that have an end_time: the IANA timezone of the place it ends at: the same name as timezone where both are in one country with one time, else that of the country it ends in, such as "Europe/Zurich" for Basel. end_time is the local time there.
 - details: a type-specific JSON object with the following schema based on type:
@@ -1316,26 +1377,29 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 
 	raw := stripCodeFences(response.String())
 
-	var parsed ParsedBooking
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
+	parsed, err := parsedMail([]byte(raw))
+	if err != nil {
 		return nil, fmt.Errorf("unmarshal AI response: %w", err)
 	}
 
 	if parsed.booksNothing() {
 		return nil, ErrNotABooking
 	}
+	parsed.tidy()
+	return &parsed, nil
+}
 
+// tidy puts right what the parser is known to get wrong.
+func (p *ParsedBooking) tidy() {
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
-	parsed.Type = normalizeBookingType(parsed.Type)
-	parsed.priced()
-	parsed.Title = withoutCode(parsed.Title, parsed.ConfirmationCode)
-	if parsed.Type == "flight" {
-		parsed.Details = dropEmptyLegs(parsed.Details)
+	p.Type = normalizeBookingType(p.Type)
+	p.priced()
+	p.Title = withoutCode(p.Title, p.ConfirmationCode)
+	if p.Type == "flight" {
+		p.Details = dropEmptyLegs(p.Details)
 	}
-	dropOffSeasonOffsets(&parsed)
-
-	return &parsed, nil
+	dropOffSeasonOffsets(p)
 }
 
 // ErrNotABooking is for text that no booking can be read from.

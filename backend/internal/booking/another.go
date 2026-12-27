@@ -208,14 +208,17 @@ func ofOneTrain(numbers [][]string) bool {
 	})
 }
 
+// rideEnds are where a ride starts and ends, from and to being what is said
+// beside its details.
+func rideEnds(details []byte, from, to string) (string, string) {
+	return cmp.Or(detail(details, "departure_station", "departure_port"), from), cmp.Or(detail(details, "arrival_station", "arrival_port"), to)
+}
+
 // rideTo is relationTo for a train, a bus or a ferry: by its number, both its
 // ends, and for one train of a journey when it goes.
 func (p ParsedBooking) rideTo(b dbgen.Booking) relation {
-	ends := func(details []byte, from, to string) (string, string) {
-		return cmp.Or(detail(details, "departure_station", "departure_port"), from), cmp.Or(detail(details, "arrival_station", "arrival_port"), to)
-	}
-	from, to := ends(p.Details, p.DepartureLocation, p.ArrivalLocation)
-	bookedFrom, bookedTo := ends(b.DetailsJson, b.DepartureLocation.String, b.ArrivalLocation.String)
+	from, to := rideEnds(p.Details, p.DepartureLocation, p.ArrivalLocation)
+	bookedFrom, bookedTo := rideEnds(b.DetailsJson, b.DepartureLocation.String, b.ArrivalLocation.String)
 	leaves, arrives := compareStations(from, bookedFrom), compareStations(to, bookedTo)
 	// Two stations of one town are told apart by all of their words.
 	nearer := func(a, than, to string) bool {
@@ -387,8 +390,9 @@ func (p ParsedBooking) isOf(b dbgen.Booking) bool {
 }
 
 // olderThan is issuedBefore, or a booking having this very mail and a later one.
+// Where the mail is behind several, it may be about another of them.
 func (p ParsedBooking) olderThan(b dbgen.Booking) bool {
-	return p.issuedBefore(b) || (p.isOf(b) && strings.TrimSpace(Mails(b.RawSource.String)[0]) != strings.TrimSpace(p.text))
+	return p.issuedBefore(b) || (p.isOf(b) && (p.behindSeveral || strings.TrimSpace(Mails(b.RawSource.String)[0]) != strings.TrimSpace(p.text)))
 }
 
 // otherPlace reports whether two names that have words in common are plainly of
