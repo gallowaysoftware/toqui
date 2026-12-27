@@ -36,9 +36,14 @@ const (
 
 var (
 	errTooLarge  = errors.New("the PDF is too large")
+	errBusy      = errors.New("too many PDFs are being read")
 	errUnread    = errors.New("the PDF could not be read")
 	errIllegible = errors.New("the PDF does not say which letters its text is made of")
 )
+
+// readers holds a place for each PDF being read, so that not many take
+// maxMemory at once.
+var readers = make(chan struct{}, 2)
 
 // Extract gives the text of a PDF in the order it is drawn, of which it says so
 // if it is cut off at limit bytes: a line for each line, and " | " where a wide space is left in one. Its
@@ -53,6 +58,12 @@ func Extract(data []byte, limit int) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeLimit)
 	defer cancel()
+	select {
+	case readers <- struct{}{}:
+		defer func() { <-readers }()
+	case <-ctx.Done():
+		return "", errBusy
+	}
 	cmd := exec.CommandContext(ctx, self)
 	// Nothing of this process's environment, which has its secrets.
 	cmd.Env = []string{childEnv + "=" + strconv.Itoa(limit)}
