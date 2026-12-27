@@ -45,8 +45,9 @@ type CompanionGate struct {
 // of one turn. Asked again for every call, a model that was refused went on to
 // other days until one got through.
 type gateVerdict struct {
-	mu   sync.Mutex
-	said intent
+	mu    sync.Mutex
+	asked bool
+	said  intent
 }
 
 type intent int
@@ -57,13 +58,13 @@ const (
 	intentInfo
 )
 
-// of asks the classifier once. An answer that did not come is asked for again
-// by the next call.
+// of asks the classifier once, also where no answer came: every call of the turn
+// would wait as long.
 func (v *gateVerdict) of(ask func() intent) intent {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.said == intentUnknown {
-		v.said = ask()
+	if !v.asked {
+		v.asked, v.said = true, ask()
 	}
 	return v.said
 }
@@ -114,7 +115,7 @@ func (g *CompanionGate) Execute(ctx context.Context, args json.RawMessage) (json
 		slog.Warn("companion gate: no verdict, blocked tool call", "tool", g.toolNameForLog)
 		return json.Marshal(map[string]any{
 			"status":  "not_checked",
-			"message": "NOTHING WAS CHANGED: it could not be checked whether the traveler asked for this change. Do not try other values. Tell them that it did not work just now, and to ask again.",
+			"message": "NOTHING WAS CHANGED: it could not be checked whether the traveler asked for this change." + chat.ForThisTurn + "do not call this tool again. Tell them that it did not work just now, and to ask again.",
 		})
 	case intentInfo:
 		slog.Info("companion gate: blocked tool call on info query",

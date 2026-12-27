@@ -74,8 +74,8 @@ const (
 	HeldStatus = "held_for_question"
 	// HeldDayStatus is that of a call held because its day is over.
 	HeldDayStatus = "day_is_over"
-	// HeldDayAgain opens what that result says for its own turn only.
-	HeldDayAgain = " Only if they are plainly noting down what they have already done,"
+	// ForThisTurn comes before what a result says for its own turn only.
+	ForThisTurn = " For this reply: "
 	// HeldMessage and HeldIdeasMessage open that result's message. The rest of
 	// it is for the turn it was made in.
 	HeldMessage      = "NOTHING WAS CHANGED: this call was held, because the traveler's message reads as a question."
@@ -102,10 +102,16 @@ func HoldFor(message string) Hold {
 }
 
 func wasHeld(result string) bool {
+	status := statusOf(result)
+	return status == HeldStatus || status == HeldDayStatus
+}
+
+func statusOf(result string) string {
 	var out struct {
 		Status string `json:"status"`
 	}
-	return json.Unmarshal([]byte(result), &out) == nil && (out.Status == HeldStatus || out.Status == HeldDayStatus)
+	_ = json.Unmarshal([]byte(result), &out)
+	return out.Status
 }
 
 type modelCallKey struct{}
@@ -165,8 +171,8 @@ func earlierToolResult(tr chatstore.StoredToolResult) string {
 					said = head
 				}
 			}
-			said, _, _ = strings.Cut(said, HeldDayAgain)
 		}
+		said, _, _ = strings.Cut(said, ForThisTurn)
 		if at := strings.Index(said, "plan_now in this result"); at >= 0 {
 			said = said[:at]
 		}

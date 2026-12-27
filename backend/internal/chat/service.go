@@ -578,6 +578,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
 	var held bool               // a plan call was held for confirmation (HeldStatus)
+	var dayHeld bool            // or because its day is over (HeldDayStatus)
 	steps := maxToolLoopIterations
 
 	// The model can say it made a change that was held and that it never made.
@@ -688,6 +689,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// A held call asks the model something, so it is never the last step:
 		// the turn goes on, and has a step more to make the call again in.
 		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return wasHeld(tr.Content) })
+		dayHeld = dayHeld || slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return statusOf(tr.Content) == HeldDayStatus })
 		if heldNow && !held {
 			held = true
 			steps++
@@ -828,6 +830,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				if held && !planWasChanged(work) {
 					nudge = "(Automated follow-up: your last turn produced no output. The change you were going to make to my plan was held, because my message does not plainly ask for it. If I asked for that change or agreed to it, make the same call again now. If I only asked something, answer it with text and change nothing.)"
 				}
+				if dayHeld && !planWasChanged(work) {
+					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over. Tell me so and ask which day I mean. Change nothing.)"
+				}
 				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})
 				continue
 			}
@@ -866,7 +871,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// A viewer is offered no create tool: re-prompting for it could only
 		// get the call written out as text.
 		_, canCreateItems := extraTools["create_itinerary_items"]
-		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone {
+		// After a day that is over the reply asks which one is meant; told to
+		// save something, the model saved it on that day.
+		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone && !dayHeld {
 			// Neither asks for anything to be saved, so only a claim to have
 			// saved something is held against the reply.
 			plainQuestion := onlyAsksWhatIsPlanned(latestUserMsg)

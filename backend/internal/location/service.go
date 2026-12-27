@@ -3,6 +3,7 @@ package location
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -110,7 +111,7 @@ func (s *Service) GetNearby(ctx context.Context, lat, lng float64, category stri
 	// Check cache first.
 	key := nearbyCacheKey(lat, lng, category, radiusM)
 	if cached := s.getCached(key); cached != nil {
-		slog.Debug("nearby places cache hit", "key", key)
+		slog.Debug("nearby places cache hit")
 		return cached, nil
 	}
 
@@ -128,6 +129,11 @@ func (s *Service) GetNearby(ctx context.Context, lat, lng float64, category stri
 
 	resp, err := s.client.Do(req)
 	if err != nil {
+		// Its text has the whole address, with where the traveler is and the key.
+		var failed *url.Error
+		if errors.As(err, &failed) {
+			err = failed.Err
+		}
 		return nil, fmt.Errorf("nearby search request failed: %w", err)
 	}
 	defer resp.Body.Close()

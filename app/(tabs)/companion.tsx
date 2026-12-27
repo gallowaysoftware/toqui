@@ -10,7 +10,8 @@ import {
 import { Text } from "@/components/ui/Text";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocalSearchParams } from "expo-router";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   MapPin,
   Utensils,
@@ -55,11 +56,47 @@ export default function CompanionScreen() {
   const { colors } = useTheme();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
   const { tripId: openedFor } = useLocalSearchParams<{ tripId?: string }>();
-  const { trips, isLoading: tripsLoading } = useTrips();
-  const { trip: opened, isLoading: openedLoading } = useTrip(openedFor ?? "");
-  const trip = opened ?? companionTrip(trips, localToday());
-  const { messages, isStreaming, toolActivity, sendMessage, abortStream } =
-    useChat(trip?.id, "companion");
+  const list = useTrips();
+  const opened = useTrip(openedFor ?? "");
+  // Chosen once a visit: a trip that ends at midnight does not take the
+  // conversation with it.
+  const [chosen, setChosen] = useState<string>();
+  const gone =
+    opened.error instanceof ConnectError && opened.error.code === Code.NotFound;
+  const current =
+    list.trips.find((candidate) => candidate.id === chosen) ??
+    companionTrip(list.trips, localToday());
+  if (current?.id !== chosen) setChosen(current?.id);
+  const trip = openedFor && !gone ? opened.trip : current;
+  const loadFailed =
+    openedFor && !gone
+      ? !!opened.error && !opened.trip
+      : list.isError && list.trips.length === 0;
+  const {
+    messages,
+    isStreaming,
+    toolActivity,
+    sendMessage,
+    abortStream,
+    retryHistory,
+  } = useChat(trip?.id, "companion");
+
+  // The trip's own chat is the same conversation, and may have gone on since.
+  const comeBack = useRef(() => {});
+  useEffect(() => {
+    comeBack.current = () => {
+      if (isStreaming) return;
+      setChosen(undefined);
+      if (trip) retryHistory();
+    };
+  });
+  const visited = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (visited.current) comeBack.current();
+      visited.current = true;
+    }, []),
+  );
 
   const { location, isTracking, permissionState, startTracking, stopTracking } =
     useLocation();
@@ -131,10 +168,25 @@ export default function CompanionScreen() {
   const showDeniedBanner =
     permissionState === "denied" && !isTracking && accessToken;
 
-  if (authLoading || (accessToken && (tripsLoading || openedLoading))) {
+  if (authLoading || (accessToken && (list.isLoading || opened.isLoading))) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (accessToken && loadFailed) {
+    return (
+      <View style={styles.center}>
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+          {t("trips.loadError")}
+        </Text>
+        <Button
+          label={t("common.retry")}
+          variant="outline"
+          onPress={() => void (openedFor && !gone ? opened : list).refetch()}
+        />
       </View>
     );
   }

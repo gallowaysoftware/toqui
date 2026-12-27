@@ -700,7 +700,7 @@ export default function TripDetailScreen() {
               styles.companion,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
-            onPress={() => 
+            onPress={() =>
               router.push({
                 pathname: "/(tabs)/companion",
                 params: { tripId },

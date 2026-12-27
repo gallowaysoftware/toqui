@@ -245,7 +245,7 @@ export function useChat(
       if (!cancelled) sessionIdRef.current = id;
     });
     return () => { cancelled = true; };
-  }, [tripId, userId]);
+  }, [tripId, userId, historyKey]);
 
   // Load chat history — wait for auth to finish loading so the transport has a
   // valid Bearer token. Without this guard, direct navigation (page reload) fires
@@ -356,7 +356,8 @@ export function useChat(
     }
   }, [tripId, transport]);
 
-  // Reset history state and re-trigger the initial load (used by the retry button).
+  // Reset history state and re-trigger the initial load: for the retry button,
+  // and for a screen that comes back after the trip's other chat went on.
   const retryHistory = useCallback(() => {
     historyLoadedRef.current = null;
     historyKeyLoadedRef.current = -1;

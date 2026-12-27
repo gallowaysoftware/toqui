@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
@@ -18,19 +19,40 @@ import (
 // only Friday went to that Friday, and was reported as done.
 type pastDayGate struct {
 	inner tools.Tool
-	hold  *questionHold
+	held  *heldDays
 	start time.Time
 	today int
 }
 
+// heldDays is shared by the gates of one turn: the calls that were held, by tool
+// and day, each with the model call it came in.
+type heldDays struct {
+	mu    sync.Mutex
+	calls map[string]int
+}
+
+// holds reports whether a call is to be held. Only the same tool for the same
+// day goes through later in the turn: a model that was refused one day is not to
+// try the next.
+func (h *heldDays) holds(tool string, day, modelCall int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	key := fmt.Sprint(tool, day)
+	in, seen := h.calls[key]
+	if !seen {
+		h.calls[key] = modelCall
+	}
+	return !seen || in == modelCall
+}
+
 // holdPastDays puts the gate in front of the tools that put items on a day.
 func holdPastDays(planTools []tools.Tool, start time.Time, today int) []tools.Tool {
-	hold := &questionHold{}
+	held := &heldDays{calls: map[string]int{}}
 	out := slices.Clone(planTools)
 	for i, tool := range out {
 		switch tool.Definition().Name {
 		case "create_itinerary_items", "move_itinerary_items":
-			out[i] = &pastDayGate{inner: tool, hold: hold, start: start, today: today}
+			out[i] = &pastDayGate{inner: tool, held: held, start: start, today: today}
 		}
 	}
 	return out
@@ -39,15 +61,19 @@ func holdPastDays(planTools []tools.Tool, start time.Time, today int) []tools.To
 func (g *pastDayGate) Definition() ai.ToolDefinition { return g.inner.Definition() }
 
 func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	day := pastDay(args, g.today)
-	if day == 0 || !g.hold.holds(chat.ModelCall(ctx)) {
+	day, others := pastDay(args, g.today)
+	if day == 0 || !g.held.holds(g.inner.Definition().Name, day, chat.ModelCall(ctx)) {
 		return g.inner.Execute(ctx, args)
 	}
 	slog.Info("plan change held", "day_is_over", day, "tool", g.inner.Definition().Name)
+	next := "if the traveler named a weekday or date that has passed, tell them so and ask which day they mean; do not pick another day for them. Only if they are plainly noting down what they have already done, make the same call again now and it will be done."
+	if others {
+		next = "make the call again now with only the items for today and the days ahead, and leave out those for days that are over."
+	}
 	return planResultJSON(map[string]any{
 		"status": chat.HeldDayStatus,
-		"message": fmt.Sprintf("NOTHING WAS CHANGED: Day %d, %s, is over (%s). Today is Day %d, %s. If the traveler named a weekday or date that has passed, tell them so and ask which day they mean; do not pick another day for them.%s make the same call again now and it will be done.",
-			day, tripDayLabel(g.start, day), daysAgo(g.today-day), g.today, tripDayLabel(g.start, g.today), chat.HeldDayAgain),
+		"message": fmt.Sprintf("NOTHING WAS CHANGED: Day %d, %s, is over (%s). Today is Day %d, %s.%s%s",
+			day, tripDayLabel(g.start, day), daysAgo(g.today-day), g.today, tripDayLabel(g.start, g.today), chat.ForThisTurn, next),
 	})
 }
 
@@ -58,14 +84,15 @@ func daysAgo(n int) string {
 	return fmt.Sprintf("%d days ago", n)
 }
 
-// pastDay is the first day before today that a call puts something on, or 0.
-func pastDay(args json.RawMessage, today int) int {
+// pastDay is the first day before today that a call puts something on, or 0, and
+// whether it puts something on another day as well.
+func pastDay(args json.RawMessage, today int) (past int, others bool) {
 	var call struct {
 		ToDay json.RawMessage `json:"to_day"`
 		Items []json.RawMessage
 	}
 	if json.Unmarshal(args, &call) != nil {
-		return 0
+		return 0, false
 	}
 	days := []json.RawMessage{call.ToDay}
 	for _, raw := range call.Items {
@@ -77,9 +104,14 @@ func pastDay(args json.RawMessage, today int) int {
 		}
 	}
 	for _, raw := range days {
-		if day, err := wholeArg("day", nullAsAbsent(raw)); err == nil && day > 0 && day < today {
-			return day
+		day, err := wholeArg("day", nullAsAbsent(raw))
+		switch {
+		case err != nil || day <= 0:
+		case day >= today:
+			others = true
+		case past == 0:
+			past = day
 		}
 	}
-	return 0
+	return past, others
 }

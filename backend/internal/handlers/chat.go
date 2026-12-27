@@ -244,6 +244,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 	}
 
 	now := time.Now()
+	tripZone = zoneOfTrip(now, tripZone, existingBookings)
 
 	// Inject ephemeral location (companion mode only).
 	// Priority: request-level location > cached location from UpdateLocation RPC.

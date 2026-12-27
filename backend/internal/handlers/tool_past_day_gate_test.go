@@ -36,24 +36,31 @@ func TestHoldPastDays(t *testing.T) {
 }
 
 func TestPastDay_OfNewItems(t *testing.T) {
-	for args, want := range map[string]int{
-		`{"items":[{"title":"Ramen","day_number":3},{"title":"Tea","day_number":1}]}`: 1,
-		`{"items":[{"title":"Ramen","day_number":3}]}`:                                0,
-		`{"items":[{"title":"Ramen"}]}`:                                               0,
-		`{"items":"Ramen"}`:                                                           0,
+	for args, want := range map[string]struct {
+		day    int
+		others bool
+	}{
+		`{"items":[{"title":"Ramen","day_number":3},{"title":"Tea","day_number":1}]}`: {1, true},
+		`{"items":[{"title":"Tea","day_number":1}]}`:                                  {1, false},
+		`{"items":[{"title":"Ramen","day_number":3}]}`:                                {0, true},
+		`{"items":[{"title":"Ramen"}]}`:                                               {},
+		`{"items":"Ramen"}`:                                                           {},
 	} {
-		if got := pastDay([]byte(args), 3); got != want {
-			t.Errorf("pastDay(%s) = %d, want %d", args, got, want)
+		if day, others := pastDay([]byte(args), 3); day != want.day || others != want.others {
+			t.Errorf("pastDay(%s) = %d, %v, want %v", args, day, others, want)
 		}
 	}
 }
 
 func TestClockLine(t *testing.T) {
 	now := time.Date(2026, 12, 26, 23, 10, 0, 0, time.UTC)
-	if got := clockLine(now, "Asia/Tokyo", "Europe/Lisbon"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is.") {
+	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What") {
 		t.Errorf("clockLine = %q", got)
 	}
-	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 in the trip's time zone (Asia/Tokyo).") {
+	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026: ") {
+		t.Errorf("clockLine from home = %q", got)
+	}
+	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 on the trip (Asia/Tokyo).") {
 		t.Errorf("clockLine without a device zone = %q", got)
 	}
 	if got := clockLine(now, "Mars/Olympus", ""); got != "" {
@@ -82,6 +89,26 @@ func TestDayUnderWay(t *testing.T) {
 	} {
 		if got := dayUnderWay(now, tc.zone, "", date(tc.start), date(tc.end)); got != tc.want {
 			t.Errorf("dayUnderWay(%q, %s to %s) = %d, want %d", tc.zone, tc.start, tc.end, got, tc.want)
+		}
+	}
+}
+
+func TestHeldDays_OnlyTheSameCallGoesThrough(t *testing.T) {
+	held := &heldDays{calls: map[string]int{}}
+	for i, tc := range []struct {
+		tool      string
+		day, call int
+		want      bool
+	}{
+		{"move", 1, 0, true},
+		{"move", 1, 0, true}, // sent together with the first
+		{"move", 2, 1, true}, // the next day tried
+		{"create", 1, 1, true},
+		{"move", 1, 1, false},
+		{"move", 2, 2, false},
+	} {
+		if got := held.holds(tc.tool, tc.day, tc.call); got != tc.want {
+			t.Errorf("%d: %s to Day %d in call %d held = %v", i, tc.tool, tc.day, tc.call, got)
 		}
 	}
 }
