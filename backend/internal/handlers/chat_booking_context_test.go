@@ -83,6 +83,21 @@ func TestBookingWhen(t *testing.T) {
 			"Mon Mar 22 2027 10:00, Europe/Madrid time; ends Sat Mar 27 2027 10:00 on that same clock, which may not be the local time where it ends",
 		},
 		{
+			"car left in another zone, by dates alone",
+			dbgen.Booking{Type: "car_rental", StartTime: ts(t, "2027-05-10T07:00:00Z"), EndTime: ts(t, "2027-05-20T04:00:00Z"), Timezone: zone("America/Los_Angeles"), DetailsJson: []byte(`{"arrival_timezone":"America/New_York"}`)},
+			"Mon May 10 2027, America/Los_Angeles time; ends Thu May 20 2027, America/New_York time",
+		},
+		{
+			"car brought back",
+			dbgen.Booking{Type: "car_rental", StartTime: ts(t, "2027-03-22T09:00:00Z"), EndTime: ts(t, "2027-03-26T23:00:00Z"), Timezone: zone("Europe/Madrid"), DetailsJson: []byte(`{"pickup_location":"Madrid","dropoff_location":"madrid"}`)},
+			"Mon Mar 22 2027 10:00 to Sat Mar 27 2027, Europe/Madrid time",
+		},
+		{
+			"a zone that is a guess is not named",
+			dbgen.Booking{Type: "restaurant", StartTime: ts(t, "2027-05-31T20:15:00Z"), Timezone: zone("UTC"), ZoneGuessed: true},
+			"Mon May 31 2027 20:15, local time there (its time zone is not known)",
+		},
+		{
 			"midnight UTC with no zone is a real time, not a date-only booking",
 			dbgen.Booking{Type: "flight", StartTime: ts(t, "2027-03-22T20:00:00-04:00")},
 			"Tue Mar 23 2027 00:00, UTC time",

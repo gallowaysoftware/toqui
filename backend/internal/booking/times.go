@@ -57,7 +57,7 @@ func parseBookingTime(s, tz string) (time.Time, bool) {
 // zoned gives a booking whose zone the parser left out, or made up, that of where
 // it ends, its trip's, or else UTC: its times would not be stored, and a stay
 // with no dates is on no plan. On any clock it has the hour and the date the mail
-// says. The legs of a flight have zones of their own, and so may a later mail
+// says, and guessed says that nothing more is known. The legs of a flight have zones of their own, and so may a later mail
 // about a transfer.
 func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	_, known := LoadZone(p.Timezone)
@@ -65,7 +65,52 @@ func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	if _, err := parseInstant(p.StartTime); known || !lost || err == nil || p.Type == "flight" || p.Type == "transfer" {
 		return
 	}
-	p.Timezone = trip.Clock(tr, p.EndTimezone).String()
+	p.Timezone, p.guessed = trip.Clock(tr, p.EndTimezone).String(), true
+}
+
+// keepEndZone puts the zone a booking ends in with its details, where a flight
+// has it too: the date it ends on is counted there.
+func (p *ParsedBooking) keepEndZone() {
+	if _, ok := LoadZone(p.EndTimezone); ok && crossZoneTypes[p.Type] && p.Type != "flight" {
+		zone, _ := json.Marshal(map[string]string{"arrival_timezone": p.EndTimezone})
+		p.Details = overlay(p.Details, zone)
+	}
+}
+
+// onClockOf is a mail on the clock of the booking it is about, where the zone of
+// one of them is a guess: the guess gives way, and the hours that were read in it
+// stay what a clock shows.
+func (p ParsedBooking) onClockOf(b dbgen.Booking) ParsedBooking {
+	loc, known := LoadZone(b.Timezone.String)
+	if b.ZoneGuessed && p.Timezone == "" {
+		p.StartTime, p.EndTime = wallClock(p.StartTime), wallClock(p.EndTime)
+	}
+	if _, zoned := LoadZone(p.Timezone); !known || !zoned || (!p.guessed && !b.ZoneGuessed) {
+		return p
+	}
+	if p.guessed {
+		p.Timezone, p.guessed = b.Timezone.String, b.ZoneGuessed
+		return p
+	}
+	keepKnownTimes(b, &p)
+	const clock = "2006-01-02T15:04:05"
+	if p.StartTime == "" && b.StartTime.Valid {
+		p.StartTime = b.StartTime.Time.In(loc).Format(clock)
+	}
+	if p.EndTime == "" && b.EndTime.Valid {
+		if p.EndTime = b.EndTime.Time.In(loc).Format(clock); endTimezone(&p) != p.Timezone {
+			p.EndTime = b.EndTime.Time.Format(time.RFC3339)
+		}
+	}
+	return p
+}
+
+// endsNoMore reports whether the end of a booking is not that of the start a mail
+// gives it: a train at another time arrives at another, and nothing ends before
+// it starts.
+func endsNoMore(b dbgen.Booking, start, end pgtype.Timestamptz) bool {
+	return b.StartTime.Valid && b.EndTime.Valid && start.Valid && !end.Valid &&
+		((rides[b.Type] && !start.Time.Equal(b.StartTime.Time)) || b.EndTime.Time.Before(start.Time))
 }
 
 // onlyDate reports whether s is a date with no time of day.
@@ -152,18 +197,32 @@ func endTimezone(parsed *ParsedBooking) string {
 		return ""
 	}
 	zone := parsed.EndTimezone
-	if _, ok := LoadZone(zone); !ok && parsed.Type == "car_rental" {
-		var car CarRentalDetails
-		_ = json.Unmarshal(parsed.Details, &car)
-		if car.PickupLocation != "" && strings.EqualFold(strings.TrimSpace(car.PickupLocation), strings.TrimSpace(car.DropoffLocation)) {
-			zone = parsed.Timezone
-		}
+	if _, ok := LoadZone(zone); !ok && broughtBack(parsed.Type, parsed.Details) {
+		zone = parsed.Timezone
 	}
 	start, ok1 := parseBookingTime(parsed.StartTime, parsed.Timezone)
 	if end, ok2 := parseBookingTime(parsed.EndTime, zone); ok1 && ok2 && end.Before(start) {
 		return ""
 	}
 	return zone
+}
+
+// broughtBack reports whether a rental ends where it starts.
+func broughtBack(bookingType string, details []byte) bool {
+	var car CarRentalDetails
+	_ = json.Unmarshal(details, &car)
+	return bookingType == "car_rental" && car.PickupLocation != "" && strings.EqualFold(strings.TrimSpace(car.PickupLocation), strings.TrimSpace(car.DropoffLocation))
+}
+
+// EndsWhereItStarts reports whether a booking that could end in another zone
+// says that it does not.
+func EndsWhereItStarts(b dbgen.Booking) bool {
+	return broughtBack(b.Type, b.DetailsJson)
+}
+
+// EndZone is the zone a booking says it ends in.
+func EndZone(b dbgen.Booking) (*time.Location, bool) {
+	return LoadZone(arrivalZone(b.Type, b.DetailsJson))
 }
 
 // timesFromLegs gives a flight whose start or end the parser left unreadable
@@ -177,7 +236,9 @@ func endTimezone(parsed *ParsedBooking) string {
 func timesFromLegs(p *ParsedBooking) {
 	legs := flightLegs(p.Type, p.Details)
 	if len(legs) == 0 {
-		endOfNonStop(p)
+		if p.Type == "flight" {
+			endOfNonStop(p)
+		}
 		return
 	}
 	if landOnTheRightDay(legs) {
@@ -318,9 +379,10 @@ func onItsClock(s, zone string) string {
 	return at.In(loc).Format("2006-01-02T15:04:05")
 }
 
-// arrivalZone is the zone a flight that lists no legs says it lands in.
+// arrivalZone is the zone a booking says it ends in; not a flight that lists its
+// legs, which have their own.
 func arrivalZone(bookingType string, details []byte) string {
-	if bookingType != "flight" {
+	if !crossZoneTypes[bookingType] {
 		return ""
 	}
 	var d struct {

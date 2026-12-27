@@ -42,6 +42,7 @@ type Booking struct {
 	SameAs            pgtype.UUID        `json:"same_as"`
 	Outdated          bool               `json:"outdated"`
 	CancelledFlights  json.RawMessage    `json:"cancelled_flights"`
+	ZoneGuessed       bool               `json:"zone_guessed"`
 }
 
 type ChatMessage struct {

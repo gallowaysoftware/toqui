@@ -128,9 +128,15 @@ func (p ParsedBooking) relationTo(b dbgen.Booking) relation {
 // booking, as is anything that only may be the same. ok is false where it is
 // none of them.
 func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Booking, rel relation, ok bool) {
-	start, timed := parseBookingTime(p.StartTime, p.Timezone)
-	apart := func(b dbgen.Booking) time.Duration { return start.Sub(b.StartTime.Time).Abs() }
+	var nearest time.Duration
 	for _, c := range bookings {
+		p := p
+		if _, ok := LoadZone(c.Timezone.String); ok && (p.guessed || c.ZoneGuessed) {
+			// Of two times one of which is in a guessed zone the hours compare.
+			p.Timezone, p.StartTime, p.EndTime = c.Timezone.String, wallClock(p.StartTime), wallClock(p.EndTime)
+		}
+		start, timed := parseBookingTime(p.StartTime, p.Timezone)
+		apart := start.Sub(c.StartTime.Time).Abs()
 		r, both := p.relationTo(c), timed && c.StartTime.Valid
 		if both && hasTime(p.StartTime) && start.Equal(c.StartTime.Time) && (r != anotherThing || !isStay(c)) {
 			// Nobody is in two places at once, but two hotels may both say 15:00.
@@ -146,11 +152,19 @@ func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Book
 			r == sameThingNamed && !coded && confirms:
 			continue
 		}
-		if !ok || r > rel || (r == rel && both && b.StartTime.Valid && apart(c) < apart(b)) {
-			b, rel, ok = c, r, true
+		if !ok || r > rel || (r == rel && both && b.StartTime.Valid && apart < nearest) {
+			b, rel, nearest, ok = c, r, apart, true
 		}
 	}
 	return b, rel, ok
+}
+
+// wallClock is a time as the clock at the place shows it, without its offset.
+func wallClock(s string) string {
+	if t, ok := legTime(s); ok && !onlyDate(s) {
+		return t.Format("2006-01-02T15:04:05")
+	}
+	return s
 }
 
 // during reports whether a time is within that of a journey booked.

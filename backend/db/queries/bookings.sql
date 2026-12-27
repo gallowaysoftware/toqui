@@ -19,8 +19,8 @@ RETURNING *;
 -- AUTHZ PREDICATE: semantic duplicate of the four other
 -- *ForOwnerOrEditor queries across bookings.sql + itinerary.sql.
 -- Keep in lockstep (#353 drift warning).
-INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone, apart_key, mail_issued_at)
-SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, sqlc.arg(apart_key), sqlc.arg(mail_issued_at)
+INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone, apart_key, mail_issued_at, zone_guessed)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, sqlc.arg(apart_key), sqlc.arg(mail_issued_at), sqlc.arg(zone_guessed)
 WHERE $2::uuid IS NULL
    OR EXISTS (
      SELECT 1 FROM trips t
@@ -54,6 +54,7 @@ UPDATE bookings SET
   price_cents = COALESCE(sqlc.arg(price_cents), price_cents),
   currency = COALESCE(NULLIF(sqlc.arg(currency), ''), currency),
   timezone = COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone),
+  zone_guessed = zone_guessed AND COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone) = timezone,
   edited_by_person = TRUE,
   updated_at = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
@@ -227,7 +228,8 @@ ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time))));
 -- values from the new import overwrite the stored values; existing data is
 -- preserved when the new import omits a field (COALESCE pattern). new_times is
 -- for a flight that leaves at another time now: the start and end it had are
--- not its, even where the import has none. It is also for a transfer, whose
+-- not its, even where the import has none. So it is for a train, bus or ferry
+-- (endsNoMore). It is also for a transfer, whose
 -- import comes with the times it is to have. apart_key goes with the code.
 --
 -- The WHERE clause locks the merge to five invariants:
@@ -264,6 +266,7 @@ UPDATE bookings SET
   price_cents       = COALESCE(sqlc.arg(price_cents), price_cents),
   currency          = COALESCE(NULLIF(sqlc.arg(currency), ''), currency),
   timezone          = COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone),
+  zone_guessed      = CASE WHEN sqlc.arg(timezone) = '' THEN zone_guessed ELSE sqlc.arg(zone_guessed) END,
   details_json      = COALESCE(sqlc.arg(details_json), details_json),
   raw_source        = COALESCE(NULLIF(sqlc.arg(raw_source), ''), raw_source),
   apart_key         = CASE WHEN COALESCE(confirmation_code, '') = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code, '') THEN apart_key ELSE sqlc.arg(apart_key) END,

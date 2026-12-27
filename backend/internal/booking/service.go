@@ -123,6 +123,7 @@ type ParsedBooking struct {
 	Currency          string          `json:"currency"`
 	Timezone          string          `json:"timezone"`
 	EndTimezone       string          `json:"end_timezone"`
+	guessed           bool            // Timezone is a guess (zoned)
 	Details           json.RawMessage `json:"details"`
 	MailKind          string          `json:"mail_kind"`
 	IssuedAt          string          `json:"issued_at"`
@@ -247,6 +248,12 @@ var ofOneRide = []string{"seat", "car_number", "platform"}
 // of one train of a journey is not news of the journey: it changes neither when
 // that starts nor from where.
 func (p ParsedBooking) mergeInto(b dbgen.Booking, rel relation, key string) flightMerge {
+	p = p.onClockOf(b)
+	if zone := arrivalZone(b.Type, b.DetailsJson); zone != "" && len(saidIn(p.Details)) > 0 && arrivalZone(p.Type, p.Details) == "" {
+		// The end it had may stay, and with it the clock that is on.
+		p.EndTimezone = zone
+		p.keepEndZone()
+	}
 	m := mergeOther(b, p, key)
 	switch start, ok := parseBookingTime(p.StartTime, p.Timezone); {
 	case rel == partOf && (p.MailKind != mailItinerary || !ok || !start.Before(b.StartTime.Time)):
@@ -289,6 +296,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		parsed.IssuedAt = ""
 	}
 	parsed.zoned(tripRow)
+	parsed.keepEndZone()
 	end := parsed.EndTime
 	timesFromLegs(parsed)
 	var trips []TransferTrip
@@ -682,6 +690,7 @@ func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.
 		Timezone:          pgtype.Text{String: parsed.Timezone, Valid: parsed.Timezone != ""},
 		ApartKey:          apart,
 		MailIssuedAt:      parsed.issuedAt(),
+		ZoneGuessed:       parsed.guessed,
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -936,7 +945,7 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		Title:             parsed.Title,
 		StartTime:         startTime,
 		EndTime:           endTime,
-		NewTimes:          merge.newTimes,
+		NewTimes:          merge.newTimes || endsNoMore(existing, startTime, endTime),
 		MailIssuedAt:      parsed.issuedAt(),
 		ApartKey:          merge.key,
 		Address:           parsed.Address,
@@ -946,6 +955,7 @@ func (s *Service) mergeIntoExisting(ctx context.Context, userID uuid.UUID, tripU
 		PriceCents:        pgtype.Int8{Int64: parsed.PriceCents, Valid: parsed.PriceCents > 0},
 		Currency:          parsed.Currency,
 		Timezone:          parsed.Timezone,
+		ZoneGuessed:       parsed.guessed,
 		DetailsJson:       parsed.Details,
 		RawSource:         withMail(existing.RawSource.String, rawText, merge.older),
 	})

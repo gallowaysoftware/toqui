@@ -73,6 +73,10 @@ func DetectConflicts(bookings []dbgen.Booking) []Conflict {
 	hotels := make([]dbgen.Booking, 0, len(bookings))
 	cars := make([]dbgen.Booking, 0, len(bookings))
 	for _, b := range bookings {
+		if b.ZoneGuessed {
+			// Hours off, it may be, against a flight.
+			continue
+		}
 		switch b.Type {
 		case "flight":
 			flights = append(flights, b)

@@ -855,7 +855,8 @@ func sanitizeForPrompt(s string, maxLen int) string {
 
 // bookingWhen renders a booking's start and end on the wall clock of the
 // booking's own timezone and names that zone, so the model can answer "what
-// time" without converting. Without a usable zone it says UTC.
+// time" without converting. Without a usable zone it says UTC, but where the
+// booking's is a guess, that it is not known.
 func bookingWhen(b dbgen.Booking) string {
 	if !b.StartTime.Valid {
 		return ""
@@ -878,6 +879,9 @@ func bookingWhen(b dbgen.Booking) string {
 	}
 	start := b.StartTime.Time.In(loc)
 	suffix := ", " + zone + " time"
+	if b.ZoneGuessed {
+		suffix = ", local time there (its time zone is not known)"
+	}
 	if !b.EndTime.Valid {
 		return format(start) + suffix
 	}
@@ -888,8 +892,12 @@ func bookingWhen(b dbgen.Booking) string {
 		if legsGiveArrival(b) {
 			return format(start) + suffix
 		}
-		// Such an end is only ever stored from a full instant, so midnight
-		// here is a real time.
+		if there, ok := booking.EndZone(b); ok {
+			return format(start) + suffix + "; ends " + format(end.In(there)) + ", " + there.String() + " time"
+		}
+		if booking.EndsWhereItStarts(b) {
+			return format(start) + " to " + format(end) + suffix
+		}
 		return format(start) + suffix + "; ends " + end.Format(dateFormatDay+" 15:04") + " on that same clock, which may not be the local time where it ends"
 	case !sameDay:
 		return format(start) + " to " + format(end) + suffix
