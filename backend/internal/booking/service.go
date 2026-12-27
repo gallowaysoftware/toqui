@@ -119,6 +119,7 @@ type ParsedBooking struct {
 	DepartureLocation string          `json:"departure_location"`
 	ArrivalLocation   string          `json:"arrival_location"`
 	NumGuests         int32           `json:"num_guests"`
+	Price             amount          `json:"price"`
 	PriceCents        int64           `json:"price_cents"`
 	Currency          string          `json:"currency"`
 	Timezone          string          `json:"timezone"`
@@ -1254,7 +1255,7 @@ Return a JSON object with these fields:
 - departure_location: departure city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's departure.
 - arrival_location: arrival city/airport/station/port (for flights, trains, ferries, buses, tours). For round-trip flights, use the OUTBOUND leg's arrival (the destination), NOT the return leg's arrival.
 - num_guests: number of guests/passengers if available
-- price_cents: total price in the smallest currency unit (e.g. cents). Convert dollars to cents (multiply by 100). If the price is "EUR 45.50", set price_cents to 4550. If no price is found, omit or set to 0.
+- price: total price as the text has it, as a number with a dot for decimals and nothing between thousands: 45.50 for "EUR 45.50", 1234.50 for "1.234,50 €", 12000 for "¥12,000". Do not convert it to cents. If no price is found, omit it.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
 - mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
@@ -1326,6 +1327,7 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
 	parsed.Type = normalizeBookingType(parsed.Type)
+	parsed.priced()
 	parsed.Title = withoutCode(parsed.Title, parsed.ConfirmationCode)
 	if parsed.Type == "flight" {
 		parsed.Details = dropEmptyLegs(parsed.Details)

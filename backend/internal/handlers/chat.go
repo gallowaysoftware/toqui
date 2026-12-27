@@ -988,18 +988,12 @@ func bookingMails(b dbgen.Booking, room int) string {
 	return sb.String()
 }
 
-// wholeCurrencies have no smaller unit, so an amount of them in price_cents is
-// whole.
-var wholeCurrencies = map[string]bool{
-	"JPY": true, "KRW": true, "VND": true, "CLP": true, "ISK": true, "PYG": true, "UGX": true, "XAF": true, "XOF": true, "XPF": true,
-}
-
 func bookingPrice(b dbgen.Booking) string {
 	if !b.PriceCents.Valid || b.PriceCents.Int64 <= 0 {
 		return ""
 	}
 	currency := strings.ToUpper(sanitizeForPrompt(b.Currency.String, 3))
-	if wholeCurrencies[currency] {
+	if booking.UnitsOf(currency) == 1 {
 		return fmt.Sprintf("%d %s", b.PriceCents.Int64, currency)
 	}
 	return strings.TrimSpace(fmt.Sprintf("%d.%02d %s", b.PriceCents.Int64/100, b.PriceCents.Int64%100, currency))
