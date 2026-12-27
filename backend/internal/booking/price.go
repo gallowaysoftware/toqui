@@ -88,38 +88,47 @@ func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
 		if len(text) < len(time.DateOnly) || !was.Valid {
 			return false
 		}
+		if at, err := parseInstant(text); err == nil {
+			text = at.In(loc).Format(time.DateOnly)
+		}
 		_, err := time.Parse(time.DateOnly, text[:len(time.DateOnly)])
 		return err == nil && text[:len(time.DateOnly)] != was.Time.In(loc).Format(time.DateOnly)
 	}
-	// A flight, a train or a ferry can end in another zone than it starts in.
-	return other(p.StartTime, b.StartTime) || !EndsInAnotherZone(b.Type) && other(p.EndTime, b.EndTime)
+	// A journey can end on another date there than it is where it starts.
+	return other(p.StartTime, b.StartTime) || b.Type != "flight" && !rides[b.Type] && other(p.EndTime, b.EndTime)
 }
 
 var (
-	money = regexp.MustCompile(`((?:[A-Z]{3}|Fr\.|[€£$¥₩])\s?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?(\s?(?:[A-Z]{3}\b|[€£$¥₩円원]))?`)
+	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|[€£$¥₩])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩円원]))?`)
 
 	notDigits = regexp.MustCompile(`\D`)
 )
 
 // namesPrice reports whether text has an amount, however it is written. One
-// with neither hundredths nor a currency beside it is a flight or a room.
+// with no hundredths, thousands or currency is a flight or a room.
 func namesPrice(text string, cents int64, currency string) bool {
 	units := UnitsOf(currency)
 	for _, m := range money.FindAllStringSubmatch(text, -1) {
-		if m[1]+m[3]+m[4] == "" {
+		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") {
 			continue
 		}
-		n, err := strconv.ParseInt(notDigits.ReplaceAllString(m[2], ""), 10, 64)
-		if err != nil {
-			continue
+		whole := []string{m[2]}
+		if _, after, found := strings.Cut(m[2], " "); found {
+			whole = append(whole, after) // "Room 12 450.00"
 		}
-		n *= units
-		if m[3] != "" && units > 1 {
-			part, _ := strconv.ParseInt(m[3][1:], 10, 64)
-			n += part
-		}
-		if n == cents {
-			return true
+		for _, w := range whole {
+			n, err := strconv.ParseInt(notDigits.ReplaceAllString(w, ""), 10, 64)
+			if err != nil {
+				continue
+			}
+			n *= units
+			if m[3] != "" && units > 1 {
+				part, _ := strconv.ParseInt(m[3][1:], 10, 64)
+				n += part
+			}
+			if n == cents {
+				return true
+			}
 		}
 	}
 	return false
