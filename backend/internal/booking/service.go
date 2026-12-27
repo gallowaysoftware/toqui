@@ -688,6 +688,7 @@ func (s *Service) create(ctx context.Context, userID uuid.UUID, tripUUID pgtype.
 		StartTime:         startTime,
 		EndTime:           endTime,
 		DetailsJson:       parsed.Details,
+		Address:           pgtype.Text{String: parsed.Address, Valid: parsed.Address != ""},
 		RawSource:         pgtype.Text{String: rawText, Valid: true},
 		Source:            source,
 		DepartureLocation: pgtype.Text{String: parsed.DepartureLocation, Valid: parsed.DepartureLocation != ""},

@@ -2689,3 +2689,15 @@ func TestMigration_TripDatesFromBookings_LeavesWhatItFinds(t *testing.T) {
 		})
 	}
 }
+
+// A mail's address is on the booking it makes, not only on one it changes.
+func TestIngestBooking_KeepsTheAddress(t *testing.T) {
+	env := NewTestEnv(t)
+	env.CleanDB(t)
+	user := datesTestUser(t, dbgen.New(env.Pool), "address")
+	got := pasteBooking(t, env, user.ID, newTrip(t, env, user.ID), `{"type":"restaurant","title":"Dinner at Izuju Sushi","confirmation_code":"IZ1",
+		"start_time":"2027-06-06T18:30:00","timezone":"Asia/Tokyo","address":"292-1 Gionmachi Kitagawa, Kyoto","details":{"restaurant_name":"Izuju Sushi"}}`)
+	if a := got.Booking.GetAddress(); a != "292-1 Gionmachi Kitagawa, Kyoto" {
+		t.Errorf("address %q", a)
+	}
+}
