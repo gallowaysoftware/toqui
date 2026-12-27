@@ -42,15 +42,15 @@ func NewImporter(users userLookup, ingester emailIngester) *Importer {
 // Import matches raw's From address to an account and ingests it as that
 // user.
 func (im *Importer) Import(ctx context.Context, raw []byte) Outcome {
-	parsed := email.Parse(string(raw))
-	if parsed.FromAddress == "" {
+	from := email.SenderOf(string(raw))
+	if from == "" {
 		slog.Warn("email import: message has no From address, skipping")
 		return Rejected
 	}
 
-	user, err := im.users.GetUserByEmail(ctx, parsed.FromAddress)
+	user, err := im.users.GetUserByEmail(ctx, from)
 	if errors.Is(err, pgx.ErrNoRows) {
-		slog.Info("email import: sender is not a Toqui user, skipping", "from", pseudonymize(parsed.FromAddress))
+		slog.Info("email import: sender is not a Toqui user, skipping", "from", pseudonymize(from))
 		return Rejected
 	}
 	if err != nil {
