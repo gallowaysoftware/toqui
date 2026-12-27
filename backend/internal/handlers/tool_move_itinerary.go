@@ -314,11 +314,13 @@ func besideAnchor(items []dbgen.ItineraryItem, ref string, day int, hasDay bool)
 }
 
 var (
-	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of|the rest|day (?:of|with))\b` +
-		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d|\bday \d+ (?:and|with|for) (?:day )?\d`)
+	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of|and the rest)\b` +
+		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d+(?: (?:to|onto|and|with|for)\b|[.,!?]|$)|\bday \d+ (?:and|with|for) (?:day )?\d`)
 	// itsDay is what follows the title in "move the hike day", and not in "the hike, day 5".
 	itsDay = regexp.MustCompile(`^day(?:$|[^\pL\pN ]| \D)`)
-	aRide  = regexp.MustCompile(`\b(?:flight|train|ferry|bus)\b`)
+	// notAllOfIt is in "move the hike, everything else stays", where the day must not go.
+	notAllOfIt = regexp.MustCompile(`\b(?:but|except|else|apart|leave|leaving|keep|keeping|stays?)\b`)
+	aRide      = regexp.MustCompile(`\b(?:flight|train|ferry|bus)\b`)
 )
 
 // isNamedIn reports whether a message, as normalizeTitle leaves it, has the title
@@ -344,7 +346,7 @@ func (t *MoveItineraryTool) heldForTheItemNamed(ctx context.Context, params move
 		return nil, nil
 	}
 	said := normalizeTitle(t.turn.said)
-	if aWholeDay.MatchString(said) {
+	if aWholeDay.MatchString(said) && !notAllOfIt.MatchString(said) {
 		return nil, nil
 	}
 	items, err := t.tripSvc.GetItineraryForOwnerOrEditor(ctx, t.userID, t.tripID)
