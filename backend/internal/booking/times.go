@@ -110,7 +110,7 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 		p = p.inHoursOf(b)
 		p.guessed = b.ZoneGuessed
 		return p, b
-	case !b.ZoneGuessed, rel == partOf:
+	case !b.ZoneGuessed, rel == partOf, rel == wholeOf && p.MailKind != mailItinerary:
 		return p, b
 	}
 	booked := func(t pgtype.Timestamptz) string {
@@ -122,10 +122,14 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 	start, end := booked(b.StartTime), booked(b.EndTime)
 	keepKnownTimes(b, &p)
 	if p.olderThan(b) && start != "" {
-		if end != "" || (p.StartTime != "" && wallClock(p.StartTime) != start) {
+		// The newer mail may have given the date alone.
+		hour := fillsIn(p.StartTime, start)
+		if (end != "" && !fillsIn(p.EndTime, end)) || (end == "" && !hour && p.StartTime != "" && wallClock(p.StartTime) != start) {
 			p.EndTime = ""
 		}
-		p.StartTime = ""
+		if !hour {
+			p.StartTime = ""
+		}
 	}
 	p.StartTime = cmp.Or(p.StartTime, start)
 	if p.EndTime == "" && end != "" && (!rides[b.Type] || wallClock(p.StartTime) == start) {
@@ -135,8 +139,20 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 			p.EndTime = there.Format(time.RFC3339)
 		}
 	}
+	if s, ok := parseBookingTime(p.StartTime, p.Timezone); ok {
+		if e, err := parseInstant(p.EndTime); err == nil && e.Before(s) {
+			p.EndTime = ""
+		}
+	}
 	b.StartTime, b.EndTime, b.Timezone = pgtype.Timestamptz{}, pgtype.Timestamptz{}, pgtype.Text{}
 	return p, b
+}
+
+// fillsIn reports whether a mail has the hour of a time that a booking has only
+// the date of.
+func fillsIn(mailed, booked string) bool {
+	date, dateOnly := strings.CutSuffix(booked, "T00:00:00")
+	return dateOnly && hasTime(mailed) && strings.HasPrefix(wallClock(mailed), date)
 }
 
 // keepEndZone puts the zone a booking ends in with its details, where a flight
@@ -195,13 +211,17 @@ func keepKnownTimes(b dbgen.Booking, p *ParsedBooking) {
 		zone = p.Timezone
 	}
 	loc, zoned := LoadZone(zone)
-	repeats := func(s string, was pgtype.Timestamptz) bool {
+	there := loc
+	if at, ok := LoadZone(arrivalZone(b.Type, b.DetailsJson)); ok && b.Type != "flight" {
+		there = at
+	}
+	repeats := func(s string, was pgtype.Timestamptz, loc *time.Location) bool {
 		return zoned && was.Valid && onlyDate(s) && repeatsTime(s, was.Time.In(loc).Format("2006-01-02T15:04"))
 	}
-	if repeats(p.EndTime, b.EndTime) {
+	if repeats(p.EndTime, b.EndTime, there) {
 		p.EndTime = ""
 	}
-	if repeats(p.StartTime, b.StartTime) {
+	if repeats(p.StartTime, b.StartTime, loc) {
 		p.StartTime = ""
 	}
 }

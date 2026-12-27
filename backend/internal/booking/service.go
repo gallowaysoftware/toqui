@@ -419,6 +419,9 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			if parsed.Type != "transfer" {
 				existing, rel, ok = parsed.about(coded, true)
 			}
+			if rel == oneOfSeveral {
+				return &IngestResult{Booking: &existing, PreviousID: existing.ID.String(), previous: &existing}, nil
+			}
 			if ok {
 				return s.tryMergeOrPreserve(ctx, userID, tripUUID, existing, parsed.mergeInto(existing, rel, ""), rawText, via("confirmation_code"), source)
 			}
@@ -459,6 +462,20 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 	}
 	if found {
 		return s.tryMergeOrPreserve(ctx, userID, tripUUID, candidate, parsed.mergeInto(candidate, rel, key), rawText, via("fuzzy_match"), source)
+	}
+
+	// The very mail of a booking with no date, or one that was moved further than
+	// step 2 looks.
+	if parsed.Type != "transfer" && parsed.Type != "other" {
+		all, err := s.queries.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: tripUUID, UserID: userID})
+		if err != nil {
+			slog.Warn("could not look for a mail imported before", "trip_id", tripUUID, "error", err)
+		}
+		for _, b := range all {
+			if b.Type == parsed.Type && parsed.isOf(b) && !otherCode(parsed, b) && parsed.relationTo(b) >= someAlike {
+				return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
+			}
+		}
 	}
 
 	// Step 3 — no match found, create a new booking.

@@ -45,6 +45,9 @@ func TestIngestBooking_AnotherBookingDoesNotTakeTheFirstsPlace(t *testing.T) {
 	bare := func(kind, bookingType, code, title, start string) string {
 		return otherMail(kind, bookingType, code, "", title, start, "", `{}`)
 	}
+	guided := func(kind, name, start string) string {
+		return otherMail(kind, "tour", "GYG1", "GetYourGuide", name, start, "", fmt.Sprintf(`{"tour_name":%q}`, name))
+	}
 	rental := func(start, end string) string {
 		return otherMail(it, "car_rental", "", "Hertz", "Hertz", start, end, `{"pickup_location":"Nice Airport","dropoff_location":"Nice Airport"}`)
 	}
@@ -121,6 +124,40 @@ func TestIngestBooking_AnotherBookingDoesNotTakeTheFirstsPlace(t *testing.T) {
 		{"the platform of the first train", []string{luzern, ride(notice, "BHK", "IR 2325", "Luzern", "Arth-Goldau", "2027-05-30T13:18")}, "Train Luzern to Milano Centrale 05-30 11:18"},
 		{"the first train's own ticket", []string{luzern, ride(it, "BHK", "IR 2325", "Luzern", "Arth-Goldau", "2027-05-30T13:18")}, "Train Luzern to Milano Centrale 05-30 11:18"},
 		{"one train of it cancelled", []string{luzern, ride(off, "BHK", "EC 321", "Arth-Goldau", "Milano Centrale", "2027-05-30T13:57")}, "Part cancelled: Train Luzern to Milano Centrale 05-30 11:18"},
+		// Names that share a word, and nothing else.
+		{"two trattorias in a day", []string{table(it, "", "Trattoria Mario", "2027-06-02T12:30"), table(it, "", "Trattoria Sostanza", "2027-06-02T20:00")},
+			"Dinner at Trattoria Mario 06-02 10:30; Dinner at Trattoria Sostanza 06-02 18:00"},
+		{"news of a trattoria not booked", []string{table(it, "", "Trattoria Mario", "2027-06-02T20:30"), table(notice, "", "Trattoria Sostanza", "2027-06-03T20:00")},
+			"Dinner at Trattoria Mario 06-02 18:30; Dinner at Trattoria Sostanza 06-03 18:00"},
+		{"two tours of one order", []string{guided(it, "Guided tour of the Vatican", "2027-06-02T09:00"), guided(it, "Guided tour of the Colosseum", "2027-06-03T09:00")},
+			"Guided tour of the Colosseum 06-03 07:00; Guided tour of the Vatican 06-02 07:00"},
+		{"two hotels of one town", []string{room(it, "AG1", "Ibis Paris Bercy", "2027-05-21T15:00", "2027-05-23T11:00"), room(it, "AG1", "Novotel Paris Les Halles", "2027-05-23T15:00", "2027-05-26T11:00")},
+			"Ibis Paris Bercy 05-21 13:00; Novotel Paris Les Halles 05-23 13:00"},
+		{"to Lyon and back in a day", []string{ride(it, "R9", "6607", "Paris Gare de Lyon", "Lyon Part-Dieu", "2027-06-01T08:00"), ride(it, "R9", "6630", "Lyon Part-Dieu", "Paris Gare de Lyon", "2027-06-01T19:00")},
+			"Train Lyon Part-Dieu to Paris Gare de Lyon 06-01 17:00; Train Paris Gare de Lyon to Lyon Part-Dieu 06-01 06:00"},
+		{"on from one Hbf to the next", []string{ride(it, "R9", "1002", "München Hbf", "Nürnberg Hbf", "2027-06-01T08:00"), ride(it, "R9", "706", "Nürnberg Hbf", "Berlin Hbf", "2027-06-01T12:00")},
+			"Train München Hbf to Nürnberg Hbf 06-01 06:00; Train Nürnberg Hbf to Berlin Hbf 06-01 10:00"},
+		{"there and back on one line", []string{ride(it, "R9", "IC 8", "Bern HB", "Zürich HB", "2027-06-01T08:00"), ride(it, "R9", "IC 8", "Zürich HB", "Bern HB", "2027-06-01T18:00")},
+			"Train Bern HB to Zürich HB 06-01 06:00; Train Zürich HB to Bern HB 06-01 16:00"},
+		{"news of the next train", []string{ride(it, "R9", "9515", "Milano Centrale", "Bologna Centrale", "2027-06-01T08:00"), ride(notice, "R9", "9523", "Bologna Centrale", "Napoli Centrale", "2027-06-02T08:00")},
+			"Train Bologna Centrale to Napoli Centrale 06-02 06:00; Train Milano Centrale to Bologna Centrale 06-01 06:00"},
+		{"two trains by their titles", []string{bare(it, "train", "R9", "Train Paris to Lyon", "2027-06-02T08:00"), bare(it, "train", "R9", "Train Lyon to Nice", "2027-06-04T08:00")},
+			"Train Lyon to Nice 06-04 06:00; Train Paris to Lyon 06-02 06:00"},
+		// The newest mail first, as an inbox lists them.
+		{"two nights, the later one first", []string{on("2026-12-10", table(it, "", "Canoe", "2027-06-04T20:30")), on("2026-12-01", table(it, "", "Canoe", "2027-06-02T20:30"))},
+			"Dinner at Canoe 06-02 18:30; Dinner at Canoe 06-04 18:30"},
+		{"two stays confirmed minutes apart", []string{on("2026-12-01T10:00:00Z", room(it, "AG1", "Airport Hotel", "2027-05-21T15:00", "2027-05-22T11:00")), on("2026-12-01T10:02:00Z", room(it, "AG1", "Airport Hotel", "2027-05-30T15:00", "2027-05-31T11:00"))},
+			"Airport Hotel 05-21 13:00; Airport Hotel 05-30 13:00"},
+		// News that calls things something else.
+		{"a ferry late, its port by the city", []string{ferry("Piraeus", "Naxos", "2027-06-01T07:25"), strings.Replace(ferry("Athens", "Naxos", "2027-06-01T08:30"), it, notice, 1)}, "Ferry Piraeus to Naxos 06-01 06:30"},
+		{"a ferry late, its island by another name", []string{ferry("Piraeus", "Santorini", "2027-06-01T07:25"), strings.Replace(ferry("Piraeus", "Thira", "2027-06-01T08:30"), it, notice, 1)}, "Ferry Piraeus to Santorini 06-01 06:30"},
+		{"a stay moved, by no name", []string{room(it, "H1", "Hotel Lutetia", "2027-05-21T15:00", "2027-05-24T11:00"), bare(notice, "hotel", "H1", "Hotel stay in Paris", "2027-05-22T15:00")}, "Hotel Lutetia 05-22 13:00"},
+		{"a tour by another name at its minute", []string{guided(it, "Colosseum, Forum and Palatine", "2027-06-02T09:00"), guided(notice, "Ancient Rome small-group walk", "2027-06-02T09:00")}, "Colosseum, Forum and Palatine 06-02 07:00"},
+		{"a receipt for two hotels", []string{room(it, "AG1", "Hotel Lutetia", "2027-05-21T15:00", "2027-05-23T11:00"), room(it, "AG1", "Hotel Cathedrale", "2027-05-23T15:00", "2027-05-26T11:00"), bare(notice, "hotel", "AG1", "Payment receipt", "")},
+			"Hotel Cathedrale 05-23 13:00; Hotel Lutetia 05-21 13:00"},
+		{"another table cancelled by its title", []string{table(it, "", "Sostanza", "2027-06-02T20:30"), bare(off, "restaurant", "", "Cancelled: Dinner at Mario", "2027-06-02T19:00")},
+			"Cancelled: Dinner at Mario 06-02 17:00; Dinner at Sostanza 06-02 18:30"},
+		{"an open ticket, twice", []string{table(it, "", "Canoe", ""), table(it, "", "Canoe", "")}, "Dinner at Canoe"},
 		{"a rental made shorter, with no code", []string{rental("2027-05-21", "2027-05-25"), rental("2027-05-22", "2027-05-25")}, "Hertz 05-21 22:00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,10 +166,10 @@ func TestIngestBooking_AnotherBookingDoesNotTakeTheFirstsPlace(t *testing.T) {
 				pasteBooking(t, env, user, tripID, m)
 			}
 			var got, items string
-			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(title||' '||to_char(start_time AT TIME ZONE 'UTC','MM-DD HH24:MI'), '; ' ORDER BY title, start_time) FROM bookings WHERE trip_id = $1`, tripID).Scan(&got); err != nil {
+			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(title||coalesce(' '||to_char(start_time AT TIME ZONE 'UTC','MM-DD HH24:MI'),''), '; ' ORDER BY title, start_time) FROM bookings WHERE trip_id = $1`, tripID).Scan(&got); err != nil {
 				t.Fatal(err)
 			}
-			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(title||' '||to_char(start_time AT TIME ZONE 'UTC','MM-DD HH24:MI'), '; ' ORDER BY title, start_time) FROM itinerary_items WHERE trip_id = $1`, tripID).Scan(&items); err != nil {
+			if err := env.Pool.QueryRow(context.Background(), `SELECT string_agg(title||coalesce(' '||to_char(start_time AT TIME ZONE 'UTC','MM-DD HH24:MI'),''), '; ' ORDER BY title, start_time) FROM itinerary_items WHERE trip_id = $1`, tripID).Scan(&items); err != nil {
 				t.Fatal(err)
 			}
 			if got != tc.want {
@@ -148,5 +185,12 @@ func TestIngestBooking_AnotherBookingDoesNotTakeTheFirstsPlace(t *testing.T) {
 	b := pasteBooking(t, env, user, tripID, otherMail(notice, "train", "BHK", "SBB", "Platform", "2027-05-30T13:18", "", `{"train_number":"IR 2325","platform":"5"}`)).Booking
 	if !strings.Contains(b.DetailsJson, `"seat": "61"`) && !strings.Contains(b.DetailsJson, `"seat":"61"`) {
 		t.Errorf("a platform took the seat away: %s", b.DetailsJson)
+	}
+	if _, err := env.Pool.Exec(context.Background(), `UPDATE bookings SET title = 'Our train', edited_by_person = TRUE WHERE id = $1`, b.Id); err != nil {
+		t.Fatal(err)
+	}
+	b = pasteBooking(t, env, user, tripID, strings.Replace(ride(off, "BHK", "EC 321", "Arth-Goldau", "Milano Centrale", "2027-05-30T13:57"), "Train ", "Cancelled: Train ", 1)).Booking
+	if b.Title != "Part cancelled: Our train" {
+		t.Errorf("with one train of it cancelled, a journey the traveler named is called %q", b.Title)
 	}
 }

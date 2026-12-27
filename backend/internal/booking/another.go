@@ -20,6 +20,10 @@ const (
 	// otherTitle is where only titles say that they differ: that of a reminder
 	// may be its subject.
 	otherTitle
+	// someAlike is where the names have words in common and each its own, as
+	// "Trattoria Mario" and "Trattoria Sostanza" do.
+	someAlike
+	// unclear is where nothing can be compared.
 	unclear
 	// partOf is one ride of a journey that is booked as a whole, wholeOf the
 	// journey where one ride is booked.
@@ -28,6 +32,8 @@ const (
 	// otherRide goes the same way under another number.
 	otherRide
 	sameThingNamed
+	// oneOfSeveral is for news that does not say which booking it is about.
+	oneOfSeveral
 )
 
 var rides = map[string]bool{"train": true, "bus": true, "ferry": true}
@@ -77,11 +83,26 @@ var sayNothing = func() map[string]bool {
 	return all
 }()
 
-func compareNames(a, b string) likeness {
+// ofStations are the words that stations, ports and airports have in common.
+var ofStations = func() map[string]bool {
+	all := map[string]bool{}
+	for _, w := range strings.Fields(`station stazione estacion gare bahnhof hauptbahnhof hbf hb bf centrale central centraal port porto puerto terminal airport aeroporto aeropuerto aeroport flughafen international intl`) {
+		all[w] = true
+	}
+	return all
+}()
+
+func compareNames(a, b string) likeness { return compareWords(a, b, nil) }
+
+// compareStations is compareNames for the places that a ride or a rental starts
+// and ends at.
+func compareStations(a, b string) likeness { return compareWords(a, b, ofStations) }
+
+func compareWords(a, b string, alsoNothing map[string]bool) likeness {
 	words := func(s string) map[string]bool {
 		all := placeWords(s)
 		for w := range all {
-			if sayNothing[w] {
+			if sayNothing[w] || alsoNothing[w] {
 				delete(all, w)
 			}
 		}
@@ -105,11 +126,15 @@ func (p ParsedBooking) relationTo(b dbgen.Booking) relation {
 	}
 	name, booked := nameOf(p.Type, p.Details), nameOf(b.Type, b.DetailsJson)
 	title, bookedTitle := withoutMark(p.Title), withoutMark(withoutCode(b.Title, b.ConfirmationCode.String))
-	switch compareNames(name, booked) {
+	compare := compareNames
+	if p.Type == "car_rental" {
+		compare = compareStations
+	}
+	switch compare(name, booked) {
 	case alikeNames:
 		return sameThingNamed
 	case partly:
-		return unclear
+		return someAlike
 	case unlike:
 		if p.Type == "car_rental" {
 			return otherTitle // "LAX" is Los Angeles Airport.
@@ -126,9 +151,15 @@ func (p ParsedBooking) relationTo(b dbgen.Booking) relation {
 	} else if like == unlike {
 		like = unknownName
 	}
+	return byTitle(like)
+}
+
+func byTitle(like likeness) relation {
 	switch like {
 	case alikeNames:
 		return sameThingNamed
+	case partly:
+		return someAlike
 	case unlike:
 		return otherTitle
 	}
@@ -177,17 +208,20 @@ func (p ParsedBooking) rideTo(b dbgen.Booking) relation {
 	}
 	from, to := ends(p.Details, p.DepartureLocation, p.ArrivalLocation)
 	bookedFrom, bookedTo := ends(b.DetailsJson, b.DepartureLocation.String, b.ArrivalLocation.String)
-	leaves, arrives := compareNames(from, bookedFrom), compareNames(to, bookedTo)
-	back, on := compareNames(from, bookedTo), compareNames(to, bookedFrom)
-	elsewhere := leaves == unlike || arrives == unlike
-	if elsewhere && (back == alikeNames || on == alikeNames) {
-		// The way back, or on from there.
+	leaves, arrives := compareStations(from, bookedFrom), compareStations(to, bookedTo)
+	if (compareStations(from, bookedTo) == alikeNames && leaves != alikeNames) || (compareStations(to, bookedFrom) == alikeNames && arrives != alikeNames) {
+		// The way back, on from there, or to there.
 		return anotherThing
 	}
+	elsewhere := leaves == unlike || arrives == unlike
+	oneEnd := leaves == alikeNames || arrives == alikeNames
 	numbers, booked := rideNumbers(p.Details), rideNumbers(b.DetailsJson)
 	numbered := len(numbers) > 0 && len(booked) > 0
 	news := p.MailKind != mailItinerary
 	start, end := bookingTimestamptz(p.StartTime, p.Timezone), bookingTimestamptz(p.EndTime, cmp.Or(p.EndTimezone, p.Timezone))
+	timed := start.Valid && b.StartTime.Valid
+	inside := timed && end.Valid && b.EndTime.Valid && !start.Time.Before(b.StartTime.Time) && !end.Time.After(b.EndTime.Time) &&
+		end.Time.Sub(start.Time) < b.EndTime.Time.Sub(b.StartTime.Time)
 	switch some, all := lists(booked, numbers), lists(numbers, booked); {
 	case numbered && (some || all) && !elsewhere && leaves >= partly && arrives >= partly:
 		// All of the journey, under the number of one of its trains.
@@ -196,39 +230,44 @@ func (p ParsedBooking) rideTo(b dbgen.Booking) relation {
 		switch {
 		case !elsewhere:
 			return sameThingNamed
-		case start.Valid && end.Valid && b.EndTime.Valid && start.Time.Equal(b.StartTime.Time) && end.Time.Before(b.EndTime.Time):
+		case inside && start.Time.Equal(b.StartTime.Time):
 			// A ticket may give the number of its first train alone.
 			return partOf
 		case ofOneTrain(numbers):
 			return sameThingNamed
 		case news:
-			return unclear
+			return someAlike
 		}
 		return anotherThing
 	case numbered && some:
 		return partOf
 	case numbered && all:
 		return wholeOf
-	case !elsewhere && numbered && (leaves >= partly || arrives >= partly):
+	case numbered && !elsewhere && oneEnd:
 		return otherRide
-	case !elsewhere && numbered:
-		return anotherThing
-	case !elsewhere && leaves >= partly && arrives >= partly:
-		return sameThingNamed
-	case !elsewhere:
-		return unclear
-	case news && arrives >= partly && start.Valid && b.StartTime.Valid && start.Time.After(b.StartTime.Time) &&
-		(!b.EndTime.Valid || start.Time.Before(b.EndTime.Time)):
+	case numbered && news && arrives == alikeNames && timed && start.Time.After(b.StartTime.Time) && (!b.EndTime.Valid || start.Time.Before(b.EndTime.Time)):
 		return partOf
+	case numbered:
+		return anotherThing
+	case elsewhere && news && inside:
+		return partOf
+	case elsewhere && news && oneEnd:
+		// A port or a station that this mail calls something else.
+		return someAlike
+	case elsewhere:
+		return anotherThing
+	case oneEnd:
+		return sameThingNamed
+	case leaves == partly || arrives == partly:
+		return someAlike
 	}
-	return anotherThing
+	return byTitle(compareStations(withoutMark(p.Title), withoutMark(withoutCode(b.Title, b.ConfirmationCode.String))))
 }
 
 // about picks, of the bookings of its type that a mail may be about, the one it
 // is: the surest, then the nearest in time. coded says that they have its
-// confirmation code. Without one a confirmation for another day is another
-// booking, unless it is the very mail that a booking has, or an older one. ok is
-// false where it is none of them, or news with no date that fits several.
+// confirmation code. ok is false where it is none of them, or a cancellation
+// that does not say which of several.
 func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Booking, rel relation, ok bool) {
 	var nearest time.Duration
 	tied := false
@@ -238,15 +277,9 @@ func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Book
 		both := timed && c.StartTime.Valid
 		apart := start.Sub(c.StartTime.Time).Abs()
 		r := q.relationTo(c)
-		switch {
-		case r <= otherTitle && isStay(c), r == anotherThing, r == partOf, r == wholeOf:
-		case both && hasTime(q.StartTime) && apart == 0:
-			// Nobody is in two places at once, but two hotels may both say 15:00.
+		if (r >= someAlike && p.isOf(c)) || (both && hasTime(q.StartTime) && apart == 0 && q.sameByTheMinute(c, r, coded)) {
 			r = sameThingNamed
-		}
-		if r >= unclear && p.isOf(c) {
-			r = sameThingNamed
-		} else if !q.fits(c, r, both, coded, len(bookings) == 1) {
+		} else if !q.fits(c, r, both, coded) {
 			continue
 		}
 		switch {
@@ -260,37 +293,59 @@ func (p ParsedBooking) about(bookings []dbgen.Booking, coded bool) (b dbgen.Book
 			tied = true
 		}
 	}
-	if tied && p.MailKind != mailItinerary {
+	switch {
+	case !tied || p.MailKind == mailItinerary:
+		return b, rel, ok
+	case p.MailKind == mailCancellation:
+		// Shown as one of its own, or nobody would learn of it.
 		return dbgen.Booking{}, anotherThing, false
 	}
-	return b, rel, ok
+	return b, oneOfSeveral, true
+}
+
+// sameByTheMinute reports whether a mail is about a booking that starts in the
+// same minute, whatever the two are called: nobody is in two places at once. But
+// two hotels may both say 15:00, and one of two tables may be cancelled.
+func (p ParsedBooking) sameByTheMinute(b dbgen.Booking, r relation, coded bool) bool {
+	switch {
+	case r == partOf, r == wholeOf:
+		return false
+	case isStay(b):
+		end, ok := parseBookingTime(p.EndTime, cmp.Or(p.EndTimezone, p.Timezone))
+		return r >= unclear || (r == someAlike && coded && ok && b.EndTime.Valid && end.Equal(b.EndTime.Time))
+	case r <= otherTitle && p.MailKind == mailCancellation && !rides[p.Type]:
+		return false
+	}
+	return coded || r != anotherThing
 }
 
 // fits reports whether a mail can be about a booking it has relation r to, by
-// when both are.
-func (p ParsedBooking) fits(b dbgen.Booking, r relation, dated, coded, only bool) bool {
+// when both are. A confirmation for another day is of another booking.
+func (p ParsedBooking) fits(b dbgen.Booking, r relation, dated, coded bool) bool {
 	start, _ := parseBookingTime(p.StartTime, p.Timezone)
-	sameDay := !dated || civilDate(inZone(start, b)) == civilDate(inZone(b.StartTime.Time, b))
+	near := !dated || civilDate(inZone(start, b)) == civilDate(inZone(b.StartTime.Time, b)) || p.overlaps(b)
 	confirms := p.MailKind == mailItinerary
-	anew := confirms && !sameDay && !p.overlaps(b) && !p.olderThan(b)
 	switch r {
 	case anotherThing:
 		return false
-	case otherTitle:
-		return !confirms && sameDay && (dated || (coded && only))
+	case otherTitle, someAlike:
+		if !dated {
+			return !confirms && coded
+		}
+		return !confirms && near && (coded || r == someAlike || p.MailKind == mailNotice)
 	case partOf:
-		return coded || !confirms
+		return !confirms || (coded && near)
 	case wholeOf:
-		return sameDay && (coded || !confirms)
+		return near && (coded || !confirms)
 	case otherRide:
-		return !anew && (coded || !confirms || p.olderThan(b))
+		return !confirms || (coded && (near || p.issuedBefore(b)))
 	}
-	if coded {
-		// Two confirmations of one day for two dates are two bookings.
-		issued := p.issuedAt()
-		return !anew || !issued.Valid || !b.MailIssuedAt.Valid || !issued.Time.Equal(b.MailIssuedAt.Time)
+	if !confirms || near {
+		return true
 	}
-	return !anew
+	// Two confirmations of one day for two dates are two bookings.
+	issued := p.issuedAt()
+	return coded && (!issued.Valid || !b.MailIssuedAt.Valid || civilDate(issued.Time.UTC()) != civilDate(b.MailIssuedAt.Time.UTC()))
 }
 
 // isOf reports whether a booking was made or changed by this very mail.
@@ -310,9 +365,12 @@ func (p ParsedBooking) overlaps(b dbgen.Booking) bool {
 	if _, ok := LoadZone(zone); !ok {
 		zone = p.Timezone
 	}
-	start, ok1 := parseBookingTime(p.StartTime, p.Timezone)
-	end, ok2 := parseBookingTime(p.EndTime, zone)
-	return ok1 && ok2 && b.StartTime.Valid && b.EndTime.Valid && start.Before(b.EndTime.Time) && end.After(b.StartTime.Time)
+	start, ok := parseBookingTime(p.StartTime, p.Timezone)
+	end, ends := parseBookingTime(p.EndTime, zone)
+	if !ends {
+		end = start.Add(time.Minute)
+	}
+	return ok && b.StartTime.Valid && b.EndTime.Valid && start.Before(b.EndTime.Time) && end.After(b.StartTime.Time)
 }
 
 // freeKey is a key for a further booking under a code. A booking keeps its own
