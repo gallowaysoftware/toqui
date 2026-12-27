@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -202,14 +203,19 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 				tripThemes = themes
 			}
 		}
-		// Load existing itinerary items for AI context
-		if items, err := h.tripSvc.GetItinerary(ctx, tripID); err == nil {
-			existingItinerary = items
+		// Without them the chat would say that nothing is planned or booked.
+		unread := func(what string, err error) error {
+			slog.ErrorContext(ctx, "chat cannot read the trip", "what", what, "trip_id", tripID, "error", err)
+			return connect.NewError(connect.CodeUnavailable, errors.New("the trip could not be read, please try again"))
 		}
-		// Load existing bookings for AI context
+		items, err := h.tripSvc.GetItinerary(ctx, tripID)
+		if err != nil {
+			return unread("plan", err)
+		}
+		existingItinerary = items
 		if h.queries != nil {
-			if bk, err := booking.ForMember(ctx, h.queries, userID, tripID); err == nil {
-				existingBookings = bk
+			if existingBookings, err = booking.ForMember(ctx, h.queries, userID, tripID); err != nil {
+				return unread("bookings", err)
 			}
 		}
 		// Load collaborator count for AI context
@@ -1007,11 +1013,70 @@ func bookingPrice(b dbgen.Booking) string {
 	if !b.PriceCents.Valid || b.PriceCents.Int64 <= 0 {
 		return ""
 	}
-	currency := strings.ToUpper(sanitizeForPrompt(b.Currency.String, 3))
+	return amountOf(b.PriceCents.Int64, b.Currency.String)
+}
+
+func amountOf(cents int64, currency string) string {
+	currency = strings.ToUpper(sanitizeForPrompt(currency, 3))
 	if booking.UnitsOf(currency) == 1 {
-		return fmt.Sprintf("%d %s", b.PriceCents.Int64, currency)
+		return fmt.Sprintf("%d %s", cents, currency)
 	}
-	return strings.TrimSpace(fmt.Sprintf("%d.%02d %s", b.PriceCents.Int64/100, b.PriceCents.Int64%100, currency))
+	return strings.TrimSpace(fmt.Sprintf("%d.%02d %s", cents/100, cents%100, currency))
+}
+
+// bookingCosts says what the bookings cost together, by currency and type: a
+// model that adds the prices up itself gets the sum wrong.
+func bookingCosts(bookings []dbgen.Booking, reader uuid.UUID) string {
+	costs := booking.CostsOf(bookings)
+	if len(costs) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, c := range costs {
+		byType, dearest := map[string][]dbgen.Booking{}, dbgen.Booking{}
+		for _, b := range bookings {
+			if cmp.Or(b.Currency.String, "USD") != c.Currency {
+				continue
+			}
+			byType[b.Type] = append(byType[b.Type], b)
+			if !booking.Cancelled(b) && b.PriceCents.Int64 > dearest.PriceCents.Int64 {
+				dearest = b
+			}
+		}
+		var types []string
+		for _, t := range slices.Sorted(maps.Keys(byType)) {
+			if of := booking.CostsOf(byType[t]); len(of) > 0 {
+				types = append(types, fmt.Sprintf("%s %s", strings.ReplaceAll(sanitizeForPrompt(t, 50), "_", " "), amountOf(of[0].TotalCents, c.Currency)))
+			}
+		}
+		part := amountOf(c.TotalCents, c.Currency)
+		if len(types) > 1 {
+			part += " (" + strings.Join(types, ", ") + ")"
+		}
+		if c.BookingCount > 1 {
+			part += fmt.Sprintf(", the most expensive of them %s, %s", sanitizeForPrompt(dearest.Title, 150), amountOf(dearest.PriceCents.Int64, c.Currency))
+		}
+		parts = append(parts, part)
+	}
+	out := "All bookings added up: " + strings.Join(parts, "; ") + "."
+	own := slices.DeleteFunc(slices.Clone(bookings), func(b dbgen.Booking) bool { return ofOther(b, reader) == 1 })
+	if len(own) < len(bookings) {
+		var mine []string
+		for _, c := range booking.CostsOf(own) {
+			mine = append(mine, amountOf(c.TotalCents, c.Currency))
+		}
+		out += " Of that, booked by the traveler you are talking to: " + cmp.Or(strings.Join(mine, "; "), "nothing with a price") + "."
+	}
+	unpriced := 0
+	for _, b := range bookings {
+		if !booking.Cancelled(b) && bookingPrice(b) == "" {
+			unpriced++
+		}
+	}
+	if unpriced > 0 {
+		out += fmt.Sprintf(" %d more have no price here.", unpriced)
+	}
+	return out + " Cancelled ones are not in it. When asked what was spent, give these sums as they are; do not add up prices yourself, and do not turn one currency into another unless asked."
 }
 
 // bookingTrips lists the trips of a transfer that has more than one.
@@ -1316,6 +1381,9 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 			}
 			sb.WriteString(bookingMails(b, mailRoom))
 			sb.WriteString("\n")
+		}
+		if costs := bookingCosts(bookings, reader); costs != "" {
+			fmt.Fprintf(&sb, "  %s\n", costs)
 		}
 	}
 

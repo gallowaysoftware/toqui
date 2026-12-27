@@ -118,7 +118,8 @@ func AnalyzeCoverage(trip dbgen.Trip, bookings []dbgen.Booking, itineraryItemCou
 }
 
 // hasReturnFlight reports whether the flights bring the traveler back: a
-// second flight booking, or one booking whose legs go out and come home.
+// second flight booking, one booking whose legs go out and come home, or one that
+// is the way home.
 func hasReturnFlight(bookings []dbgen.Booking) bool {
 	flights := 0
 	for _, b := range bookings {
@@ -126,7 +127,7 @@ func hasReturnFlight(bookings []dbgen.Booking) bool {
 			continue
 		}
 		flights++
-		if flights == 2 || IsRoundTrip(b) {
+		if flights == 2 || IsRoundTrip(b) || isWayHome(b, bookings) {
 			return true
 		}
 	}
