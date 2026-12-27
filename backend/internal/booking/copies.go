@@ -156,6 +156,8 @@ type bookingChange struct {
 	was     *dbgen.Booking
 	// imported is set for a booking just made from a mail.
 	imported bool
+	// byPerson is set for a person's own edit of it.
+	byPerson bool
 	// moved and replaced are planBefore's, of a mail merged into it.
 	moved    []int
 	replaced bool
@@ -212,11 +214,11 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 	if was, had := before[c.booking]; there && had && says(was, now) {
 		// A person's edit, or a code given to one, may tell two apart, and so may
 		// a cancellation where no code says that they are one ticket.
-		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || now.Type != "flight" || sameCancelled(was, now))
+		byMail := !c.byPerson && !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || now.Type != "flight" || sameCancelled(was, now))
 		if of, isCopy := copies[now.ID]; isCopy {
 			shown := byID[of.shown]
 			switch {
-			case byMail && !of.outdated && !shown.EditedByPerson && sameReservation(was, shown) &&
+			case byMail && !of.outdated && !shown.EditedByPerson && len(shown.EditedFields) == 0 && sameReservation(was, shown) &&
 				(!now.MailIssuedAt.Valid || !shown.MailIssuedAt.Valid || !now.MailIssuedAt.Time.Before(shown.MailIssuedAt.Time)):
 				for _, b := range group(shown.ID) {
 					copies[b.ID] = copyOf{now.ID, true}
@@ -377,7 +379,7 @@ func settleItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, shown dbg
 // oncePerReservation leaves of each reservation one booking for a reader:
 // their own, which has their mail and their seat and which they can change,
 // unless it is outdated, or else the one shown. A price only another copy
-// of it has is given to it.
+// of it has is given to it, unless the person took it off.
 func oncePerReservation(bookings []dbgen.Booking, readerID uuid.UUID) []dbgen.Booking {
 	of := func(b dbgen.Booking) uuid.UUID {
 		if b.SameAs.Valid {
@@ -398,7 +400,7 @@ func oncePerReservation(bookings []dbgen.Booking, readerID uuid.UUID) []dbgen.Bo
 		}
 	}
 	for _, b := range bookings {
-		if p := pick[of(b)]; !p.PriceCents.Valid && b.PriceCents.Valid {
+		if p := pick[of(b)]; !p.PriceCents.Valid && b.PriceCents.Valid && !slices.Contains(p.EditedFields, "price") {
 			p.PriceCents, p.Currency = b.PriceCents, b.Currency
 			pick[of(b)] = p
 		}

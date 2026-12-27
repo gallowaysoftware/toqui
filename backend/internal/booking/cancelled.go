@@ -240,6 +240,19 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 	return title, flights
 }
 
+// reinstates reports whether a confirmation merged into b, which was cancelled,
+// says that it is on again: one issued since, or for another time. Any other
+// title goes with the merge; one a person wrote stays, and only loses the mark.
+func (p ParsedBooking) reinstates(was, b dbgen.Booking) bool {
+	if b.Type == "flight" || p.MailKind != mailItinerary || b.EditedByPerson || !slices.Contains(b.EditedFields, "title") ||
+		!Cancelled(b) || Cancelled(dbgen.Booking{Title: p.Title}) {
+		return false
+	}
+	from, _, dated := p.issued()
+	later := dated && was.MailIssuedAt.Valid && from.After(was.MailIssuedAt.Time)
+	return later || !was.StartTime.Time.Equal(b.StartTime.Time)
+}
+
 // cancelsUnnamed is flights with those a mail cancels of a booking whose own
 // are still to come.
 func (p ParsedBooking) cancelsUnnamed(flights []cancelledFlight, issued time.Time) []cancelledFlight {
@@ -369,6 +382,9 @@ func (s *Service) cancel(ctx context.Context, userID uuid.UUID, parsed *ParsedBo
 		b := *result.Booking
 		coded := result.previous != nil && codeOf(*result.previous) == "" && codeOf(b) != ""
 		title, flights := parsed.cancellations(b, coded)
+		if result.previous != nil && parsed.reinstates(*result.previous, b) {
+			title = withoutMark(b.Title)
+		}
 		if title == b.Title && slices.EqualFunc(flights, cancelledFlights(b), cancelledFlight.equal) {
 			return nil
 		}

@@ -8,7 +8,12 @@ import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { Notice } from "@/components/ui/Notice";
 import { Text } from "@/components/ui/Text";
-import { splitLocal, timeLabels, type ShownBooking } from "@/lib/bookingFacts";
+import {
+  addressOf,
+  splitLocal,
+  timeLabels,
+  type ShownBooking,
+} from "@/lib/bookingFacts";
 import { space } from "@/lib/design";
 import { useUpdateBooking } from "@/lib/hooks/useBookings";
 import { parsePrice, priceText } from "@/lib/money";
@@ -35,7 +40,7 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
     return {
       title: booking.title,
       code: booking.confirmationCode,
-      address: booking.address ?? "",
+      address: addressOf(booking),
       price: priceText(booking.priceCents ?? 0n, booking.currency ?? ""),
       currency: booking.currency ?? "",
       startDate: start.date,
@@ -83,9 +88,8 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
               ? t("bookings.edit.badPrice")
               : null;
 
-  const timesEdited =
-    start !== localOf(was.startDate, was.startTime) ||
-    end !== localOf(was.endDate, was.endTime);
+  const startEdited = start !== localOf(was.startDate, was.startTime);
+  const endEdited = end !== localOf(was.endDate, was.endTime);
 
   const save = () => {
     if (problem || update.isPending) return;
@@ -100,8 +104,8 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
       address: changed("address"),
       priceCents: priceEdited ? (price ?? 0n) : 0n,
       currency: priceEdited && now.price.trim() ? currency : "",
-      localStart: timesEdited ? start : "",
-      localEnd: timesEdited ? end : "",
+      localStart: startEdited ? start : "",
+      localEnd: endEdited ? end : "",
       clear: [
         emptied("code") && "confirmation_code",
         emptied("address") && "address",
@@ -123,7 +127,7 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
           setFailed(
             code === Code.NotFound
               ? t("bookings.edit.gone")
-              : code === Code.InvalidArgument && timesEdited
+              : code === Code.InvalidArgument && (startEdited || endEdited)
                 ? t("bookings.edit.endsFirst")
                 : t("bookings.edit.failed"),
           );
@@ -177,6 +181,19 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
               />
             </View>
           </View>
+          {/* A phone's date picker cannot be emptied, nor can Safari's. */}
+          {now.endDate ? (
+            <Button
+              variant="outline"
+              label={t("bookings.edit.removeEnd")}
+              onPress={() => {
+                setFailed(null);
+                setNow((current) => ({ ...current, endDate: "", endTime: "" }));
+              }}
+              style={styles.start}
+              testID="edit-remove-end"
+            />
+          ) : null}
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             {booking.closedToMails
               ? t("bookings.localTimes")
@@ -185,7 +202,11 @@ export function BookingEditForm({ tripId, booking, onDone }: Props) {
         </>
       ) : (
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          {t("bookings.edit.timesFromMail")}
+          {t(
+            booking.closedToMails
+              ? "bookings.edit.timesClosed"
+              : "bookings.edit.timesFromMail",
+          )}
         </Text>
       )}
       <Field
@@ -260,6 +281,7 @@ const styles = StyleSheet.create({
   form: { gap: space.lg },
   pair: { flexDirection: "row", flexWrap: "wrap", gap: space.md },
   half: { flexGrow: 1, flexBasis: 140, minWidth: 0 },
+  start: { alignSelf: "flex-start" },
   hint: { fontSize: 13, lineHeight: 18 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
 });

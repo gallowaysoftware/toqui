@@ -427,14 +427,16 @@ func (q *Queries) DeleteLeaverBookingItems(ctx context.Context, arg DeleteLeaver
 
 const describeBookingItems = `-- name: DescribeBookingItems :exec
 UPDATE itinerary_items SET description = $1::text
-WHERE booking_id = $2 AND trip_id = $3 AND description = ANY ($4::text[])
+WHERE booking_id = $2 AND trip_id = $3 AND (COALESCE(description, '') = $4::text
+    -- As made for the code or company it had before a mail changed that.
+    OR description ~ '^Booking[^(\n]*\(confirmation: [^()\n]*\)$')
 `
 
 type DescribeBookingItemsParams struct {
 	Description pgtype.Text `json:"description"`
 	BookingID   pgtype.UUID `json:"booking_id"`
 	TripID      uuid.UUID   `json:"trip_id"`
-	Was         []string    `json:"was"`
+	Was         string      `json:"was"`
 }
 
 // For a code or a company the person corrected; a description they wrote stays.

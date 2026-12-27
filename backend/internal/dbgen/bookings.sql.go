@@ -245,7 +245,8 @@ UPDATE bookings SET
   num_guests   = COALESCE(num_guests, $2),
   currency     = CASE WHEN price_cents IS NULL AND NOT 'price' = ANY (edited_fields) AND $3::bigint > 0 THEN COALESCE(NULLIF($4, ''), currency) ELSE currency END,
   price_cents  = CASE WHEN 'price' = ANY (edited_fields) THEN price_cents ELSE COALESCE(price_cents, NULLIF($3::bigint, 0)) END,
-  details_json = $5::jsonb || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
+  details_json = CASE WHEN 'address' = ANY (edited_fields) THEN $5::jsonb - 'address' ELSE $5::jsonb END
+                 || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
   updated_at   = NOW()
 WHERE id = $6 AND user_id = $7 AND trip_id = $8
 RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
@@ -1001,6 +1002,55 @@ func (q *Queries) ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype
 	return items, nil
 }
 
+const lockBooking = `-- name: LockBooking :one
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings WHERE id = $1 AND user_id = $2 FOR UPDATE
+`
+
+type LockBookingParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// A mail is merged without the lock on the trip, so a person's edit takes the
+// booking's own: the merge comes before it, or finds updated_at moved.
+func (q *Queries) LockBooking(ctx context.Context, arg LockBookingParams) (Booking, error) {
+	row := q.db.QueryRow(ctx, lockBooking, arg.ID, arg.UserID)
+	var i Booking
+	err := row.Scan(
+		&i.ID,
+		&i.TripID,
+		&i.UserID,
+		&i.Type,
+		&i.ConfirmationCode,
+		&i.Provider,
+		&i.Title,
+		&i.StartTime,
+		&i.EndTime,
+		&i.Location,
+		&i.Address,
+		&i.DetailsJson,
+		&i.RawSource,
+		&i.Source,
+		&i.CreatedAt,
+		&i.DepartureLocation,
+		&i.ArrivalLocation,
+		&i.NumGuests,
+		&i.PriceCents,
+		&i.Currency,
+		&i.Timezone,
+		&i.UpdatedAt,
+		&i.ApartKey,
+		&i.EditedByPerson,
+		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
+		&i.CancelledFlights,
+		&i.ZoneGuessed,
+		&i.EditedFields,
+	)
+	return i, err
+}
+
 const mergeBooking = `-- name: MergeBooking :one
 UPDATE bookings SET
   confirmation_code = CASE WHEN 'confirmation_code' = ANY (edited_fields) THEN confirmation_code ELSE COALESCE(NULLIF($1, ''), confirmation_code) END,
@@ -1016,7 +1066,10 @@ UPDATE bookings SET
   currency          = CASE WHEN 'price' = ANY (edited_fields) THEN currency ELSE COALESCE(NULLIF($12, ''), currency) END,
   timezone          = COALESCE(NULLIF($13, ''), timezone),
   zone_guessed      = CASE WHEN $13 = '' THEN zone_guessed ELSE $14 END,
-  details_json      = COALESCE($15, details_json),
+  -- An address a person gave or emptied is the column's alone.
+  details_json      = CASE WHEN 'address' = ANY (edited_fields) AND jsonb_typeof(COALESCE($15::jsonb, details_json)) = 'object'
+                           THEN COALESCE($15::jsonb, details_json) - 'address'
+                           ELSE COALESCE($15::jsonb, details_json) END,
   raw_source        = COALESCE(NULLIF($16, ''), raw_source),
   apart_key         = CASE WHEN 'confirmation_code' = ANY (edited_fields) OR COALESCE(confirmation_code, '') = COALESCE(NULLIF($1, ''), confirmation_code, '') THEN apart_key ELSE $17 END,
   mail_issued_at    = GREATEST(mail_issued_at, $18),
@@ -1326,22 +1379,23 @@ UPDATE bookings SET
   title = COALESCE(NULLIF($1, ''), title),
   type = COALESCE(NULLIF($2, ''), type),
   confirmation_code = CASE WHEN 'confirmation_code' = ANY ($3::text[]) THEN NULL ELSE COALESCE(NULLIF($4, ''), confirmation_code) END,
-  provider = COALESCE(NULLIF($5, ''), provider),
-  start_time = COALESCE($6, start_time),
-  end_time = CASE WHEN 'end_time' = ANY ($3::text[]) THEN NULL ELSE COALESCE($7, end_time) END,
-  address = CASE WHEN 'address' = ANY ($3::text[]) THEN NULL ELSE COALESCE(NULLIF($8, ''), address) END,
-  departure_location = COALESCE(NULLIF($9, ''), departure_location),
-  arrival_location = COALESCE(NULLIF($10, ''), arrival_location),
-  num_guests = COALESCE($11, num_guests),
-  price_cents = CASE WHEN 'price' = ANY ($3::text[]) THEN NULL ELSE COALESCE($12, price_cents) END,
-  currency = COALESCE(NULLIF($13, ''), currency),
-  timezone = COALESCE(NULLIF($14, ''), timezone),
-  zone_guessed = zone_guessed AND COALESCE(NULLIF($14, ''), timezone) = timezone,
-  details_json = COALESCE($15::jsonb, details_json),
-  edited_fields = ARRAY(SELECT DISTINCT unnest(edited_fields || $16::text[]) ORDER BY 1),
-  edited_by_person = edited_by_person OR $17::boolean,
+  apart_key = COALESCE($5, apart_key),
+  provider = COALESCE(NULLIF($6, ''), provider),
+  start_time = COALESCE($7, start_time),
+  end_time = CASE WHEN 'end_time' = ANY ($3::text[]) THEN NULL ELSE COALESCE($8, end_time) END,
+  address = CASE WHEN 'address' = ANY ($3::text[]) THEN NULL ELSE COALESCE(NULLIF($9, ''), address) END,
+  departure_location = COALESCE(NULLIF($10, ''), departure_location),
+  arrival_location = COALESCE(NULLIF($11, ''), arrival_location),
+  num_guests = COALESCE($12, num_guests),
+  price_cents = CASE WHEN 'price' = ANY ($3::text[]) THEN NULL ELSE COALESCE($13, price_cents) END,
+  currency = COALESCE(NULLIF($14, ''), currency),
+  timezone = COALESCE(NULLIF($15, ''), timezone),
+  zone_guessed = zone_guessed AND COALESCE(NULLIF($15, ''), timezone) = timezone,
+  details_json = COALESCE($16::jsonb, details_json),
+  edited_fields = ARRAY(SELECT DISTINCT unnest(edited_fields || $17::text[]) ORDER BY 1),
+  edited_by_person = edited_by_person OR $18::boolean,
   updated_at = NOW()
-WHERE id = $18 AND user_id = $19
+WHERE id = $19 AND user_id = $20
 RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
@@ -1350,6 +1404,7 @@ type UpdateBookingParams struct {
 	Type              interface{}        `json:"type"`
 	Cleared           []string           `json:"cleared"`
 	ConfirmationCode  interface{}        `json:"confirmation_code"`
+	ApartKey          pgtype.Text        `json:"apart_key"`
 	Provider          interface{}        `json:"provider"`
 	StartTime         pgtype.Timestamptz `json:"start_time"`
 	EndTime           pgtype.Timestamptz `json:"end_time"`
@@ -1369,13 +1424,14 @@ type UpdateBookingParams struct {
 
 // Only for a person's own edit. cleared are the fields they emptied, edited
 // those that later mails leave alone from now on, and closes is set where
-// those mails are to change nothing at all.
+// those mails are to change nothing at all. apart_key goes with a new code.
 func (q *Queries) UpdateBooking(ctx context.Context, arg UpdateBookingParams) (Booking, error) {
 	row := q.db.QueryRow(ctx, updateBooking,
 		arg.Title,
 		arg.Type,
 		arg.Cleared,
 		arg.ConfirmationCode,
+		arg.ApartKey,
 		arg.Provider,
 		arg.StartTime,
 		arg.EndTime,

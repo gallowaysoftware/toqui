@@ -73,6 +73,8 @@ describe("BookingList", () => {
       "ferryFerry · Sun, Mar 21 · 07:45",
     ]);
     expect(screen.queryByRole("link")).toBeNull();
+    // Read out as unavailable otherwise.
+    expect(document.querySelector("[aria-disabled]")).toBeNull();
   });
 
   it("lists bookings in the order they happen, undated ones last, with kind, day and code", () => {

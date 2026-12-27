@@ -71,14 +71,30 @@ describe("BookingEditForm", () => {
     expect(sent()).toEqual({ title: "Snorkelling" });
   });
 
-  it("sends both times when either was changed", () => {
+  it("sends only the time that was changed, as a mail may have moved the other", () => {
     open();
     type("edit-start-time", "10:30");
     save();
-    expect(sent()).toEqual({
-      localStart: "2027-03-14T10:30",
-      localEnd: "2027-03-14T12:00",
+    expect(sent()).toEqual({ localStart: "2027-03-14T10:30" });
+  });
+
+  it("removes the end", () => {
+    open();
+    fireEvent.click(screen.getByTestId("edit-remove-end"));
+    save();
+    expect(sent()).toEqual({ clear: ["end_time"] });
+  });
+
+  it("empties an address that only the details have", () => {
+    open({
+      type: BookingType.HOTEL,
+      address: "",
+      bookingDetails: { case: "hotelDetails", value: { address: "Calle 5" } },
     });
+    expect(screen.getByTestId("edit-address")).toHaveValue("Calle 5");
+    type("edit-address", "");
+    save();
+    expect(sent()).toEqual({ clear: ["address"] });
   });
 
   it("empties what was emptied", () => {
@@ -90,7 +106,6 @@ describe("BookingEditForm", () => {
     type("edit-end-time", "");
     save();
     expect(sent()).toEqual({
-      localStart: "2027-03-14T09:00",
       clear: ["confirmation_code", "address", "end_time", "price"],
     });
   });
@@ -133,6 +148,17 @@ describe("BookingEditForm", () => {
     open({ type: BookingType.FLIGHT, timesEditable: false });
     expect(screen.queryByTestId("edit-start-time")).toBeNull();
     expect(screen.getByText(/add the newer email/)).toBeInTheDocument();
+  });
+
+  it("says that a newer email is no way to change a flight that was changed by hand", () => {
+    open({
+      type: BookingType.FLIGHT,
+      timesEditable: false,
+      closedToMails: true,
+    });
+    expect(
+      screen.getByText(/delete it and add the newer email/),
+    ).toBeInTheDocument();
   });
 
   it("keeps what was typed when saving fails, and says so", () => {

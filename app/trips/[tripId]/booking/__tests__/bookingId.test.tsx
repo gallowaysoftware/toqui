@@ -213,9 +213,7 @@ describe("a booking's page", () => {
 
   it("says when later mails no longer change it", () => {
     open(hotel({ closedToMails: true }));
-    expect(text("booking-when")).toContain(
-      "later emails no longer change this booking",
-    );
+    expect(text("booking-when")).toContain("later emails no longer change it");
   });
 
   it("opens the form, and goes back from it", () => {

@@ -1508,13 +1508,16 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit 
 		return &booking, nil
 	}
 	var booking dbgen.Booking
-	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
-		// A mail may have changed it until the trip was locked.
+	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID, byPerson: true}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		// A mail may have changed it since.
 		var err error
-		if existing, err = q.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID}); err != nil {
+		if existing, err = q.LockBooking(ctx, dbgen.LockBookingParams{ID: bookingID, UserID: userID}); err != nil {
 			return err
 		}
 		if err := edit.of(tr, existing); err != nil {
+			return err
+		}
+		if edit.ApartKey, err = keyUnderCode(ctx, q, existing, edit); err != nil {
 			return err
 		}
 		if booking, err = q.UpdateBooking(ctx, edit.UpdateBookingParams); err != nil {
@@ -1522,7 +1525,7 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit 
 		}
 		if was, now := itemDescription(existing), itemDescription(booking); was != now {
 			if err := q.DescribeBookingItems(ctx, dbgen.DescribeBookingItemsParams{
-				BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID, Was: []string{was.String, oldItemDescription(existing)}, Description: now,
+				BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID, Was: was.String, Description: now,
 			}); err != nil {
 				return err
 			}
@@ -1542,6 +1545,21 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit 
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
 	return &booking, nil
+}
+
+// keyUnderCode is the apart_key b is to have where a person gives it a code that
+// another of their bookings on the trip has.
+func keyUnderCode(ctx context.Context, q *dbgen.Queries, b dbgen.Booking, edit Edit) (pgtype.Text, error) {
+	code, _ := edit.ConfirmationCode.(string)
+	if code == "" || code == b.ConfirmationCode.String {
+		return pgtype.Text{}, nil
+	}
+	others, err := q.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: b.TripID, UserID: b.UserID})
+	if err != nil {
+		return pgtype.Text{}, fmt.Errorf("list bookings: %w", err)
+	}
+	others = slices.DeleteFunc(others, func(o dbgen.Booking) bool { return o.ID == b.ID || o.ConfirmationCode.String != code })
+	return pgtype.Text{String: freeKey(b.ApartKey, others), Valid: true}, nil
 }
 
 type CostSummary struct {

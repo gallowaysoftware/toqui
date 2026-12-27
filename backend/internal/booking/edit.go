@@ -1,11 +1,11 @@
 package booking
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -42,7 +42,7 @@ func TimesEditable(b dbgen.Booking) bool {
 
 // LocalTimes is when a booking starts and ends as a clock there shows it, the
 // date alone where midnight stands for no time of day; empty where the clock is
-// not known. A flight with legs ends where its first journey does.
+// not known, as of a train's arrival whose zone nothing says. A flight with legs ends where its first journey does.
 func LocalTimes(b dbgen.Booking) (start, end string) {
 	at, zone := bookingStart(b)
 	loc, ok := LoadZone(zone)
@@ -61,6 +61,8 @@ func LocalTimes(b dbgen.Booking) (start, end string) {
 	}
 	if there, known := EndZone(b); known {
 		loc, ok = there, true
+	} else if EndsInAnotherZone(b.Type) && !EndsWhereItStarts(b) {
+		ok = false
 	}
 	if b.EndTime.Valid && ok {
 		end = onClock(b.EndTime.Time, loc)
@@ -70,10 +72,19 @@ func LocalTimes(b dbgen.Booking) (start, end string) {
 
 func onClock(t time.Time, loc *time.Location) string {
 	t = t.In(loc)
-	if t.Hour()+t.Minute() == 0 {
+	if y, m, d := t.Date(); t.Equal(dayStart(y, m, d, loc)) {
 		return t.Format(time.DateOnly)
 	}
 	return t.Format(minuteLayout)
+}
+
+// dayStart is midnight, or the first there is of a day whose clocks skip it.
+func dayStart(y int, m time.Month, d int, loc *time.Location) time.Time {
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if t.Day() != d {
+		return t.Add(time.Hour)
+	}
+	return t
 }
 
 func minuteOrDate(s string, t time.Time) string {
@@ -96,6 +107,7 @@ func (e *Edit) of(tr dbgen.Trip, b dbgen.Booking) error {
 
 	says := func(v any, now string) bool { s, _ := v.(string); return s != "" && s != now }
 	empties := func(field string) bool { return slices.Contains(e.Cleared, field) }
+	address := cmp.Or(b.Address.String, detail(b.DetailsJson, "address"))
 	e.Closes = e.Closes || says(e.Type, b.Type) || says(e.Timezone, b.Timezone.String) ||
 		says(e.DepartureLocation, b.DepartureLocation.String) || says(e.ArrivalLocation, b.ArrivalLocation.String) ||
 		(e.StartTime.Valid && !e.StartTime.Time.Equal(b.StartTime.Time)) ||
@@ -109,7 +121,7 @@ func (e *Edit) of(tr dbgen.Trip, b dbgen.Booking) error {
 		{"title", says(e.Title, b.Title)},
 		{"provider", says(e.Provider, b.Provider.String)},
 		{"confirmation_code", says(e.ConfirmationCode, b.ConfirmationCode.String) || (empties("confirmation_code") && b.ConfirmationCode.String != "")},
-		{"address", says(e.Address, b.Address.String) || (empties("address") && b.Address.String != "")},
+		{"address", says(e.Address, address) || (empties("address") && address != "")},
 		{"num_guests", e.NumGuests.Valid && e.NumGuests != b.NumGuests},
 		{"price", (e.PriceCents.Valid && e.PriceCents != b.PriceCents) || says(e.Currency, b.Currency.String) || (empties("price") && b.PriceCents.Valid)},
 	} {
@@ -152,10 +164,11 @@ func (e *Edit) times(tr dbgen.Trip, b dbgen.Booking) error {
 		there = at
 	}
 	read := func(s string, loc *time.Location) (pgtype.Timestamptz, error) {
-		for _, layout := range []string{minuteLayout, time.DateOnly} {
-			if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-				return pgtype.Timestamptz{Time: t, Valid: true}, nil
-			}
+		if t, err := time.ParseInLocation(minuteLayout, s, loc); err == nil {
+			return pgtype.Timestamptz{Time: t, Valid: true}, nil
+		}
+		if t, err := time.Parse(time.DateOnly, s); err == nil {
+			return pgtype.Timestamptz{Time: dayStart(t.Year(), t.Month(), t.Day(), loc), Valid: true}, nil
 		}
 		return pgtype.Timestamptz{}, ErrUnreadableTime
 	}
@@ -173,6 +186,10 @@ func (e *Edit) times(tr dbgen.Trip, b dbgen.Booking) error {
 		}
 		e.EndTime, end = to, e.LocalEnd
 	}
+	if end == "" && to.Valid && to.Time.Before(from.Time) {
+		// An end on no known clock, which the person is not shown.
+		e.Cleared = append(e.Cleared, "end_time")
+	}
 	// With the date alone it may end at any time of that day.
 	if start != "" && end != "" && to.Time.Before(from.Time) && (!onlyDate(end) || end < start[:len(time.DateOnly)]) {
 		return ErrEndsBeforeStart
@@ -188,16 +205,25 @@ var (
 )
 
 // details brings what the booking's details repeat of the edited fields into
-// line with them; none is added.
+// line with them. None is added but the zone of an end that had none: a person
+// writes it as the clock there reads, which nothing says is another than the
+// start's.
 func (e *Edit) details(b dbgen.Booking) {
 	d := map[string]any{}
-	if json.Unmarshal(b.DetailsJson, &d) != nil || len(d) == 0 {
-		return
+	_ = json.Unmarshal(b.DetailsJson, &d)
+	if d == nil {
+		d = map[string]any{}
+	}
+	changed := false
+	if _, known := EndZone(b); e.LocalEnd != "" && !known && EndsInAnotherZone(b.Type) && !EndsWhereItStarts(b) {
+		zone, _ := e.Timezone.(string)
+		d["arrival_timezone"], changed = cmp.Or(zone, b.Timezone.String), true
 	}
 	set := func(key string, value string) {
 		if _, has := d[key]; !has {
 			return
 		}
+		changed = true
 		if value == "" {
 			delete(d, key)
 			return
@@ -222,18 +248,35 @@ func (e *Edit) details(b dbgen.Booking) {
 	}
 	if e.LocalEnd != "" || slices.Contains(e.Cleared, "end_time") {
 		retime(endsInDetails, e.LocalEnd)
+	}
+	if e.lengthens(b) {
 		set("duration", "")
 	}
 	if slices.Contains(e.Edited, "address") {
-		address, _ := e.Address.(string)
-		set("address", strings.TrimSpace(address))
+		set("address", "")
 	}
 	if slices.Contains(e.Edited, "price") {
 		set("price", "")
 	}
-	if out, err := json.Marshal(d); err == nil {
+	if out, err := json.Marshal(d); err == nil && changed {
 		e.DetailsJson = out
 	}
+}
+
+// lengthens reports whether a booking lasts another time than it did, or one
+// nobody has said.
+func (e *Edit) lengthens(b dbgen.Booking) bool {
+	from, to := b.StartTime, b.EndTime
+	if e.StartTime.Valid {
+		from = e.StartTime
+	}
+	if e.EndTime.Valid {
+		to = e.EndTime
+	}
+	if slices.Contains(e.Cleared, "end_time") {
+		to = pgtype.Timestamptz{}
+	}
+	return b.EndTime.Valid != to.Valid || (to.Valid && to.Time.Sub(from.Time) != b.EndTime.Time.Sub(b.StartTime.Time))
 }
 
 // itemDescription is what the plan items made for a booking say of it.
@@ -245,10 +288,8 @@ func itemDescription(b dbgen.Booking) pgtype.Text {
 	if b.ConfirmationCode.String != "" {
 		s += fmt.Sprintf(" (confirmation: %s)", b.ConfirmationCode.String)
 	}
-	return pgtype.Text{String: s, Valid: s != "Booking"}
-}
-
-// oldItemDescription is what itemDescription said until 2026-12-27.
-func oldItemDescription(b dbgen.Booking) string {
-	return fmt.Sprintf("Booking: %s (confirmation: %s)", b.Provider.String, b.ConfirmationCode.String)
+	if s == "Booking" {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: s, Valid: true}
 }

@@ -1,9 +1,10 @@
-import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
 import { ChevronRight, Sparkles } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/Button";
 import { Eyebrow } from "@/components/ui/Eyebrow";
+import { MaybeLink } from "@/components/ui/MaybeLink";
 import { Text } from "@/components/ui/Text";
 import { itemIcon } from "@/components/itinerary/itemIcon";
 import { fonts, radius, space } from "@/lib/design";
@@ -65,15 +66,12 @@ export function ItineraryItemRow({
   const Icon = itemIcon(item.type);
   const clock = itemClock(item);
   return (
-    <Pressable
-      onPress={onOpen}
-      disabled={!onOpen}
-      accessibilityRole={onOpen ? "link" : undefined}
-      testID={onOpen ? "plan-item-open" : undefined}
-      style={({ pressed }) => [
+    <MaybeLink
+      onOpen={onOpen}
+      testID="plan-item-open"
+      style={[
         styles.item,
         { backgroundColor: colors.surface, borderColor: colors.border },
-        pressed && styles.pressed,
       ]}
     >
       {showClock && (
@@ -110,7 +108,7 @@ export function ItineraryItemRow({
         ) : null}
       </View>
       {onOpen ? <ChevronRight color={colors.textTertiary} size={18} /> : null}
-    </Pressable>
+    </MaybeLink>
   );
 }
 
@@ -229,7 +227,6 @@ const styles = StyleSheet.create({
   },
   time: { fontFamily: fonts.monoMedium, fontSize: 15 },
   zone: { fontFamily: fonts.body, fontSize: 11, letterSpacing: 0.6 },
-  pressed: { opacity: 0.7 },
   itemText: { flex: 1, minWidth: 0, gap: 2 },
   itemTitle: { fontFamily: fonts.bodySemibold, fontSize: 15 },
   itemSub: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18 },

@@ -161,7 +161,7 @@ func TestUpdateBooking_ANewNameReachesThePlan(t *testing.T) {
 func TestUpdateBooking_ACodeAloneOnThePlan(t *testing.T) {
 	ctx := context.Background()
 	e := newEditedBooking(t, tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80"))
-	// As the import described it until 2026-12-27.
+	// As the import described it before.
 	for _, q := range []string{
 		"UPDATE bookings SET provider = NULL WHERE trip_id = $1",
 		"UPDATE itinerary_items SET description = 'Booking:  (confirmation: ' || (SELECT confirmation_code FROM bookings WHERE trip_id = $1) || ')' WHERE trip_id = $1",
@@ -176,6 +176,7 @@ func TestUpdateBooking_ACodeAloneOnThePlan(t *testing.T) {
 	}{
 		{&toquiv1.UpdateBookingRequest{ConfirmationCode: "T2"}, "Booking (confirmation: T2)"},
 		{&toquiv1.UpdateBookingRequest{Clear: []string{"confirmation_code"}}, ""},
+		{&toquiv1.UpdateBookingRequest{ConfirmationCode: "T3"}, "Booking (confirmation: T3)"},
 	} {
 		e.mustEdit(step.edit)
 		var got string
@@ -218,5 +219,86 @@ func TestUpdateBooking_Refused(t *testing.T) {
 	e := newEditedBooking(t, tour)
 	if b := e.mustEdit(&toquiv1.UpdateBookingRequest{LocalEnd: "2027-03-14"}); b.LocalEnd != "2027-03-14" {
 		t.Errorf("an end with no hour on the day it starts: %v", b)
+	}
+}
+
+func TestUpdateBooking_ACodeAnotherBookingHas(t *testing.T) {
+	e := newEditedBooking(t, tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80"))
+	pasteBooking(t, e.env, e.user, e.trip, stay("H1", "Noma", "2027-03-13", "2027-03-15"))
+	for range 2 {
+		if b := e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "H1"}); b.ConfirmationCode != "H1" {
+			t.Errorf("code %q", b.ConfirmationCode)
+		}
+	}
+	e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "T1"})
+}
+
+func TestUpdateBooking_AnAddressOfTheDetailsAlone(t *testing.T) {
+	hotel := `{"type":"hotel","mail_kind":"itinerary","confirmation_code":"H1","provider":"Noma","title":"Noma","start_time":"2027-03-13T15:00","end_time":"2027-03-15T11:00",
+		"timezone":"America/Cancun","details":{"hotel_name":"Noma","address":"Calle 5","room_type":"Twin"}}`
+	e := newEditedBooking(t, hotel)
+	b := e.mustEdit(&toquiv1.UpdateBookingRequest{Clear: []string{"address"}})
+	if b.Address != "" || b.GetHotelDetails().Address != "" {
+		t.Errorf("not emptied: %v", b)
+	}
+	aDayLater(t, e.env, e.trip)
+	pasteBooking(t, e.env, e.user, e.trip, strings.Replace(hotel, "Twin", "King", 1))
+	if b = e.mustEdit(&toquiv1.UpdateBookingRequest{}); b.Address != "" || b.GetHotelDetails().Address != "" || b.GetHotelDetails().RoomType != "King" {
+		t.Errorf("after a mail: %v", b)
+	}
+}
+
+func TestUpdateBooking_AnArrivalOnNoKnownClock(t *testing.T) {
+	e := newEditedBooking(t, `{"type":"train","mail_kind":"itinerary","confirmation_code":"E1","provider":"Eurostar","title":"London to Paris","start_time":"2027-03-14T10:00",
+		"end_time":"2027-03-14T12:20Z","timezone":"Europe/London","details":{"train_number":"9010","departure_station":"London","arrival_station":"Paris"}}`)
+	b := e.mustEdit(&toquiv1.UpdateBookingRequest{})
+	if b.EndTime == nil || b.LocalEnd != "" {
+		t.Errorf("ends %v, on the clock %q", b.EndTime, b.LocalEnd)
+	}
+	if b = e.mustEdit(&toquiv1.UpdateBookingRequest{LocalEnd: "2027-03-14T13:30"}); b.LocalEnd != "2027-03-14T13:30" {
+		t.Errorf("the arrival typed is shown as %q", b.LocalEnd)
+	}
+
+	e = newEditedBooking(t, `{"type":"train","mail_kind":"itinerary","confirmation_code":"E1","provider":"Eurostar","title":"London to Paris","start_time":"2027-03-14T10:00",
+		"end_time":"2027-03-14T12:20Z","timezone":"Europe/London","details":{"train_number":"9010"}}`)
+	if b = e.mustEdit(&toquiv1.UpdateBookingRequest{LocalStart: "2027-03-14T16:00"}); b.LocalStart != "2027-03-14T16:00" || b.EndTime != nil {
+		t.Errorf("a train later than its unseen end: %v", b)
+	}
+}
+
+func TestUpdateBooking_ADayWithNoMidnight(t *testing.T) {
+	e := newEditedBooking(t, strings.ReplaceAll(tourMail("itinerary", "Reef tour", "Pier 4", "2027-09-04T09:00", "2027-09-04T12:00", "80"), "America/Cancun", "America/Santiago"))
+	if b := e.mustEdit(&toquiv1.UpdateBookingRequest{LocalStart: "2027-09-05", LocalEnd: "2027-09-05"}); b.LocalStart != "2027-09-05" || b.LocalEnd != "2027-09-05" {
+		t.Errorf("%s to %s", b.LocalStart, b.LocalEnd)
+	}
+}
+
+func TestUpdateBooking_HowLongItLasts(t *testing.T) {
+	e := newEditedBooking(t, tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80"))
+	if d := e.mustEdit(&toquiv1.UpdateBookingRequest{LocalStart: "2027-03-14T10:00", LocalEnd: "2027-03-14T13:00"}).GetTourDetails().Duration; d != "3h" {
+		t.Errorf("moved by an hour it lasts %q", d)
+	}
+	if d := e.mustEdit(&toquiv1.UpdateBookingRequest{LocalStart: "2027-03-14T11:00"}).GetTourDetails().Duration; d != "" {
+		t.Errorf("cut by an hour it lasts %q", d)
+	}
+}
+
+func TestIngestBooking_ARenamedBookingIsOnAgain(t *testing.T) {
+	e := newEditedBooking(t, tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80"))
+	e.mustEdit(&toquiv1.UpdateBookingRequest{Title: "Snorkelling"})
+	paste := func(kind, title, from, to string) string {
+		t.Helper()
+		aDayLater(t, e.env, e.trip)
+		pasteBooking(t, e.env, e.user, e.trip, tourMail(kind, title, "Pier 4", from, to, "80"))
+		return e.mustEdit(&toquiv1.UpdateBookingRequest{}).Title
+	}
+	if got := paste("cancellation", "Cancelled: Reef tour", "2027-03-14T09:00", ""); got != "Cancelled: Snorkelling" {
+		t.Errorf("cancelled: %q", got)
+	}
+	if got := paste("itinerary", "Reef tour", "2027-03-14T09:00", "2027-03-14T12:00"); got != "Cancelled: Snorkelling" {
+		t.Errorf("the first confirmation again: %q", got)
+	}
+	if got := paste("itinerary", "Reef tour", "2027-03-14T15:00", "2027-03-14T18:00"); got != "Snorkelling" {
+		t.Errorf("booked anew: %q", got)
 	}
 }

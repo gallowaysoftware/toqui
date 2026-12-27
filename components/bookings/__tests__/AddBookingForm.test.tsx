@@ -266,7 +266,7 @@ describe("AddBookingForm", () => {
     paste("Hyatt changed");
     await press();
     expect(screen.getByTestId("booking-added")).toHaveTextContent(
-      "You set the times of Hyatt Regency yourself, so this email changed nothing.",
+      "Hyatt Regency was changed by hand, so this email changed nothing.",
     );
   });
 });

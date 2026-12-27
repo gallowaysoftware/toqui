@@ -143,6 +143,7 @@ components/                   Shared UI components
     Field.tsx                 A labelled text input; the label is the input's accessible name
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
+    MaybeLink.tsx             A row that opens something, or a plain one without `onOpen`
     Notice.tsx                The outcome of an action (success, error, warning); its message is a live region
     Pill.tsx                  Status label
     SectionTabs.tsx           Tabs that swap what one part of a screen shows

@@ -218,6 +218,16 @@ func TestCopiesOf_ACodeTellsTwoTicketsApart(t *testing.T) {
 	}
 }
 
+// It is no news for the others' that a person calls theirs cancelled.
+func TestCopiesOf_APersonsWordIsNoNews(t *testing.T) {
+	ann, ben := booked("tour", "T1", "Reef", "2027-05-10T10:00", ""), booked("tour", "T1", "Reef", "2027-05-10T10:00", "")
+	ben.SameAs = pgtype.UUID{Bytes: ann.ID, Valid: true}
+	now := []dbgen.Booking{with(ann, func(b *dbgen.Booking) { b.Title, b.EditedFields = "Cancelled: Reef", []string{"title"} }), ben}
+	if got := copiesOf(now, priorTo(ann, ben), bookingChange{booking: ann.ID, byPerson: true}); len(got) != 0 {
+		t.Errorf("copies %v", got)
+	}
+}
+
 // A person can tell apart two bookings that only their names or prices joined.
 func TestCopiesOf_APersonMakesItAnother(t *testing.T) {
 	kind := func(k string) func(*dbgen.Booking) { return func(b *dbgen.Booking) { b.Type = k } }
