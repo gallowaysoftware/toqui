@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -312,6 +313,88 @@ func besideAnchor(items []dbgen.ItineraryItem, ref string, day int, hasDay bool)
 	return anchor, ""
 }
 
+var (
+	aWholeDay = regexp.MustCompile(`\b(?:everything|(?:whole|entire) day|all of|and the rest)\b` +
+		`|\b(?:move|shift|push|bring|put|swap|switch|flip|trade|exchange) (?:all )?day \d+(?: (?:to|onto|and|with|for)\b|[.,!?]|$)|\bday \d+ (?:and|with|for) (?:day )?\d+(?: (?:should|to|so)\b|[.,!?]|$)`)
+	// itsDay is what follows the title in "move the hike day", and not in "the hike, day 5".
+	itsDay = regexp.MustCompile(`^day(?:$|[^\pL\pN ]| \D)`)
+	// notAllOfIt is in "move the hike, everything else stays", where the day must not go.
+	notAllOfIt = regexp.MustCompile(`\b(?:but|except|else|apart|leave|leaving|keep|keeping|stays?)\b`)
+	aRide      = regexp.MustCompile(`\b(?:flight|train|ferry|bus)\b`)
+)
+
+// isNamedIn reports whether a message, as normalizeTitle leaves it, has the title
+// of an item, or calls a booked ride by its kind.
+func isNamedIn(said string, it dbgen.ItineraryItem) bool {
+	title := normalizeTitle(it.Title.String)
+	if len(title) >= 4 {
+		for _, m := range regexp.MustCompile(`(?:^|[^\pL\pN])`+regexp.QuoteMeta(title)+`(?:$|[^\pL\pN])`).FindAllStringIndex(said, -1) {
+			if !itsDay.MatchString(said[m[1]:]) {
+				return true
+			}
+		}
+	}
+	ride := aRide.FindString(title)
+	return it.BookingID.Valid && ride != "" && slices.Contains(aRide.FindAllString(said, -1), ride)
+}
+
+// heldForTheItemNamed holds, once a turn, the move of a day where the message names
+// something on it and the day has more: asked to swap two items the model swapped
+// their days, and asked to move a booked train it moved what else was on that day.
+func (t *MoveItineraryTool) heldForTheItemNamed(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
+	if t.turn == nil {
+		return nil, nil
+	}
+	said := normalizeTitle(t.turn.said)
+	if aWholeDay.MatchString(said) && !notAllOfIt.MatchString(said) {
+		return nil, nil
+	}
+	items, err := t.tripSvc.GetItineraryForOwnerOrEditor(ctx, t.userID, t.tripID)
+	if err != nil {
+		slog.Warn("move_itinerary_items: failed to load itinerary", "error", err, "trip_id", t.tripID)
+		return planResultJSON(planEditProblem(err, "MOVED"))
+	}
+	refs := planRefs(items)
+	var calls []string
+	more := false
+	for _, way := range [][2]int{{params.FromDay, params.ToDay}, {params.ToDay, params.FromDay}} {
+		if way[0] != params.FromDay && displaced != trip.DisplacedSwap {
+			continue
+		}
+		var named, titles []string
+		for _, it := range items {
+			switch {
+			case planItemDay(it) != way[0]:
+			case isNamedIn(said, it):
+				named, titles = append(named, fmt.Sprintf("%q", refs[it.ID])), append(titles, fmt.Sprintf("%q", planTitle(it)))
+			case !it.BookingID.Valid:
+				more = true
+			}
+		}
+		if len(named) > 0 {
+			calls = append(calls, fmt.Sprintf("items [%s] and to_day %d for %s", strings.Join(named, ", "), way[1], strings.Join(titles, ", ")))
+		}
+	}
+	if len(calls) == 0 || !more || !t.turn.holdsDay(chat.ModelCall(ctx)) {
+		return nil, nil
+	}
+	also := ""
+	switch {
+	case displaced == trip.DisplacedSwap && len(calls) == 1:
+		also = " If something is to come back in its place, move that with a call of its own."
+	case displaced == trip.DisplacedRemove:
+		also = ` Send existing "remove" with it, if what is there now is to go.`
+	}
+	slog.Info("plan change held", "whole_day", params.FromDay, "tool", "move_itinerary_items")
+	return planResultJSON(map[string]any{
+		"status":      chat.HeldWholeDayStatus,
+		"moved_count": 0,
+		"message": "NOTHING WAS MOVED: the traveler named single items, and this call moves what else is planned on that day." + chat.ForThisTurn +
+			"if they mean only what they named, move that alone, leaving from_day out: call now with " + strings.Join(calls, ", and once more with ") +
+			". Add the refs of anything else they named, and leave out what is to stay." + also + " If they mean the whole day, make the same call again now.",
+	})
+}
+
 func (t *MoveItineraryTool) moveDays(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
 	count := min(max(params.DayCount, 1), math.MaxInt32)
 	switch {
@@ -321,6 +404,11 @@ func (t *MoveItineraryTool) moveDays(ctx context.Context, params moveItineraryAr
 		return moveRefused("same_day", "from_day and to_day are the same day.")
 	}
 
+	if count == 1 {
+		if result, err := t.heldForTheItemNamed(ctx, params, displaced); result != nil || err != nil {
+			return result, err
+		}
+	}
 	if strings.TrimSpace(params.Existing) == "" {
 		displaced = trip.DisplacedAsk
 	}

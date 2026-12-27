@@ -753,7 +753,7 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 
 	var out []tools.Tool
 
-	turn := &planTurn{}
+	turn := &planTurn{said: userMessage}
 	createTool := NewCreateItineraryTool(h.tripSvc, tripID, userID, func(items []dbgen.ItineraryItem) {
 		turn.created(items)
 		if onItineraryCreated != nil {

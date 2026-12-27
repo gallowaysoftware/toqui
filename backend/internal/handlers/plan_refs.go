@@ -39,9 +39,21 @@ const placedStay = `Clearing a day does not take what was put on it earlier in t
 // later in the turn keeps them, because "put X on day 7 and drop what was
 // there" reaches the tools in either order.
 type planTurn struct {
+	said   string // the traveler's message
 	mu     sync.Mutex
 	placed []uuid.UUID
 	booked map[uuid.UUID]int // the booked items a move was held for, with the model call
+	day    *int              // the model call a move of a whole day was held in
+}
+
+// holdsDay reports whether a move of a whole day is held: those of one model call are.
+func (p *planTurn) holdsDay(modelCall int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.day == nil {
+		p.day = &modelCall
+	}
+	return *p.day == modelCall
 }
 
 // holdsBooked reports whether a move of booked items is held: that of each is,
