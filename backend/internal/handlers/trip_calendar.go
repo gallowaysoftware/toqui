@@ -49,6 +49,38 @@ func todayLine(now time.Time, deviceZone, tripZone string) string {
 	return fmt.Sprintf("Today's date in UTC is %s; %s.", now.UTC().Format(dateFormatToday), localDateUnknown)
 }
 
+// clockLine is the time for the note beside a message, or "" where no zone
+// tells it: a wrong hour is worse than none.
+func clockLine(now time.Time, deviceZone, tripZone string) string {
+	where := "where the traveler is"
+	loc, ok := booking.LoadZone(deviceZone)
+	if !ok {
+		if loc, ok = booking.LoadZone(tripZone); !ok {
+			return ""
+		}
+		where = fmt.Sprintf("in the trip's time zone (%s)", loc)
+	}
+	return fmt.Sprintf("It is now %s %s. What the plan has before that is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed.",
+		now.In(loc).Format("15:04 on "+dateFormatToday), where)
+}
+
+// dayUnderWay is the number of the trip's day that it is, or 0 when the trip
+// is not under way or the date there is not known.
+func dayUnderWay(now time.Time, deviceZone, tripZone string, start, end *time.Time) int {
+	loc, ok := booking.LoadZone(deviceZone)
+	if !ok {
+		if loc, ok = booking.LoadZone(tripZone); !ok {
+			return 0
+		}
+	}
+	y, m, d := now.In(loc).Date()
+	today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	if day := tripDays(start, &today); day <= tripDays(start, end) {
+		return day
+	}
+	return 0
+}
+
 // itineraryDayNamespace is fixed for good: day ids are derived from it, and
 // changing it changes every id a client has seen.
 var itineraryDayNamespace = uuid.MustParse("6f0c1a52-8f1e-4d0b-9a57-3f6f2f1f4c9e")

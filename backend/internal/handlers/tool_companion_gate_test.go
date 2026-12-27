@@ -149,3 +149,27 @@ func TestCompanionGate_LetsARequestedMoveThroughAndHoldsBackAnUnaskedOne(t *test
 		}
 	}
 }
+
+// A refused model went on to other days until one got through, and a verdict
+// that came too late read as one that the traveler had only asked.
+func TestCompanionGate_OneVerdictForATurn(t *testing.T) {
+	plan, provider := &fakePlan{items: kyoto()}, &verdictProvider{verdict: "INFO"}
+	verdict := &gateVerdict{}
+	for range 3 {
+		gate := NewCompanionGate(NewMoveItineraryTool(plan, uuid.New(), uuid.New()), provider, func() string { return "is Friday better for the hike?" })
+		gate.verdict = verdict
+		runPlanTool(t, gate, `{"from_day":2,"to_day":7,"existing":"swap"}`)
+	}
+	if provider.asked != 1 || len(plan.calls) != 0 {
+		t.Errorf("asked %d times with %d changes, want 1 and 0", provider.asked, len(plan.calls))
+	}
+}
+
+func TestCompanionGate_NoVerdictIsNotAQuestion(t *testing.T) {
+	plan, provider := &fakePlan{items: kyoto()}, &verdictProvider{}
+	gate := NewCompanionGate(NewMoveItineraryTool(plan, uuid.New(), uuid.New()), provider, func() string { return "the hike on Friday instead" })
+	_, raw := runPlanTool(t, gate, `{"from_day":2,"to_day":7,"existing":"swap"}`)
+	if len(plan.calls) != 0 || !strings.Contains(raw, "not_checked") || strings.Contains(raw, "informational") {
+		t.Errorf("result = %s with %d changes", raw, len(plan.calls))
+	}
+}

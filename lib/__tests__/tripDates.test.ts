@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  companionTrip,
   formatTripDay,
   localToday,
   nextTrip,
@@ -135,5 +136,21 @@ describe("formatTripDay", () => {
 
   it("is empty for a missing date", () => {
     expect(formatTripDay("", "en-GB")).toBe("");
+  });
+});
+
+describe("companionTrip", () => {
+  const list = [
+    trip("year", "2026-01-01", "2026-12-31"),
+    trip("kyoto", "2026-12-25", "2026-12-31"),
+    trip("next", "2027-03-20", "2027-03-28"),
+  ];
+
+  it("is the one under way that started last", () => {
+    expect(companionTrip(list, "2026-12-27")?.id).toBe("kyoto");
+  });
+
+  it("is none where no trip is under way", () => {
+    expect(companionTrip(list, "2027-01-02")).toBeUndefined();
   });
 });

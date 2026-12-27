@@ -563,3 +563,24 @@ func TestGoneNote(t *testing.T) {
 		t.Errorf("a long list is written %q", got)
 	}
 }
+
+func TestAnswered(t *testing.T) {
+	talk := []ai.Message{{Role: "user", Content: "add ramen on Thursday"}, {Role: "assistant", Content: "Added on Thursday."}, {Role: "assistant"}, {Role: "user", Content: "actually no, Friday"}}
+	if got := Answered(withAnswered(t.Context(), talk)); got != "Added on Thursday." {
+		t.Errorf("Answered = %q", got)
+	}
+	if got := Answered(withAnswered(t.Context(), talk[:1])); got != "" {
+		t.Errorf("Answered on a first message = %q", got)
+	}
+}
+
+func TestEarlierToolResult_ADayThatWasOver(t *testing.T) {
+	was := `{"status":"day_is_over","message":"NOTHING WAS CHANGED: Day 1 is over.` + HeldDayAgain + ` make the same call again now."}`
+	if !wasHeld(was) {
+		t.Fatal("a call held for its day counts as carried out")
+	}
+	got := earlierToolResult(chatstore.StoredToolResult{Name: "move_itinerary_items", Content: was})
+	if !strings.Contains(got, "NOTHING WAS CHANGED: Day 1 is over.") || strings.Contains(got, "again now") {
+		t.Errorf("a later turn is shown %s", got)
+	}
+}

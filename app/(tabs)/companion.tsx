@@ -10,6 +10,7 @@ import {
 import { Text } from "@/components/ui/Text";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useLocalSearchParams } from "expo-router";
 import {
   MapPin,
   Utensils,
@@ -21,6 +22,8 @@ import { useChat } from "@/lib/hooks/useChat";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { useLocation } from "@/lib/hooks/useLocation";
+import { useTrip, useTrips } from "@/lib/hooks/useTrips";
+import { companionTrip, localToday } from "@/lib/tripDates";
 import { Button } from "@/components/ui/Button";
 import { READING_WIDTH, fonts, radius, space } from "@/lib/design";
 import { MessageBubble } from "@/components/chat/MessageBubble";
@@ -51,8 +54,12 @@ export default function CompanionScreen() {
   const { accessToken, isLoading: authLoading } = useAuth();
   const { colors } = useTheme();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const { tripId: openedFor } = useLocalSearchParams<{ tripId?: string }>();
+  const { trips, isLoading: tripsLoading } = useTrips();
+  const { trip: opened, isLoading: openedLoading } = useTrip(openedFor ?? "");
+  const trip = opened ?? companionTrip(trips, localToday());
   const { messages, isStreaming, toolActivity, sendMessage, abortStream } =
-    useChat(undefined, "companion");
+    useChat(trip?.id, "companion");
 
   const { location, isTracking, permissionState, startTracking, stopTracking } =
     useLocation();
@@ -72,25 +79,23 @@ export default function CompanionScreen() {
     };
   }, [stopTracking]);
 
-  // Wrap sendMessage to prepend location context when available
+  // The location goes beside the message, not in it: the server keeps messages.
   const sendWithLocation = useCallback(
     (
       content: string,
       attachments?: { filename: string; mediaType: string; data: Uint8Array }[],
     ) => {
-      if (location) {
-        const locationPrefix = `[User location: ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}]\n`;
-        sendMessage(locationPrefix + content, attachments);
-      } else {
-        sendMessage(content, attachments);
-      }
+      void sendMessage(content, attachments, location ?? undefined);
     },
     [location, sendMessage],
   );
 
+  const hasTrip = !!trip;
   const suggestions = useMemo(() => {
     if (location) {
-      return LOCATION_SUGGESTION_DEFS.map((s) => ({
+      return LOCATION_SUGGESTION_DEFS.filter(
+        (s) => hasTrip || s.key !== "navigateNext",
+      ).map((s) => ({
         ...s,
         label: t(`companion.locationSuggestions.${s.key}`),
       }));
@@ -99,7 +104,7 @@ export default function CompanionScreen() {
       ...s,
       label: t(`companion.suggestions.${s.key}`),
     }));
-  }, [t, location]);
+  }, [t, location, hasTrip]);
 
   const lastAssistantMessage = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -126,7 +131,7 @@ export default function CompanionScreen() {
   const showDeniedBanner =
     permissionState === "denied" && !isTracking && accessToken;
 
-  if (authLoading) {
+  if (authLoading || (accessToken && (tripsLoading || openedLoading))) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.accent} />
@@ -171,6 +176,11 @@ export default function CompanionScreen() {
         keyboardVerticalOffset={90}
       >
         <View style={styles.notices}>
+          <Text style={[styles.about, { color: colors.textSecondary }]}>
+            {trip
+              ? t("companion.aboutTrip", { title: trip.title })
+              : t("companion.noTrip")}
+          </Text>
           {isTracking && location && (
             <Pressable
               style={[styles.location, { backgroundColor: colors.tealSoft }]}
@@ -286,6 +296,7 @@ const styles = StyleSheet.create({
     padding: space.lg,
     flexGrow: 1,
   },
+  about: { fontSize: 13, paddingHorizontal: space.lg, paddingTop: space.sm },
   empty: { paddingTop: space.xxl, gap: space.md },
   emptyTitle: { fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.5 },
   emptyText: { fontSize: 15, lineHeight: 22, marginBottom: space.sm },

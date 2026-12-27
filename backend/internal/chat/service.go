@@ -141,6 +141,8 @@ type SendMessageParams struct {
 	ExtraTools []tools.Tool
 	// ExtraSystemContext is appended to the system prompt (e.g., trip list for selection mode)
 	ExtraSystemContext string
+	// Clock says what time it is where the traveler is. Empty where that is not known.
+	Clock string
 	// ReadOnly is a viewer of a shared trip: ExtraTools holds nothing that
 	// changes it, and the persona prompt drops its rules for such tools.
 	ReadOnly bool
@@ -361,6 +363,11 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 			if plan, ok := params.CurrentPlan.now(turnCtx, sessionID); ok {
 				withPlanNote(&messages[n-1], plan.Listing, question)
 			}
+		}
+		// Here and not in the system prompt, where a minute gone by would make
+		// the model read the whole conversation anew.
+		if params.Clock != "" {
+			withNote(&messages[n-1], params.Clock)
 		}
 	}
 
@@ -623,6 +630,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		return complete(s.appendClosingNote(emit, said, streamed, lead, work), modelCalls), false
 	}
 
+	turnCtx = withAnswered(turnCtx, aiReq.Messages)
 	for iteration := 0; iteration < steps; iteration++ {
 		if ctx.Err() != nil {
 			slog.Info("tool loop: client disconnected, stopping", "iteration", iteration)
@@ -679,7 +687,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 
 		// A held call asks the model something, so it is never the last step:
 		// the turn goes on, and has a step more to make the call again in.
-		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return heldForQuestion(tr.Content) })
+		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return wasHeld(tr.Content) })
 		if heldNow && !held {
 			held = true
 			steps++
@@ -1343,7 +1351,7 @@ func (t turnResult) work() []toolRun {
 	// processOneTurn appends a call and its result together, so they pair by position.
 	runs := make([]toolRun, 0, len(t.toolResults))
 	for i, tr := range t.toolResults {
-		if heldForQuestion(tr.Content) {
+		if wasHeld(tr.Content) {
 			continue
 		}
 		runs = append(runs, toolRun{name: t.toolCalls[i].Name, result: tr.Content})

@@ -700,7 +700,12 @@ export default function TripDetailScreen() {
               styles.companion,
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
-            onPress={() => router.push("/(tabs)/companion" as never)}
+            onPress={() => 
+              router.push({
+                pathname: "/(tabs)/companion",
+                params: { tripId },
+              } as never)
+            }
             accessibilityRole="button"
             accessibilityLabel={t("tripDetail.companion.title")}
             testID="companion-entry-card"

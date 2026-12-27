@@ -368,7 +368,7 @@ export function useChat(
   }, []);
 
   const sendMessage = useCallback(
-    async (content: string, attachments?: { filename: string; mediaType: string; data: Uint8Array }[]) => {
+    async (content: string, attachments?: { filename: string; mediaType: string; data: Uint8Array }[], location?: { latitude: number; longitude: number }) => {
       if (isSendingRef.current) return;
       isSendingRef.current = true;
 
@@ -424,6 +424,7 @@ export function useChat(
           mode: modeToProto[mode] ?? ChatMode.SELECTION,
           attachments: protoAttachments,
           timeZone: deviceTimeZone(),
+          userLocation: location && { latitude: location.latitude, longitude: location.longitude },
         }, { signal: controller.signal })) {
           // What still arrives after a reset belongs to the conversation before it.
           if (conversationRef.current !== conversation) return;

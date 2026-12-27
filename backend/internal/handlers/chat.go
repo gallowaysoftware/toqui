@@ -243,6 +243,8 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 		ReadOnly:           readOnly,
 	}
 
+	now := time.Now()
+
 	// Inject ephemeral location (companion mode only).
 	// Priority: request-level location > cached location from UpdateLocation RPC.
 	if req.Msg.UserLocation != nil {
@@ -382,10 +384,17 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 			})
 
 		params.ExtraTools = []tools.Tool{createTripTool, selectTripTool, expertTool, deferredItineraryTool}
-		params.ExtraSystemContext = h.buildSelectionContext(ctx, userID, todayLine(time.Now(), req.Msg.TimeZone, ""))
+		params.ExtraSystemContext = h.buildSelectionContext(ctx, userID, todayLine(now, req.Msg.TimeZone, ""))
 	} else {
 		// Planning/companion mode: inject trip metadata so the AI knows what trip it's working on
-		params.ExtraSystemContext = buildTripContext(todayLine(time.Now(), req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole, userID)
+		if mode == "companion" {
+			tripStatus = companionStatus
+		}
+		params.ExtraSystemContext = buildTripContext(todayLine(now, req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole, userID)
+		params.Clock = clockLine(now, req.Msg.TimeZone, tripZone)
+		if t == nil {
+			params.ExtraSystemContext = todayLine(now, req.Msg.TimeZone, "") + "\n\n" + noTripContext
+		}
 	}
 
 	// Inject user preferences into the system context (all modes).
@@ -425,15 +434,17 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 					})
 					mu.Unlock()
 				}
-				params.ExtraTools = append(
-					params.ExtraTools,
-					h.BuildPlanningAndCompanionTools(
-						tripID, tripOwnerID, userID,
-						isCollaboratorEditor,
-						mode, req.Msg.Content,
-						onItineraryCreated, onTripUpdated,
-					)...,
+				planTools := h.BuildPlanningAndCompanionTools(
+					tripID, tripOwnerID, userID,
+					isCollaboratorEditor,
+					mode, req.Msg.Content,
+					onItineraryCreated, onTripUpdated,
 				)
+				start, end := dateOrNil(tripStartDate), dateOrNil(tripEndDate)
+				if day := dayUnderWay(now, req.Msg.TimeZone, tripZone, start, end); day > 1 {
+					planTools = holdPastDays(planTools, *start, day)
+				}
+				params.ExtraTools = append(params.ExtraTools, planTools...)
 			}
 		}
 
@@ -752,8 +763,11 @@ func (h *ChatHandler) BuildPlanningAndCompanionTools(
 
 	if mode == "companion" && h.aiProvider != nil {
 		getUserMsg := func() string { return userMessage }
+		verdict := &gateVerdict{}
 		for i, tool := range planTools {
-			planTools[i] = NewCompanionGate(tool, h.aiProvider, getUserMsg)
+			gate := NewCompanionGate(tool, h.aiProvider, getUserMsg)
+			gate.verdict = verdict
+			planTools[i] = gate
 		}
 	}
 
@@ -1148,6 +1162,13 @@ func (h *ChatHandler) planSnapshot(ctx context.Context, userID, tripID uuid.UUID
 	return plan, nil
 }
 
+// companionStatus stands in for a trip's status in companion mode, where the
+// plan is changed only when asked, also on a trip nobody has marked active.
+const companionStatus = "companion"
+
+// noTripContext is for the companion where no trip is under way.
+const noTripContext = "NO TRIP IS OPEN IN THIS CHAT. You see no plan and no booking, and you can change none. Never name something as planned, booked or next, and never say that you added, moved, skipped or cancelled anything. Asked about their plan, or to add, move, skip or cancel something, open your reply by saying that no trip is open here, so nothing was changed, and that they can open the trip and start the companion from there."
+
 // buildTripContext returns system prompt context for planning/companion mode:
 // the trip's metadata so the AI knows what it's helping with.
 func buildTripContext(today, title, description, destinationCountry string, destinationCountries []string, startDate, endDate pgtype.Date, status string, themes []string, itineraryItems []dbgen.ItineraryItem, bookings []dbgen.Booking, collaboratorCount int64, budgetCents *int64, currency string, role trip.Role, reader uuid.UUID) string {
@@ -1341,8 +1362,8 @@ func buildTripContext(today, title, description, destinationCountry string, dest
 	// the call written out as text.
 	if readOnly {
 		sb.WriteString(viewOnlyContext)
-	} else if strings.EqualFold(status, "active") {
-		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: You are in companion mode (the trip is active). The traveler is on the ground and asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items, delete_itinerary_items, move_itinerary_items or edit_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap, reorder or change something on their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\", \"move the hike to day 7\", \"swap day 2 and day 7\", \"make dinner 8pm\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
+	} else if strings.EqualFold(status, "active") || status == companionStatus {
+		sb.WriteString("\n\nCOMPANION MODE — ITINERARY TOOL USAGE: The traveler goes by the plan now and is asking you questions. Do NOT proactively modify the itinerary. Only call create_itinerary_items, delete_itinerary_items, move_itinerary_items or edit_itinerary_items when the user EXPLICITLY asks to add, remove, move, swap, reorder or change something on their plan (e.g., \"add that to my itinerary\", \"save this for tomorrow\", \"remove the museum visit\", \"move the hike to day 7\", \"swap day 2 and day 7\", \"make dinner 8pm\"). For all other queries — recommendations, suggestions, directions, opinions, tips, \"what should I do\", \"where should I eat\" — just answer in text. The user's itinerary already exists; don't clutter it with every suggestion you make.")
 	} else {
 		sb.WriteString("\n\nITINERARY TOOL USAGE: ALWAYS use the create_itinerary_items tool when you suggest specific activities, meals, sightseeing, or experiences for the trip. If you mention a concrete place or activity the traveler should do, save it to the itinerary — don't just describe it in prose. The user expects items to appear in their itinerary view. Only skip the tool for abstract questions about transport logistics, safety, budgets, or general destination info where no specific activity is being recommended.")
 		sb.WriteString("\nCRITICAL: NEVER describe an itinerary plan in text without also calling create_itinerary_items to save it. If you mention specific activities, restaurants, or attractions for specific days, you MUST create itinerary items for them. The user's itinerary is only useful if it's saved — text descriptions alone are not visible in their trip plan.")

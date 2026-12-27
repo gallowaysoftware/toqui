@@ -81,8 +81,6 @@ func (t *NearbyPlacesTool) Execute(ctx context.Context, args json.RawMessage) (j
 
 	slog.Debug("nearby_places tool executing",
 		"query", params.Query,
-		"lat", t.lat,
-		"lng", t.lng,
 		"radius", radius,
 	)
 

@@ -160,7 +160,9 @@
     },
     "locationActive": "Location active",
     "locationDenied": "Enable location for nearby recommendations",
-    "emptyTitle": "Ask about where you are"
+    "emptyTitle": "Ask about where you are",
+    "aboutTrip": "About your trip: {{title}}",
+    "noTrip": "No trip is under way. To ask about a trip, open it and start the companion there."
   },
   "trips": {
     "sharedBadge": "Shared",
