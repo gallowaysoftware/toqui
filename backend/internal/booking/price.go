@@ -18,6 +18,10 @@ var wholeCurrencies = map[string]bool{
 	"JPY": true, "KRW": true, "VND": true, "CLP": true, "ISK": true, "PYG": true, "UGX": true, "XAF": true, "XOF": true, "XPF": true,
 }
 
+// inThousandths have three digits after the dot: "KWD 12.500" is twelve and a
+// half.
+var inThousandths = map[string]bool{"BHD": true, "IQD": true, "JOD": true, "KWD": true, "LYD": true, "OMR": true, "TND": true}
+
 // UnitsOf is how many of what price_cents counts make one of a currency.
 func UnitsOf(currency string) int64 {
 	if wholeCurrencies[strings.ToUpper(strings.TrimSpace(currency))] {
@@ -51,6 +55,31 @@ func (a amount) number() (float64, bool) {
 func (p *ParsedBooking) priced() {
 	if n, ok := p.Price.number(); ok {
 		p.PriceCents = int64(math.Round(n * float64(UnitsOf(p.Currency))))
+	}
+}
+
+// pricedAsIn puts right the prices of a mail's bookings by what the mail itself
+// says: thousands taken for a decimal, "2.814.400" for 2814.4, and the prices of
+// several rides added up as that of the first.
+func (p *ParsedBooking) pricedAsIn(text string) {
+	rest, allPriced := int64(0), true
+	for i := -1; i < len(p.AlsoBooked); i++ {
+		b := p
+		if i >= 0 {
+			b = &p.AlsoBooked[i]
+		}
+		if n, ok := b.Price.number(); ok && !inThousandths[strings.ToUpper(strings.TrimSpace(b.Currency))] && !namesPrice(text, b.PriceCents, b.Currency) {
+			if whole := int64(math.Round(n * 1000 * float64(UnitsOf(b.Currency)))); namesMoney(text, whole, b.Currency) {
+				b.PriceCents = whole
+			}
+		}
+		if i >= 0 {
+			allPriced = allPriced && b.PriceCents > 0 && strings.EqualFold(b.Currency, p.Currency)
+			rest += b.PriceCents
+		}
+	}
+	if allPriced && rest > 0 && rest < p.PriceCents && !namesPrice(text, p.PriceCents, p.Currency) && namesPrice(text, p.PriceCents-rest, p.Currency) {
+		p.PriceCents -= rest
 	}
 }
 
@@ -99,7 +128,7 @@ func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
 }
 
 var (
-	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|[€£$¥₩])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩円원]))?`)
+	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|Rp\.?|[€£$¥₩₫₹₺₱฿])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|VNĐ|Ft\b|[€£$¥₩₫đ円원]))?`)
 
 	notDigits = regexp.MustCompile(`\D`)
 )
@@ -107,9 +136,19 @@ var (
 // namesPrice reports whether text has an amount, however it is written. One
 // with no hundredths, thousands or currency is a flight or a room.
 func namesPrice(text string, cents int64, currency string) bool {
+	return hasAmount(text, cents, currency, false)
+}
+
+// namesMoney is namesPrice of an amount with a currency on it: "45,500 points"
+// is none.
+func namesMoney(text string, cents int64, currency string) bool {
+	return hasAmount(text, cents, currency, true)
+}
+
+func hasAmount(text string, cents int64, currency string, marked bool) bool {
 	units := UnitsOf(currency)
 	for _, m := range money.FindAllStringSubmatch(text, -1) {
-		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") {
+		if m[1]+m[3]+m[4] == "" && !strings.ContainsAny(m[2], ".,'’") || marked && m[1]+m[4] == "" {
 			continue
 		}
 		whole := []string{m[2]}

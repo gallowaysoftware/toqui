@@ -93,6 +93,13 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 	hired := func(start, end, zone, details string) string {
 		return fmt.Sprintf(`{"mail_kind":"notice","type":"car_rental","confirmation_code":"C1","title":"Car","start_time":%q,"end_time":%q,"timezone":%q%s}`, start, end, zone, details)
 	}
+	tour := func(kind, start, end, zone string) string {
+		mailKind, place := "itinerary", `"address":"1 Harbour Road",`
+		if end == "" {
+			mailKind, place = "notice", `"timezone_place":"",`
+		}
+		return fmt.Sprintf(`{%s"mail_kind":%q,"type":%q,"confirmation_code":"S5","title":"Food walk","start_time":%q,"end_time":%q,"timezone":%q}`, place, mailKind, kind, start, end, zone)
+	}
 	const back, away = `,"details":{"pickup_location":"Haneda","dropoff_location":"Haneda"}`, `,"end_timezone":"America/New_York","details":{"pickup_location":"LAX","dropoff_location":"JFK"}`
 	unzoned := room("itinerary", "2027-04-08T15:00", "2027-04-12T11:00", "")
 	offset := room("itinerary", "2027-04-08T15:00+09:00", "2027-04-12T11:00+09:00", "")
@@ -156,12 +163,20 @@ func TestIngestBooking_AGuessedZoneGivesWay(t *testing.T) {
 			"04-08 15:00 - 04-12 11:00 Asia/Tokyo; trip 2027-04-08 to 2027-04-12"},
 		{"news of the journey for one train of it", []string{strings.Replace(train(it, "2027-05-20T14:26", "", "", ""), `"9"`, `"9277"`, 1), strings.Replace(train(notice, "2027-05-20T10:00", "", "Europe/London", ""), `"9"`, `"9014 / 9277"`, 1)},
 			"05-20 14:26 - none UTC guessed; trip 2027-05-20 to 2027-05-20"},
+		{"moved by a mail that names no place", []string{stay, strings.Replace(room(notice, "2027-04-08T17:00", "2027-04-12T11:00", "Europe/London"), "{", `{"timezone_place":"Inn",`, 1)},
+			"04-08 17:00 - 04-12 11:00 Asia/Tokyo; trip 2027-04-08 to 2027-04-12"},
+		{"a tour moved, read as another type", []string{tour("tour", "2027-04-08T10:30", "2027-04-08T13:30", tokyo), tour("activity", "2027-04-08T08:30", "", "Europe/Madrid")},
+			"04-08 08:30 - 04-08 11:30 Asia/Tokyo; trip 2027-04-08 to 2027-04-08"},
 		{"a car left further east", []string{car("2027-05-10", "2027-05-20", "America/Los_Angeles", "America/New_York")},
 			"05-10 00:00 - 05-19 21:00 America/Los_Angeles; trip 2027-05-10 to 2027-05-20"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tripID := newTrip(t, env, user)
 			for _, m := range tc.mails {
+				if !strings.Contains(m, `"timezone_place"`) {
+					// A zone comes from a place that the mail names.
+					m = strings.Replace(m, `"timezone":`, `"address":"1 Harbour Road","timezone":`, 1)
+				}
 				pasteBooking(t, env, user, tripID, m)
 			}
 			var got string
