@@ -2188,6 +2188,29 @@ describe("useChat", () => {
       }
     });
 
+    it("drops a failed message that was sent again and answered", async () => {
+      const result = await opened();
+      mockSendMessage.mockImplementationOnce(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("skip dinner"));
+      mockSendMessage.mockReturnValueOnce(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Dinner is off.", messageId: "4", sessionId: "s" }),
+        ]),
+      );
+      await act(() => result.current.sendMessage("skip dinner"));
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([
+          ...first.messages,
+          { id: "3", role: "user", content: "skip dinner" },
+          { id: "4", role: "assistant", content: "Dinner is off." },
+        ]),
+      );
+      await act(() => result.current.refreshHistory());
+      expect(contents(result)).toEqual(["hi", "hello", "skip dinner", "Dinner is off."]);
+    });
+
     it("keeps an unsent message that says the same as an earlier one", async () => {
       const result = await opened();
       mockSendMessage.mockReturnValueOnce(

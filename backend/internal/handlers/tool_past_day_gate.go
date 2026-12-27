@@ -16,9 +16,10 @@ import (
 	"github.com/gallowaysoftware/toqui/backend/internal/chat"
 )
 
-// pastDayGate holds the first call of a turn that puts something on a day of
-// the trip that is over, or on another weekday than the message says. "Move it to Friday" on the Sunday after the trip's
-// only Friday went to that Friday, and was reported as done.
+// pastDayGate holds the first call of a turn that puts something on a day of the
+// trip that is over, or on another weekday than the message says. "Move it to
+// Friday" on the Sunday after the trip's only Friday went to that Friday, and was
+// reported as done.
 type pastDayGate struct {
 	inner tools.Tool
 	held  *heldDays
@@ -33,6 +34,9 @@ type pastDayGate struct {
 type heldDays struct {
 	mu    sync.Mutex
 	calls map[string]int
+	// otherWeekdays is set once the model has made a call held for its weekday
+	// again: a plan saved day by day would be held on each of them.
+	otherWeekdays bool
 }
 
 // holds reports whether a call is to be held. Only the same tool for the same
@@ -49,10 +53,30 @@ func (h *heldDays) holds(tool string, days []int, modelCall int) bool {
 	return !seen || in == modelCall
 }
 
-// tellsOfThePast finds that a message is about what was done, which is noted on
-// the day it was. Asked to make the call again, the model at times said that it
-// had, or noted it on today.
-var tellsOfThePast = regexp.MustCompile(`(?i)\b(?:yesterday|last night|(?:we|i)(?: just| already| also)? (?:had|ate|went|did|saw|visited|tried|walked|took|were at|was at)|(?:we|i)['’]ve(?: just| already| also)? (?:had|eaten|been|done|seen|visited|tried))\b`)
+func (h *heldDays) holdsWeekday(tool string, days []int, modelCall int) bool {
+	h.mu.Lock()
+	meant := h.otherWeekdays
+	h.mu.Unlock()
+	if meant || h.holds(tool, days, modelCall) {
+		return !meant
+	}
+	h.mu.Lock()
+	h.otherWeekdays = true
+	h.mu.Unlock()
+	return false
+}
+
+// tellsOf reports whether a message is about what was done on days that are over:
+// it is noted there. Asked to make the call again, the model at times said that
+// it had, or noted it on today.
+func tellsOf(said string, days []int, today int) bool {
+	return whatWasDone.MatchString(said) || (sinceYesterday.MatchString(said) && slices.Equal(days, []int{today - 1}))
+}
+
+var (
+	whatWasDone    = regexp.MustCompile(`(?i)\b(?:(?:we|i)(?: just| already| also)? (?:had|ate|went|visited|tried|walked)|(?:we|i)['’]ve(?: just| already| also)? (?:had|eaten|been|visited|tried))\b`)
+	sinceYesterday = regexp.MustCompile(`(?i)\b(?:yesterday|last night)\b`)
+)
 
 // holdWrongDays puts the gate in front of the tools that put items on a day. said
 // is the traveler's message, and today is 1 unless the trip is under way.
@@ -60,8 +84,8 @@ func holdWrongDays(planTools []tools.Tool, said string, start time.Time, today, 
 	held := &heldDays{calls: map[string]int{}}
 	out := slices.Clone(planTools)
 	for i, tool := range out {
-		name := tool.Definition().Name
-		if name == "move_itinerary_items" || (name == "create_itinerary_items" && !tellsOfThePast.MatchString(said)) {
+		switch tool.Definition().Name {
+		case "create_itinerary_items", "move_itinerary_items":
 			out[i] = &pastDayGate{inner: tool, held: held, said: said, start: start, today: today, days: days}
 		}
 	}
@@ -73,7 +97,7 @@ func (g *pastDayGate) Definition() ai.ToolDefinition { return g.inner.Definition
 func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
 	days, ahead := daysOf(args, g.today)
 	name := g.inner.Definition().Name
-	if meant := g.namedInstead(ahead); meant > 0 && len(days) == 0 && g.held.holds(name, ahead, chat.ModelCall(ctx)) {
+	if meant := g.namedInstead(ahead); meant > 0 && len(days) == 0 && g.held.holdsWeekday(name, ahead, chat.ModelCall(ctx)) {
 		slog.Info("plan change held", "named_day", meant, "instead_on", ahead[0], "tool", name)
 		if meant < g.today {
 			return g.isOver(meant, chat.HeldDayStatus, "the traveler named that day, and not the one you chose. Tell them that it has passed and ask which day they mean. Only if they did ask for the day you chose, make the same call again now: nothing is saved until you do.")
@@ -84,7 +108,7 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 				meant, tripDayLabel(g.start, meant), ahead[0], tripDayLabel(g.start, ahead[0]), chat.ForThisTurn, meant, ahead[0]),
 		})
 	}
-	if len(days) == 0 || !g.held.holds(name, days, chat.ModelCall(ctx)) {
+	if len(days) == 0 || (name == "create_itinerary_items" && tellsOf(g.said, days, g.today)) || !g.held.holds(name, days, chat.ModelCall(ctx)) {
 		return g.inner.Execute(ctx, args)
 	}
 	day := days[0]
@@ -133,7 +157,7 @@ func (g *pastDayGate) namedInstead(ahead []int) int {
 	return 0
 }
 
-var weekdayName = regexp.MustCompile(`\b(?:to|on|for|this|next|no,?|not) ((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b(?:$|[^'’])`)
+var weekdayName = regexp.MustCompile(`\b(?:to|on|for|this|next|no,?) ((?:mon|tues|wednes|thurs|fri|satur|sun)day)\b(?:$|[^'’])`)
 
 func daysAgo(n int) string {
 	if n == 1 {

@@ -61,10 +61,10 @@ func TestPastDay_OfNewItems(t *testing.T) {
 
 func TestClockLine(t *testing.T) {
 	now := time.Date(2026, 12, 26, 23, 10, 0, 0, time.UTC)
-	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What starts before 08:10 on Monday, December 28, 2026 there ") {
+	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What starts before 08:10 on Monday, December 28, 2026 is ") {
 		t.Errorf("clockLine = %q", got)
 	}
-	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What starts before 19:10 on Sunday, December 27, 2026 there ") {
+	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What starts before 19:10 on Sunday, December 27, 2026 (America/Halifax), which is 08:10 on Monday, December 28, 2026 (Asia/Tokyo), is ") {
 		t.Errorf("clockLine from home = %q", got)
 	}
 	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 on the trip (Asia/Tokyo).") {
@@ -165,19 +165,42 @@ func TestZoneOfTrip(t *testing.T) {
 	}
 }
 
-func TestTellsOfThePast(t *testing.T) {
-	for said, want := range map[string]bool{
-		"we already had okonomiyaki at Issen Yoshoku yesterday evening, put it in the plan": true,
-		"put last night's ramen on the plan":                                                true,
-		"I went to the Nezu museum on Friday, add it":                                       true,
-		"We’ve been to Nara on Friday, note it":                                             true,
-		"add a day trip to Arashiyama on Friday":                                            false,
-		"put ramen on Friday, we already have sushi today":                                  false,
-		"we have to eat something on Friday":                                                false,
+func TestTellsOf(t *testing.T) {
+	for _, tc := range []struct {
+		said string
+		day  int
+		want bool
+	}{
+		{"we already had okonomiyaki at Issen Yoshoku yesterday evening, put it in the plan", 2, true},
+		{"put last night's ramen on the plan", 2, true},
+		{"I went to the Nezu museum on Friday, add it", 1, true},
+		{"We’ve been to Nara on Friday, note it", 1, true},
+		{"Yesterday you suggested a tea house, put it on Friday", 1, false},
+		{"I saw a great ramen place on TikTok, add it to Friday", 1, false},
+		{"I did some research: add Arashiyama on Friday", 1, false},
+		{"add a day trip to Arashiyama on Friday", 1, false},
+		{"put ramen on Friday, we already have sushi today", 1, false},
+		{"we have to eat something on Friday", 1, false},
 	} {
-		if got := tellsOfThePast.MatchString(said); got != want {
-			t.Errorf("%q: %v, want %v", said, got, want)
+		if got := tellsOf(tc.said, []int{tc.day}, 3); got != tc.want {
+			t.Errorf("%q for Day %d: %v, want %v", tc.said, tc.day, got, tc.want)
 		}
+	}
+}
+
+// "Plan the trip day by day, we have a wedding on Saturday": one hold, not one a day.
+func TestHeldDays_AWeekdayIsAskedAboutOnce(t *testing.T) {
+	held := &heldDays{calls: map[string]int{}}
+	call, held1 := 0, 0
+	for day := 1; day <= 7; day++ {
+		for held.holdsWeekday("create", []int{day}, call) {
+			held1++
+			call++
+		}
+		call++
+	}
+	if held1 != 1 {
+		t.Errorf("held %d times in %d calls, want once", held1, call)
 	}
 }
 
@@ -195,6 +218,7 @@ func TestPastDayGate_NamedInstead(t *testing.T) {
 		{"move arashiyama to friday", []int{8}, 10, 0},
 		{"add ramen to thursday", []int{4}, 7, 7}, // called "Thursday (Dec 28)"
 		{"actually no, wednesday", []int{7}, 7, 6},
+		{"not friday", []int{4}, 7, 0},
 		{"move Monday's tour to tomorrow", []int{4}, 7, 0},
 		{"we liked Friday's ramen, again on Monday please", []int{4}, 7, 0},
 		{"move arashiyama to tomorrow", []int{4}, 7, 0},

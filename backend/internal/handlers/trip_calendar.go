@@ -69,11 +69,17 @@ func clockLine(now time.Time, deviceZone, tripZone string) string {
 			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(layout))
 		}
 	}
-	in := there
-	if known {
-		in = here
+	soon := now.Add(24 * time.Hour)
+	limit := ""
+	switch {
+	case !known:
+		limit = soon.In(there).Format(layout)
+	case planned && now.In(here).Format(layout) != now.In(there).Format(layout):
+		limit = fmt.Sprintf("%s (%s), which is %s (%s),", soon.In(here).Format(layout), here, soon.In(there).Format(layout), there)
+	default:
+		limit = soon.In(here).Format(layout)
 	}
-	line += fmt.Sprintf(" What starts before %s there is less than 24 hours away: a deadline of 24 hours before it HAS PASSED.", now.Add(24*time.Hour).In(in).Format(layout))
+	line += fmt.Sprintf(" What starts before %s is less than 24 hours away: a deadline of 24 hours before it HAS PASSED.", limit)
 	return line + " What the plan has before now is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
 }
 

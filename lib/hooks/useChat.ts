@@ -140,8 +140,10 @@ const STREAM_SILENCE_LIMIT_MS = 90_000;
 
 /** The last message that failed, with its error, unless the server did store it. */
 function failedSend(shown: ChatMessage[], stored: ChatMessage[]): ChatMessage[] {
-  const at = shown.findLastIndex((m) => m.isError);
-  const failed = shown[at - 1];
+  // One sent again and answered is no longer the last.
+  const error = shown.at(-1);
+  const failed = shown.at(-2);
+  if (!error?.isError) return [];
   const known = new Set(shown.map((m) => m.id));
   const storedIds = new Set(stored.map((m) => m.id));
   if (failed?.role !== "user" || storedIds.has(failed.id)) return [];
@@ -150,7 +152,7 @@ function failedSend(shown: ChatMessage[], stored: ChatMessage[]): ChatMessage[] 
     m.role === "user" && (m.content === failed.content || failed.content.startsWith(`${m.content}\n[`));
   const arrived = stored.filter((m) => !known.has(m.id) && same(m)).length;
   const sentHere = shown.filter((m) => !storedIds.has(m.id) && same(m)).length;
-  return arrived >= sentHere ? [] : [failed, shown[at]];
+  return arrived >= sentHere ? [] : [failed, error];
 }
 
 /** The backend tool loop can store intermediate and final versions of one reply: keep the longest. */
