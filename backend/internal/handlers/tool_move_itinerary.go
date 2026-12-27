@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/chat"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 	"github.com/gallowaysoftware/toqui/backend/internal/trip"
 )
@@ -171,6 +172,31 @@ func moveRefused(code, why string) (json.RawMessage, error) {
 	})
 }
 
+// offItsBookedDay names the first item that a call takes from the day it is
+// booked for: asked to "move the train to Sunday" the model did, and the plan had
+// a train on a day it is not booked for.
+func (t *MoveItineraryTool) offItsBookedDay(ctx context.Context, items []dbgen.ItineraryItem, ids []uuid.UUID, params moveItineraryArgs) string {
+	to := params.ToDay
+	if params.Beside != "" {
+		anchor, refusal := besideAnchor(items, params.Beside, params.ToDay, params.hasToDay)
+		if refusal != "" {
+			return ""
+		}
+		to = planItemDay(anchor)
+	}
+	i := slices.IndexFunc(items, func(it dbgen.ItineraryItem) bool {
+		return it.BookingID.Valid && it.BookingDate.Valid && slices.Contains(ids, it.ID) && planItemDay(it) != to
+	})
+	if i < 0 {
+		return ""
+	}
+	tr, err := t.tripSvc.GetByIDOrCollaborator(ctx, t.userID, t.tripID)
+	if err != nil || !tr.StartDate.Valid || tripDays(&tr.StartDate.Time, &items[i].BookingDate.Time) != planItemDay(items[i]) {
+		return ""
+	}
+	return fmt.Sprintf("%q", sanitizeForPrompt(items[i].Title.String, planTitleLen))
+}
+
 func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryArgs, displaced trip.Displaced) (json.RawMessage, error) {
 	if displaced == trip.DisplacedSwap {
 		return moveRefused("swap_needs_from_day", `existing "swap" trades whole days: give from_day in place of items, or move the items with existing "keep".`)
@@ -197,6 +223,16 @@ func (t *MoveItineraryTool) moveItems(ctx context.Context, params moveItineraryA
 			"moved_count": 0,
 			"plan_now":    planAsItIs(ctx, t.tripSvc, t.userID, t.tripID, items),
 			"message":     "NOTHING WAS MOVED OR REMOVED. " + strings.Join(problems, ". ") + ". " + planNowWhole,
+		})
+	}
+
+	if held := t.offItsBookedDay(ctx, items, ids, params); held != "" && t.turn.holdsBooked(chat.ModelCall(ctx)) {
+		slog.Info("plan change held", "booked", true, "tool", "move_itinerary_items")
+		return planResultJSON(map[string]any{
+			"status":      chat.HeldBookedStatus,
+			"moved_count": 0,
+			"message": "NOTHING WAS MOVED: " + held + " is booked for the day it is on, and moving it here does not change the booking: the plan would show it on a day it is not." + chat.ForThisTurn +
+				"tell the traveler that this has to be changed with whoever it is booked with, and that the plan follows once they forward the new confirmation or edit the booking. Change nothing else for it. Only if they say that the booking itself is changed already, make the same call again now.",
 		})
 	}
 

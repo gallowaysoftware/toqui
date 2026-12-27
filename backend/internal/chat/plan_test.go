@@ -85,6 +85,13 @@ func TestWantsOnlyIdeas(t *testing.T) {
 		"where could we eat? please do not add any of them for now.",
 		"what else is there? don't add yet",
 		"give me some ideas, don't save them",
+		"Just give me three ideas for a rainy afternoon on day 5 — ideas only for now, don't book anything.",
+		"just need three ideas for now",
+		"Just three ideas for something for a rainy afternoon on Sunday please, and that's all for now",
+		"Tu peux nous proposer trois idées d'activité calme ? On veut juste des idées pour l'instant.",
+		"Nur ein paar Ideen für Samstag bitte",
+		"Solo ideas por ahora, gracias",
+		"土曜の午後、アイデアだけください",
 	} {
 		if !wantsOnlyIdeas(message) || HoldFor(message) != HoldIdeas {
 			t.Errorf("%q asks for ideas only", message)
@@ -112,6 +119,10 @@ func TestWantsOnlyIdeas(t *testing.T) {
 		"just ideas for day 2, but add the museum to day 3",
 		"day 3 is full, don't add anything",
 		"just some ideas we had: shrine on day 1, ramen on day 2",
+		"just add the ideas to day 3",
+		"Just give me three ideas for day 2 and add the best one",
+		"juste des idées pour lundi, et ajoute le musée à mardi",
+		"book anything you like for day 3",
 	} {
 		if wantsOnlyIdeas(message) {
 			t.Errorf("%q does not ask for ideas only", message)

@@ -1,0 +1,201 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/gallowaysoftware/toqui/backend/internal/ai"
+	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
+)
+
+func TestDatesNamed(t *testing.T) {
+	for said, want := range map[string]string{
+		`Add "Thermal bath" on 22 Nov pleaes`:         "11-22",
+		"Can you add it on 3 May please?":             "05-03",
+		"Move the train to November 2, not the 1st.":  "11-02",
+		"on March 20th, 2027":                         "03-20-2027",
+		"am 5. März und am 7. Dezember":               "03-05 12-07",
+		"le vendredi 18 juin à 13h00":                 "06-18",
+		"el lunes 11 de enero, por favor":             "01-11",
+		"il 1º febbraio, em 4 de março":               "02-01 03-04",
+		"6月18日に":                                      "06-18",
+		"2027-03-14":                                  "03-14-2027",
+		"in March 2027, day 5, 12 marbles, at 18:45":  "",
+		"may 1 person skip it? we are 2 mayors":       "05-01",
+		"room 12, table for 4 on Friday, flight 1130": "",
+	} {
+		var got []string
+		for _, d := range datesNamed(said) {
+			s := time.Date(2000, d.month, d.day, 0, 0, 0, 0, time.UTC).Format("01-02")
+			if d.year != 0 {
+				s += "-" + time.Date(d.year, 1, 1, 0, 0, 0, 0, time.UTC).Format("2006")
+			}
+			got = append(got, s)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("datesNamed(%q) = %v, want %s", said, got, want)
+		}
+	}
+}
+
+func TestTimeNamed(t *testing.T) {
+	for said, want := range map[string]string{
+		`Add "Swimming pool break" to our Friday plans at 18:45, please.`: "18:45",
+		"Jazz evening le vendredi 18 juin à 13h00 ?":                      "13:00",
+		"dinner at 7pm":                       "19:00",
+		"brunch 11.30 am? no: 11:30 a.m.":     "11:30",
+		"um 9 Uhr":                            "09:00",
+		"12am snack":                          "00:00",
+		"18時30分にラーメン":                         "18:30",
+		"add ramen, we land at 18:45":         "18:45", // held once, and then saved without
+		"nothing before 10am":                 "",
+		"from 9:00 to 11:00":                  "",
+		"we want ramen and it closes by 9 pm": "",
+		"add a hike of 3 hours":               "",
+		"it costs 12.50":                      "",
+	} {
+		if got := timeNamed(said); got != want {
+			t.Errorf("timeNamed(%q) = %q, want %q", said, got, want)
+		}
+	}
+}
+
+// saves stands for create_itinerary_items, and keeps what it was sent.
+type saves struct{ sent []string }
+
+func (s *saves) Definition() ai.ToolDefinition {
+	return ai.ToolDefinition{Name: "create_itinerary_items"}
+}
+
+func (s *saves) Execute(_ context.Context, args json.RawMessage) (json.RawMessage, error) {
+	s.sent = append(s.sent, string(args))
+	return json.RawMessage(`{}`), nil
+}
+
+func TestHoldWrongDays_ByWhatTheMessageNames(t *testing.T) {
+	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC) // a Friday; today is Day 3 of 7
+	for _, tc := range []struct{ name, said, args, status, sent string }{
+		{"a date that is not of the trip", "add a spa on 22 Nov", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"with its weekday", "add a spa on Friday 8 January", `{"items":[{"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"a date that is not of the trip, and a day", "we fly home on 8 January, add a spa on day 4", `{"items":[{"day_number":4,"title":"Spa"}]}`, "", `{"items":[{"day_number":4,"title":"Spa"}]}`},
+		{"another date than the one named", "add a spa on December 29", `{"items":[{"day_number":4,"title":"Spa"}]}`, "another_day_was_named", ""},
+		{"the date named", "add a spa on December 29", `{"items":[{"day_number":5,"title":"Spa"}]}`, "", `{"items":[{"day_number":5,"title":"Spa"}]}`},
+		{"no day, and a date named", "add a spa on December 29", `{"items":[{"title":"Spa"}]}`, "", `{"items":[{"day_number":5,"title":"Spa"}]}`},
+		{"no day, and a weekday named", "add a spa to our Monday plans", `{"items":[{"title":"Spa"}]}`, "", `{"items":[{"day_number":4,"title":"Spa"}]}`},
+		{"no day, and two named", "add a spa on Monday or on Tuesday", `{"items":[{"title":"Spa"}]}`, "", `{"items":[{"title":"Spa"}]}`},
+		{"beside another item", "add a spa on Monday", `{"items":[{"title":"Spa","after":"3a20af00"}]}`, "", `{"items":[{"title":"Spa","after":"3a20af00"}]}`},
+		{"yesterday on today", "we had lunch at Marlow yesterday, note it", `{"items":[{"day_number":3,"title":"Lunch"}]}`, "another_day_was_named", ""},
+		{"yesterday", "lunch at Marlow yesterday, note it", `{"items":[{"day_number":2,"title":"Lunch"}]}`, "", `{"items":[{"day_number":2,"title":"Lunch"}]}`},
+		{"yesterday, with no day", "Mittagessen gestern im Marlow, bitte notieren", `{"items":[{"title":"Lunch"}]}`, "", `{"items":[{"day_number":2,"title":"Lunch"}]}`},
+		{"yesterday, and another day", "yesterday was hard, add a spa today", `{"items":[{"day_number":3,"title":"Spa"}]}`, "", `{"items":[{"day_number":3,"title":"Spa"}]}`},
+		{"a time that is left out", "add jazz at 18:45", `{"items":[{"day_number":4,"title":"Jazz"}]}`, "a_time_was_named", ""},
+		{"a time", "add jazz at 18:45", `{"items":[{"day_number":4,"title":"Jazz","start_time":"18:45"}]}`, "", `{"items":[{"day_number":4,"title":"Jazz","start_time":"18:45"}]}`},
+		{"a time and several items", "plan day 4, dinner at 18:45", `{"items":[{"day_number":4,"title":"Jazz"},{"day_number":4,"title":"Tea"}]}`, "", `{"items":[{"day_number":4,"title":"Jazz"},{"day_number":4,"title":"Tea"}]}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			save := &saves{}
+			raw, err := holdWrongDays([]tools.Tool{save}, tc.said, start, 3, 7)[0].Execute(context.Background(), json.RawMessage(tc.args))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got struct{ Status string }
+			_ = json.Unmarshal(raw, &got)
+			if got.Status != tc.status || strings.Join(save.sent, " ") != tc.sent && !sameJSON(save.sent, tc.sent) {
+				t.Errorf("status %q, sent %v: %s", got.Status, save.sent, raw)
+			}
+		})
+	}
+}
+
+type tripUpdate struct{ saves }
+
+func (*tripUpdate) Definition() ai.ToolDefinition { return ai.ToolDefinition{Name: "update_trip"} }
+
+func TestHoldWrongDays_NotOnceTheTripIsChanged(t *testing.T) {
+	save, start := &saves{}, time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	gated := holdWrongDays([]tools.Tool{save, &tripUpdate{}}, "the trip starts on 3 May now, add a spa that day", start, 1, 7)
+	for _, i := range []int{1, 0} {
+		if _, err := gated[i].Execute(context.Background(), json.RawMessage(`{"items":[{"day_number":1,"title":"Spa"}]}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(save.sent) != 1 {
+		t.Error("a date of the new dates was held")
+	}
+}
+
+func sameJSON(sent []string, want string) bool {
+	if len(sent) != 1 || want == "" {
+		return false
+	}
+	var a, b any
+	_ = json.Unmarshal([]byte(sent[0]), &a)
+	_ = json.Unmarshal([]byte(want), &b)
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+func TestOverLine(t *testing.T) {
+	end := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		at, zone string
+		over     bool
+	}{
+		{"2026-12-26T14:00:00Z", "Asia/Tokyo", false},
+		{"2026-12-26T16:00:00Z", "Asia/Tokyo", true},
+		{"2026-12-27T01:00:00Z", "America/Toronto", false},
+		{"2026-12-27T06:00:00Z", "", false}, // still the 26th somewhere
+		{"2026-12-27T13:00:00Z", "", true},
+	} {
+		now, _ := time.Parse(time.RFC3339, tc.at)
+		if got := overLine(now, "", tc.zone, &end); strings.Contains(got, "THIS TRIP IS OVER: its last day was Saturday, December 26, 2026, yesterday.") != tc.over {
+			t.Errorf("at %s in %q: %q", tc.at, tc.zone, got)
+		}
+	}
+}
+
+func TestMove_WhatIsBookedIsHeldOnce(t *testing.T) {
+	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	plan := func(dinnerOn int) *fakePlan {
+		items := kyoto()
+		items[3].BookingDate = pgtype.Date{Time: start.AddDate(0, 0, dinnerOn-1), Valid: true}
+		return &fakePlan{items: items, trip: dbgen.Trip{StartDate: pgtype.Date{Time: start, Valid: true}}}
+	}
+	const dinner, hike = dinnerID, hikeID
+	for _, tc := range []struct {
+		name, args string
+		bookedFor  int
+		held       bool
+	}{
+		{"off its day", `{"items":["` + dinner + `"],"to_day":5,"existing":"keep"}`, 7, true},
+		{"next to an item of another day", `{"items":["` + dinner + `"],"after":"` + hike + `","existing":"keep"}`, 7, true},
+		{"within its day", `{"items":["` + dinner + `"],"to_day":7,"existing":"keep"}`, 7, false},
+		{"back to its day", `{"items":["` + dinner + `"],"to_day":6,"existing":"keep"}`, 6, false},
+		{"what is not booked", `{"items":["` + hike + `"],"to_day":5,"existing":"keep"}`, 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := plan(tc.bookedFor)
+			move := NewMoveItineraryTool(p, uuid.New(), uuid.New())
+			move.turn = &planTurn{}
+			_, raw := runPlanTool(t, move, tc.args)
+			if held := strings.Contains(raw, "it_is_booked"); held != tc.held || (len(p.calls) == 0) != tc.held {
+				t.Fatalf("held = %v with %d changes: %s", held, len(p.calls), raw)
+			}
+		})
+	}
+	turn := &planTurn{}
+	for i, want := range []bool{true, true, false} {
+		if got := turn.holdsBooked(i / 2); got != want {
+			t.Errorf("call %d held = %v", i, got)
+		}
+	}
+}

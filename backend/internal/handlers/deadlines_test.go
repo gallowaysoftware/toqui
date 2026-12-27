@@ -53,6 +53,7 @@ func TestDeadlineLines(t *testing.T) {
 	bookings := []dbgen.Booking{
 		{ID: uuid.New(), Title: "Far tour", StartTime: starts(31, 0), Timezone: tokyo, RawSource: text("free until 3 days before the start")},
 		{ID: uuid.New(), Title: "Walking tour", StartTime: starts(28, 0), Timezone: tokyo, RawSource: text("Free cancellation up to 24 hours before")},
+		{ID: uuid.New(), Title: "Dinner", StartTime: starts(28, 10), Timezone: tokyo},
 		{ID: uuid.New(), Title: "Over", StartTime: starts(26, 0), Timezone: tokyo, RawSource: text("24 hours before")},
 		{ID: uuid.New(), Title: "Far, no terms", StartTime: starts(31, 1), Timezone: tokyo},
 		{ID: uuid.New(), Title: "Guessed", StartTime: starts(28, 9), Timezone: text("UTC"), ZoneGuessed: true, RawSource: text("24 hours before")},
@@ -64,12 +65,11 @@ func TestDeadlineLines(t *testing.T) {
 		return dbgen.ItineraryItem{DayNumber: pgtype.Int4{Int32: n, Valid: true}, LocalStartTime: clock.Of(minute), Title: text(title)}
 	}
 	back := dbgen.ItineraryItem{BookingID: pgtype.UUID{Bytes: flight.ID, Valid: true}, Title: text("Flight back"), StartTime: starts(27, 9), Timezone: tokyo}
-	start := pgtype.Date{Time: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), Valid: true}
-	got := deadlineLines(now, "Asia/Tokyo", start, bookings, []dbgen.ItineraryItem{day(4, 14*60+30, "Tea ceremony"), day(3, 8*60, "Shrine"), back})
+	got := deadlineLines(now, bookings, []dbgen.ItineraryItem{day(4, 14*60+30, "Tea ceremony"), day(3, 8*60, "Shrine"), back})
 	for _, want := range []string{
 		`- Walking tour starts 09:00 on Monday, December 28, 2026 (Asia/Tokyo). Its mail: "Free cancellation up to 24 hours before": 24 hours before is 09:00 on Sunday, December 27, 2026: PASSED 2 min ago.` + "\n",
 		`- Far tour starts 09:00 on Thursday, December 31, 2026 (Asia/Tokyo). Its mail: "free until 3 days before the start": 3 days before is 09:00 on Monday, December 28, 2026: STILL OPEN, 23 h 58 min left.`,
-		"- Tea ceremony starts 14:30 on Monday, December 28, 2026 (Asia/Tokyo). No mail names a notice; if one of these applies: 24 hours before is 14:30 on Sunday, December 27, 2026: STILL OPEN, 5 h 28 min left. 48 hours before is",
+		"- Dinner starts 19:00 on Monday, December 28, 2026 (Asia/Tokyo). No mail names a notice; if one of these applies: 24 hours before is 19:00 on Sunday, December 27, 2026: STILL OPEN, 9 h 58 min left. 48 hours before is",
 		`- Guessed starts 09:00 on Monday, December 28, 2026 (on the clock there, in a time zone that is not known). Its mail: "24 hours before": 24 hours before is 09:00 on Sunday, December 27, 2026 on that clock.` + "\n",
 		"- Inn starts Monday, December 28, 2026 (Asia/Tokyo, hour not known). ",
 		"24 hours before is Sunday, December 27, 2026: that is TODAY, so it may have passed already.",
@@ -81,12 +81,12 @@ func TestDeadlineLines(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
 	}
-	for _, not := range []string{"Over", "no terms", "Shrine", "Flight out"} {
+	for _, not := range []string{"Over", "no terms", "Shrine", "Tea ceremony", "Flight out"} {
 		if strings.Contains(got, not) {
 			t.Errorf("%q is in\n%s", not, got)
 		}
 	}
-	if got := deadlineLines(now, "Asia/Tokyo", start, nil, nil); got != "" {
+	if got := deadlineLines(now, nil, nil); got != "" {
 		t.Errorf("with nothing ahead = %q", got)
 	}
 }
