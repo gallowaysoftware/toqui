@@ -33,6 +33,8 @@ const (
 	maxTripYears = 10
 )
 
+const clockLayout = "15:04 on " + dateFormatToday
+
 // localDateUnknown follows today's date whenever it is not known to be the
 // traveler's own.
 const localDateUnknown = "the traveler's local date may differ by a day"
@@ -54,7 +56,6 @@ func todayLine(now time.Time, deviceZone, tripZone string) string {
 // tells it: a wrong hour is worse than none. Where the device is in another zone
 // than the trip it gives both.
 func clockLine(now time.Time, deviceZone, tripZone string) string {
-	const layout = "15:04 on " + dateFormatToday
 	here, known := booking.LoadZone(deviceZone)
 	there, planned := booking.LoadZone(tripZone)
 	line := ""
@@ -62,24 +63,13 @@ func clockLine(now time.Time, deviceZone, tripZone string) string {
 	case !known && !planned:
 		return ""
 	case !known:
-		line = fmt.Sprintf("It is now %s on the trip (%s).", now.In(there).Format(layout), there)
+		line = fmt.Sprintf("It is now %s on the trip (%s).", now.In(there).Format(clockLayout), there)
 	default:
-		line = fmt.Sprintf("It is now %s where the traveler is (%s).", now.In(here).Format(layout), here)
-		if planned && now.In(here).Format(layout) != now.In(there).Format(layout) {
-			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(layout))
+		line = fmt.Sprintf("It is now %s where the traveler is (%s).", now.In(here).Format(clockLayout), here)
+		if planned && now.In(here).Format(clockLayout) != now.In(there).Format(clockLayout) {
+			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(clockLayout))
 		}
 	}
-	soon := now.Add(24 * time.Hour)
-	limit := ""
-	switch {
-	case !known:
-		limit = soon.In(there).Format(layout)
-	case planned && now.In(here).Format(layout) != now.In(there).Format(layout):
-		limit = fmt.Sprintf("%s (%s), which is %s (%s),", soon.In(here).Format(layout), here, soon.In(there).Format(layout), there)
-	default:
-		limit = soon.In(here).Format(layout)
-	}
-	line += fmt.Sprintf(" What starts before %s is less than 24 hours away: a deadline of 24 hours before it HAS PASSED.", limit)
 	return line + " What the plan has before now is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
 }
 

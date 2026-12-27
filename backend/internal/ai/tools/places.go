@@ -139,6 +139,6 @@ func placeUnavailable(reason string) (json.RawMessage, error) {
 	return json.Marshal(map[string]any{
 		"status":  "no_place_data",
 		"places":  []any{},
-		"message": reason + " Answer from your existing knowledge and tell the user you cannot verify live details (current hours, ratings, exact address) without it.",
+		"message": reason + " Answer what you can from general knowledge, but give no address, phone number, opening hours, rating or distance from memory: say that you could not look it up, and that a map app or the place itself has it.",
 	})
 }

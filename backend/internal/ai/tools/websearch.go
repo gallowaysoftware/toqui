@@ -122,7 +122,7 @@ func webSearchUnavailable(reason string) (json.RawMessage, error) {
 	return json.Marshal(map[string]any{
 		"status":  "no_web_access",
 		"results": []any{},
-		"message": reason + " Proceed using your existing knowledge and tell the user you cannot verify time-sensitive details (current opening hours, prices, closures) without web access. Then continue answering their question with the information you have.",
+		"message": reason + " Answer what you can from general knowledge, but give no address, phone number, opening hours, price or closure from memory: say that you could not look it up, and where the traveler can see it. Then continue with the rest of their question.",
 	})
 }
 

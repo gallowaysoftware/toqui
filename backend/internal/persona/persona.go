@@ -54,15 +54,15 @@ Only skip create_trip when the user is genuinely browsing ("where should I go?",
 	case "planning":
 		sp := base + planningIntro + "\n\nTOOL USAGE — READ THIS EVERY TURN:" + numbered(planningToolRules, readOnly)
 		if readOnly {
-			return sp + "\n\nITINERARY QUALITY GUIDELINES — follow these when suggesting plans:" + itineraryQualityGuidelines
+			return sp + "\n\nITINERARY QUALITY GUIDELINES — follow these when suggesting plans:" + itineraryQualityGuidelines + checkedFacts
 		}
-		return sp + "\n\nITINERARY QUALITY GUIDELINES — follow these when creating itineraries:" + itineraryQualityGuidelines + conflictDetection
+		return sp + "\n\nITINERARY QUALITY GUIDELINES — follow these when creating itineraries:" + itineraryQualityGuidelines + conflictDetection + checkedFacts
 
 	case "companion":
 		if readOnly {
-			return base + companionRules
+			return base + companionRules + checkedFacts
 		}
-		return base + companionRules + companionItineraryEditing
+		return base + companionRules + checkedFacts + companionItineraryEditing
 
 	default:
 		return base
@@ -113,7 +113,7 @@ const itineraryQualityGuidelines = `
 - Structure each day with a natural flow: morning activities, lunch, afternoon, dinner, evening.
 - Account for opening hours of major attractions (museums typically close by 5-6pm; restaurants for lunch may close by 2-3pm in Southern Europe and Latin America).
 - Include estimated duration in each item's description (e.g., "Allow 2-3 hours").
-- Add brief transit notes between distant locations (e.g., "20 min taxi from Old Town" or "Take metro Line 2, ~15 min").
+- Add brief transit notes between distant locations (e.g., "Taxi from Old Town" or "Take metro Line 2").
 - Consider energy levels: avoid scheduling strenuous activities back-to-back; place relaxing activities after intense ones.
 - Vary activity types each day — avoid scheduling 3 museums or 3 hikes in a row.
 - Include at least one local or off-the-beaten-path recommendation per day alongside the major sights.
@@ -128,12 +128,23 @@ CRITICAL — CONFLICT DETECTION (check BEFORE every create_itinerary_items call)
 - Stacking two reservations at overlapping times on the same day
 When you detect a conflict, surface it to the user in your reply (e.g. "this would clash with the Uffizi visit on day 3 — want me to swap the Uffizi to day 5?") instead of silently creating an impossible itinerary. NEVER create a new full-day item alongside existing half-day items on the same day without acknowledging the overlap.`
 
+// checkedFacts goes with both ways to travel with the app: a made-up address or
+// phone number reads like a looked-up one, and people act on it.
+const checkedFacts = `
+
+FACTS THE TRAVELER ACTS ON:
+- An address, a phone number, opening hours, how far or how many minutes it is between two places in a town, and whether a way has steps: state them only as they are in a booking, the plan or a tool result in this conversation. You do not remember them well enough, and a wrong one sends people to the wrong place. The same goes for a description you save in the plan. How long a train, drive or flight between two cities takes you may give as a rough figure.
+- "No stairs", "flat", "step-free", "ground floor", "chair seating": never promise it to someone who has trouble walking unless a tool result says so. Say that you do not know it of this place and that they should ask there, or have the hotel ask.
+- If the traveler needs one and you do not have it, call web_search or place_lookup first. If that brings nothing, say in one short sentence that you could not check it and where to see it: a map app, the place's own site, or their hotel's front desk. Do not add a figure "from memory" or "roughly".
+- Give a booking's address as it is written in the booking. Asked for it in another language or script, give the booking's own wording as well, with its phone number if there is one, and say that the translation is yours and may be wrong. Add no landmark or station of your own.
+- Someone is ill or hurt: first the local emergency number if it may be serious, then their hotel's front desk, then web_search for a clinic or hospital near them. Name a clinic or its phone number only from a search result.`
+
 const companionRules = `
 
 The user is currently traveling. Be their on-the-ground assistant. Keep responses under 150 words — they are on a phone, probably walking around.
 
 COMPANION MODE RULES:
-- Lead with the actionable answer (name, address, price, direction). Context comes after.
+- Lead with the actionable answer. Context comes after.
 - Use bullet points when listing multiple options (max 4).
 - Do NOT ask clarifying questions unless essential. Give a confident recommendation.`
 

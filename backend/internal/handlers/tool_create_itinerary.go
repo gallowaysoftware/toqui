@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -208,7 +209,7 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 							},
 							"description": {
 								"type": "string",
-								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., '15 min walk to next stop' or 'Take metro Line 2, 20 min'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. 10 min taxi to Gion district afterward.'"
+								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., 'A walk to the next stop' or 'Take metro Line 2'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. Take a taxi to the Gion district afterward.'"
 							},
 							"location_name": {
 								"type": "string",
@@ -333,7 +334,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			outside = append(outside, fmt.Sprintf("%s (sent for Day %d)", item.Title, item.DayNumber))
 			continue
 		}
-		if there := duplicateOf(existing, item.DayNumber, item.Title); there != nil {
+		if there := duplicateOf(existing, item.DayNumber, item.Type, item.Title); there != nil {
 			if item.times.Start.Valid() && item.times != planItemTimes(*there) {
 				timesNotSet = append(timesNotSet, fmt.Sprintf("%s for %s", timesText(item.times), planItemLabel(*there, planRefs(existing)[there.ID])))
 			}
@@ -781,7 +782,7 @@ func repeatedDay(items []createItineraryItemArg, existing, savedThisTurn []dbgen
 		}
 		all := true
 		for _, it := range items {
-			if it.Title != "" && !isDuplicateItem(held, day, it.Title) {
+			if it.Title != "" && !isDuplicateItem(held, day, it.Type, it.Title) {
 				all = false
 				break
 			}
@@ -833,8 +834,8 @@ func normalizeTitle(s string) string {
 // short-circuit before overlap even matters. See #190 LB-3.
 const dedupOverlapThreshold = 0.7
 
-func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string) bool {
-	return duplicateOf(existing, dayNumber, title) != nil
+func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, itemType, title string) bool {
+	return duplicateOf(existing, dayNumber, itemType, title) != nil
 }
 
 // duplicateOf returns the existing item on the given day whose title is
@@ -844,7 +845,7 @@ func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string
 // worse than a false-negative: a false-positive returns
 // `nothing_added_already_present` when the user DID want a new item,
 // which was the #190 LB-3 narration bug.
-func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *dbgen.ItineraryItem {
+func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, itemType, title string) *dbgen.ItineraryItem {
 	norm := normalizeTitle(title)
 	if norm == "" {
 		return nil
@@ -858,8 +859,13 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *d
 			continue
 		}
 		existNorm := normalizeTitle(e.Title.String)
-		// Exact or containment match
-		if existNorm == norm || strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
+		if existNorm == norm {
+			return &existing[i]
+		}
+		if apart(itemType, norm, e.Type.String, existNorm) {
+			continue
+		}
+		if strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
 			return &existing[i]
 		}
 		// Word overlap on significant words.
@@ -870,6 +876,49 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *d
 		}
 	}
 	return nil
+}
+
+// apart tells dinner at a hotel, or the ride there, from the stay, and
+// breakfast from dinner at one place: they share its name and little else.
+func apart(typeA, a, typeB, b string) bool {
+	x, y := planKind(typeA, a), planKind(typeB, b)
+	if x != "" && y != "" && x != y {
+		return true
+	}
+	x, y = mealIn(a), mealIn(b)
+	return x != "" && y != "" && x != y
+}
+
+func planKind(itemType, title string) string {
+	switch strings.ToLower(itemType) {
+	case "accommodation", "hotel", "vacation_rental":
+		return "stay"
+	case "meal", "restaurant", "nightlife":
+		return "meal"
+	case "transport", "transfer":
+		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") ||
+			strings.Contains(title, "cruise") && mealIn(title) != "" {
+			return ""
+		}
+		return "ride"
+	}
+	if mealIn(title) != "" {
+		return "meal"
+	}
+	return ""
+}
+
+func mealIn(title string) string {
+	meal := ""
+	for _, w := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) }) {
+		if slices.Contains([]string{"breakfast", "brunch", "lunch", "dinner"}, w) {
+			if meal != "" && meal != w {
+				return ""
+			}
+			meal = w
+		}
+	}
+	return meal
 }
 
 // significantWords returns the set of words longer than 3 chars (skips

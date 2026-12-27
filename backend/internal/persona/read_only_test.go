@@ -22,14 +22,14 @@ func toquiAndExpert(t *testing.T) map[string]*Persona {
 // change to one has to be meant: it comes with a new hash here.
 func TestSystemPrompt_ForOwnersAndEditorsIsPinned(t *testing.T) {
 	want := map[string]string{
-		"toqui/":           "ccd3ede984cae81f201fa8fa2af757298728a8a6b0f0af2b5c5e9e45e710734a",
-		"toqui/selection":  "e3755fd3f19a17f6d3d14c1697bad9d4258ab000eea5fd06dba996b74ea419a9",
-		"toqui/planning":   "97be05bd7f2e96ebec0aa8d602877d318821a6c9d70aea16bc149a5c88b7b450",
-		"toqui/companion":  "0dac1fa2dc7e49c5efd5000949a8b2c928e2cd09e32a19843fbdd5e0081fbc0d",
-		"expert/":          "35d1215334ab07a36deb982c74637dada42216f9df6490d36571e3650e595183",
-		"expert/selection": "89e52ef8677aba056a1af96784dfc3f135cbefc586261648c51e952b542215e0",
-		"expert/planning":  "19a91cc153ecf708432399bf1f954454e751b433d0666cca38b08e43f20aeff1",
-		"expert/companion": "2178f9d27ee87d5d1c6320eb885f8913058b8f3bdb43e1ae8b350770d75438d7",
+		"toqui/":           "51443cdcf896c7a807f820526fa5186e19a8e89b53c0a8ee99e15a6346ae5d17",
+		"toqui/selection":  "5648503dfe68934f1e59a7478e04854d8e7f3a88b262d85cd59a853deca0cfc3",
+		"toqui/planning":   "9b9d52c23f2b49d1b887fc5d601e0a42b13d5da5ba042cdad68856e949ef42fd",
+		"toqui/companion":  "6f7cec21b666b7f8c22f08b860ef3c24187862e60f34bf72e7879a695d83f77e",
+		"expert/":          "5d5385c0ad1fb48b3df96337a14cf488af95a480e44ee50bcd42077d8716837f",
+		"expert/selection": "0dd8671255d595812504b44b74f15a5b7e11105ccfab16511b245373a8d2a7d0",
+		"expert/planning":  "ec1cb41f2c4635caf54b5e9e9ac5b3d0e98eda6c29582a927fffdc57290215a1",
+		"expert/companion": "c3c1ad10ee07cb2cfb0279bec53c2a29f5387c3eeb2827036b47f1df4d0f24d3",
 	}
 	for name, p := range toquiAndExpert(t) {
 		for _, mode := range []string{"", "selection", "planning", "companion"} {

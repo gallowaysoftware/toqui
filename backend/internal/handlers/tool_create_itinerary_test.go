@@ -254,7 +254,7 @@ func TestIsDuplicateItem(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := isDuplicateItem(tc.existing, 1, tc.title)
+			got := isDuplicateItem(tc.existing, 1, "", tc.title)
 			if got != tc.want {
 				t.Errorf("isDuplicateItem(%q) = %v, want %v", tc.title, got, tc.want)
 			}
@@ -576,6 +576,37 @@ func TestFillMissingOrder(t *testing.T) {
 	for i, w := range want {
 		if items[i].OrderInDay != w {
 			t.Errorf("item %q: order %d, want %d", items[i].Title, items[i].OrderInDay, w)
+		}
+	}
+}
+
+func TestIsDuplicateItem_AtTheHotel(t *testing.T) {
+	stay := dbgen.ItineraryItem{DayNumber: pgtype.Int4{Int32: 1, Valid: true}, Type: pgtype.Text{String: "hotel", Valid: true}, Title: pgtype.Text{String: "Hotel Kanra Kyoto stay", Valid: true}}
+	lunch := dbgen.ItineraryItem{DayNumber: stay.DayNumber, Type: pgtype.Text{String: "meal", Valid: true}, Title: pgtype.Text{String: "Lunch at Hotel Kanra Kyoto", Valid: true}}
+	cruise := dbgen.ItineraryItem{DayNumber: stay.DayNumber, Type: pgtype.Text{String: "transport", Valid: true}, Title: pgtype.Text{String: "Seine dinner cruise", Valid: true}}
+	for _, tc := range []struct {
+		there       dbgen.ItineraryItem
+		kind, title string
+		want        bool
+	}{
+		{stay, "meal", "Dinner at Hotel Kanra Kyoto", false},
+		{stay, "transport", "Taxi to Hotel Kanra Kyoto", false},
+		{stay, "accommodation", "Hotel Kanra Kyoto", true},
+		{stay, "activity", "Check in at Hotel Kanra Kyoto", true},
+		{lunch, "meal", "Dinner at Hotel Kanra Kyoto", false},
+		{lunch, "meal", "Lunch, Hotel Kanra Kyoto", true},
+		{lunch, "meal", "Dinner: Hotel Kanra Kyoto", false},
+		{stay, "activity", "Dinner at Hotel Kanra Kyoto", false},
+		{stay, "transport", "Check in at Hotel Kanra Kyoto", true},
+		{stay, "meal", "Hotel Kanra Kyoto stay", true},
+		{stay, "nightlife", "Drinks at Hotel Kanra Kyoto", false},
+		{lunch, "transport", "Taxi to Hotel Kanra Kyoto", false},
+		{lunch, "transport", "Taxi to lunch at Hotel Kanra Kyoto", false},
+		{stay, "transport", "Taxi to dinner at Hotel Kanra Kyoto", false},
+		{cruise, "meal", "Dinner cruise on the Seine", true},
+	} {
+		if got := isDuplicateItem([]dbgen.ItineraryItem{tc.there}, 1, tc.kind, tc.title); got != tc.want {
+			t.Errorf("%s %q beside %q = %v, want %v", tc.kind, tc.title, tc.there.Title.String, got, tc.want)
 		}
 	}
 }
