@@ -41,6 +41,7 @@ type Booking struct {
 	MailIssuedAt      pgtype.Timestamptz `json:"mail_issued_at"`
 	SameAs            pgtype.UUID        `json:"same_as"`
 	Outdated          bool               `json:"outdated"`
+	CancelledFlights  json.RawMessage    `json:"cancelled_flights"`
 }
 
 type ChatMessage struct {

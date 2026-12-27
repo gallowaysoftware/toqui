@@ -661,6 +661,13 @@ func flightState(t *testing.T, env *TestEnv, userID, tripID uuid.UUID, fail func
 			} else if len(journeys) > 1 {
 				title = journeyName(j, len(j) > 1 && j[0].DepartureAirport == j[len(j)-1].ArrivalAirport, title)
 			}
+			switch off := len(slices.DeleteFunc(slices.Clone(j), func(l booking.FlightLeg) bool { return !booking.LegCancelled(b, l) })); off {
+			case 0:
+			case len(j):
+				title = "Cancelled: " + title
+			default:
+				title = "Part cancelled: " + title
+			}
 			leaves := j[0].DepartureTime
 			if leaves == "" {
 				if it.Title.String != title || it.BookingDate.Valid || it.DayNumber.Int32 != 0 || it.StartTime.Valid {

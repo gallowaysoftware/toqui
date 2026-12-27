@@ -32,6 +32,7 @@ func ForMember(ctx context.Context, q memberQueries, readerID, tripID uuid.UUID)
 	}
 	bookings = oncePerReservation(bookings, readerID)
 	for i := range bookings {
+		bookings[i].Title = ShownTitle(bookings[i])
 		if bookings[i].UserID != readerID {
 			bookings[i].RawSource = pgtype.Text{}
 			bookings[i].DetailsJson = sharedDetails(bookings[i].DetailsJson)

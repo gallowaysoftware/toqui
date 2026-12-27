@@ -56,6 +56,11 @@ func (s *stubQueries) FindBookingByConfirmationCode(ctx context.Context, arg dbg
 	return dbgen.Booking{}, nil
 }
 
+func (s *stubQueries) SetBookingCancelled(_ context.Context, arg dbgen.SetBookingCancelledParams) (dbgen.Booking, error) {
+	s.tb.Fatalf("unexpected stubQueries.SetBookingCancelled(%+v)", arg)
+	return dbgen.Booking{}, nil
+}
+
 func (s *stubQueries) FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) (dbgen.Booking, error) {
 	if s.findBookingFuzzyFn != nil {
 		return s.findBookingFuzzyFn(ctx, arg)

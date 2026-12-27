@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/auth"
+	"github.com/gallowaysoftware/toqui/backend/internal/booking"
 	"github.com/gallowaysoftware/toqui/backend/internal/clock"
 	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
@@ -161,6 +162,9 @@ func (h *SearchHandler) HandleSearchBookings(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	for i, b := range bookings {
+		bookings[i].Title = booking.ShownTitle(b)
+	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]any{
 		"bookings": bookings,

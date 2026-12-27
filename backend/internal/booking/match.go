@@ -119,7 +119,7 @@ func otherAirport(a, b string) bool {
 // titledRoute reads the airports back from a title JourneyTitle made. to may
 // have the flight numbers after it, or a code of its own in brackets.
 func titledRoute(title string) (from, to string, ok bool) {
-	route, ok := strings.CutPrefix(title, "Flight ")
+	route, ok := strings.CutPrefix(withoutMark(title), "Flight ")
 	if !ok {
 		return "", "", false
 	}
