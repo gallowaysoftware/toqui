@@ -1490,19 +1490,18 @@ func stripCodeFences(s string) string {
 
 // Update edits a booking of userID's. On a trip, its plan items take its new
 // times and the trip's dates follow, with the edit or not at all.
-func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, params dbgen.UpdateBookingParams) (*dbgen.Booking, error) {
-	params.ID = bookingID
-	params.UserID = userID
+func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit Edit) (*dbgen.Booking, error) {
+	edit.ID = bookingID
+	edit.UserID = userID
 	existing, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
 	if err != nil {
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
-	if title, ok := params.Title.(string); ok && len(cancelledFlights(existing)) > 0 {
-		// The caller read the title with the mark on it.
-		params.Title = withoutMark(title)
-	}
 	if !existing.TripID.Valid {
-		booking, err := s.queries.UpdateBooking(ctx, params)
+		if err := edit.of(dbgen.Trip{}, existing); err != nil {
+			return nil, fmt.Errorf("update booking: %w", err)
+		}
+		booking, err := s.queries.UpdateBooking(ctx, edit.UpdateBookingParams)
 		if err != nil {
 			return nil, fmt.Errorf("update booking: %w", err)
 		}
@@ -1510,12 +1509,31 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, param
 	}
 	var booking dbgen.Booking
 	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		// A mail may have changed it until the trip was locked.
 		var err error
-		if booking, err = q.UpdateBooking(ctx, params); err != nil {
+		if existing, err = q.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID}); err != nil {
 			return err
 		}
+		if err := edit.of(tr, existing); err != nil {
+			return err
+		}
+		if booking, err = q.UpdateBooking(ctx, edit.UpdateBookingParams); err != nil {
+			return err
+		}
+		if was, now := itemDescription(existing), itemDescription(booking); was != now {
+			if err := q.DescribeBookingItems(ctx, dbgen.DescribeBookingItemsParams{
+				BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID, Was: []string{was.String, oldItemDescription(existing)}, Description: now,
+			}); err != nil {
+				return err
+			}
+		}
 		had := planBefore{parts: planParts(tr, existing)}
+		// A name for flights there and back says less of the first than its own.
+		renames := len(LaterJourneys(existing)) == 0
 		for _, it := range planItems(tr, existing) {
+			if renames {
+				had.titles = append(had.titles, it.title)
+			}
 			had.marks = append(had.marks, it.mark)
 		}
 		return syncPlanItems(ctx, q, tr, userID, bookingID, had)

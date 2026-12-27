@@ -102,6 +102,7 @@ type bundleDayItem struct {
 	Longitude          float64 `json:"longitude,omitempty"`
 	EstimatedCostCents *int64  `json:"estimated_cost_cents,omitempty"`
 	CostCurrency       string  `json:"cost_currency,omitempty"`
+	BookingID          string  `json:"booking_id,omitempty"`
 }
 
 type bundleBooking struct {
@@ -112,6 +113,8 @@ type bundleBooking struct {
 	ConfirmationCode string `json:"confirmation_code,omitempty"`
 	StartTime        string `json:"start_time,omitempty"`
 	EndTime          string `json:"end_time,omitempty"`
+	LocalStart       string `json:"local_start,omitempty"`
+	LocalEnd         string `json:"local_end,omitempty"`
 	Address          string `json:"address,omitempty"`
 	DetailsJSON      string `json:"details_json,omitempty"`
 	AddedByOther     bool   `json:"added_by_other,omitempty"`
@@ -486,6 +489,9 @@ func buildBundleItinerary(start pgtype.Date, items []dbgen.ItineraryItem, coords
 		}
 		// Without it the app can only show the time on the reader's own clock.
 		bi.Timezone = item.Timezone.String
+		if item.BookingID.Valid {
+			bi.BookingID = uuid.UUID(item.BookingID.Bytes).String()
+		}
 		bi.LocalStartTime = item.LocalStartTime.String()
 		bi.LocalEndTime = item.LocalEndTime.String()
 		if c, ok := coordsMap[item.ID]; ok && (c.Latitude != 0 || c.Longitude != 0) {
@@ -522,6 +528,7 @@ func buildBundleBookings(bookings []dbgen.Booking, reader uuid.UUID) []bundleBoo
 
 			AddedByOther: b.UserID != reader,
 		}
+		bb.LocalStart, bb.LocalEnd = booking.LocalTimes(b)
 		if b.Provider.Valid {
 			bb.Provider = b.Provider.String
 		}

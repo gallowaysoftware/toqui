@@ -167,6 +167,10 @@ func sameCancelled(a, b dbgen.Booking) bool {
 	return a.Type != "flight" || b.Type != "flight" || slices.Equal(off(a), off(b))
 }
 
+func titledByPerson(b dbgen.Booking) bool {
+	return b.EditedByPerson || slices.Contains(b.EditedFields, "title")
+}
+
 // cancellations is what of a booking is cancelled now that a mail about it was
 // read: for a flight, the booked flights that are; for anything else, that it
 // is, in its title. coded is set where the mail gave the booking its code.
@@ -179,7 +183,7 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 	title, flights = b.Title, cancelledFlights(b)
 	if b.Type != "flight" {
 		// Any other title is the merge's to give, unless the traveler wrote it.
-		if p.MailKind == mailCancellation && !p.issuedBefore(b) && b.EditedByPerson && TransferTrips(b) == nil &&
+		if p.MailKind == mailCancellation && !p.issuedBefore(b) && titledByPerson(b) && TransferTrips(b) == nil &&
 			Cancelled(dbgen.Booking{Title: p.Title}) && !Cancelled(b) {
 			title = cancelledMark + withoutMark(b.Title)
 			if rides[p.Type] && p.inHoursOf(b).relationTo(b) == partOf {

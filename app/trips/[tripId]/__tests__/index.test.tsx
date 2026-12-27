@@ -105,7 +105,21 @@ const savedCopy = (savedBy: string) => ({
     end_date: "2027-06-03",
   },
   itinerary: [
-    { day_number: 1, items: [{ id: "s1", title: "Acropolis at opening" }] },
+    {
+      day_number: 1,
+      items: [
+        { id: "s1", title: "Acropolis at opening" },
+        { id: "s2", title: "Flight to Santorini", booking_id: "b9" },
+      ],
+    },
+  ],
+  bookings: [
+    {
+      id: "b9",
+      type: "flight",
+      title: "Aegean to Santorini",
+      local_start: "2027-06-01T17:30",
+    },
   ],
 });
 
@@ -149,6 +163,10 @@ vi.mock("lucide-react-native", () => {
     "MoreHorizontal",
     "Navigation",
     "Plane",
+    "Bus",
+    "CarTaxiFront",
+    "House",
+    "Ship",
     "Play",
     "Plus",
     "RefreshCw",
@@ -772,6 +790,21 @@ describe("trip page", () => {
       expect(screen.getByText("Acropolis at opening")).toBeTruthy();
       expect(screen.getByText("2 open days")).toBeTruthy();
       expect(screen.queryByText("Couldn't load this trip")).toBeNull();
+    });
+
+    it("lists the saved bookings, and opens one from the plan", () => {
+      state.offline = true;
+      state.tripError = new Error("Failed to fetch");
+      state.stored = savedCopy("owner-1");
+      show();
+      expect(screen.getAllByTestId("plan-item-open")).toHaveLength(1);
+      fireEvent.click(screen.getByRole("link", { name: /Flight to Santorini/ }));
+      expect(router.push).toHaveBeenLastCalledWith("/trips/t1/booking/b9");
+      fireEvent.click(screen.getByRole("tab", { name: /Bookings/ }));
+      fireEvent.click(
+        screen.getByRole("link", { name: /Aegean to Santorini/ }),
+      );
+      expect(router.push).toHaveBeenCalledTimes(2);
     });
 
     it("offers no sharing from the saved copy: a link is made and read on the server", () => {

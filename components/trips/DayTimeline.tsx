@@ -1,5 +1,5 @@
-import { StyleSheet, View, useWindowDimensions } from "react-native";
-import { Sparkles } from "lucide-react-native";
+import { Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import { ChevronRight, Sparkles } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/Button";
@@ -21,6 +21,8 @@ type Props = {
   blocks: DayBlock[];
   /** Asked of one open slot: the days it covers. Left out where the reader cannot plan, and the slots then only say they are open. */
   onAskIdeas?: (days: TripDay[]) => void;
+  /** What opening an item does, for one that stands for a booking the reader can see. */
+  openItem?: (item: ItineraryItem) => (() => void) | undefined;
 };
 
 /** "Sat 20 Mar", "Wed 24 Mar to Sat 27 Mar", or the day numbers when the trip has no dates. */
@@ -52,19 +54,26 @@ function dayNumbers(days: TripDay[], t: TFunction): string {
 export function ItineraryItemRow({
   item,
   showClock = true,
+  onOpen,
 }: {
   item: ItineraryItem;
   showClock?: boolean;
+  onOpen?: () => void;
 }) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const Icon = itemIcon(item.type);
   const clock = itemClock(item);
   return (
-    <View
-      style={[
+    <Pressable
+      onPress={onOpen}
+      disabled={!onOpen}
+      accessibilityRole={onOpen ? "link" : undefined}
+      testID={onOpen ? "plan-item-open" : undefined}
+      style={({ pressed }) => [
         styles.item,
         { backgroundColor: colors.surface, borderColor: colors.border },
+        pressed && styles.pressed,
       ]}
     >
       {showClock && (
@@ -100,7 +109,8 @@ export function ItineraryItemRow({
           </Text>
         ) : null}
       </View>
-    </View>
+      {onOpen ? <ChevronRight color={colors.textTertiary} size={18} /> : null}
+    </Pressable>
   );
 }
 
@@ -140,7 +150,7 @@ function OpenSlot({
 }
 
 /** The trip day by day: what happens when, and a slot wherever nothing is planned yet. */
-export function DayTimeline({ blocks, onAskIdeas }: Props) {
+export function DayTimeline({ blocks, onAskIdeas, openItem }: Props) {
   const { t, i18n } = useTranslation();
   const { colors } = useTheme();
   const isWide = useIsWide();
@@ -182,6 +192,7 @@ export function DayTimeline({ blocks, onAskIdeas }: Props) {
                     key={item.id}
                     item={item}
                     showClock={timed}
+                    onOpen={openItem?.(item)}
                   />
                 ))
               ) : (
@@ -218,6 +229,7 @@ const styles = StyleSheet.create({
   },
   time: { fontFamily: fonts.monoMedium, fontSize: 15 },
   zone: { fontFamily: fonts.body, fontSize: 11, letterSpacing: 0.6 },
+  pressed: { opacity: 0.7 },
   itemText: { flex: 1, minWidth: 0, gap: 2 },
   itemTitle: { fontFamily: fonts.bodySemibold, fontSize: 15 },
   itemSub: { fontFamily: fonts.body, fontSize: 13, lineHeight: 18 },

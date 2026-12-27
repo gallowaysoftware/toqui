@@ -1,8 +1,12 @@
 import {
+  Bus,
   Car,
+  CarTaxiFront,
   Hotel,
+  House,
   MoreHorizontal,
   Plane,
+  Ship,
   Ticket,
   Train,
   Utensils,
@@ -23,6 +27,17 @@ const KINDS: Partial<Record<BookingType, Kind>> = {
     Icon: Utensils,
   },
   [BookingType.TOUR]: { labelKey: "bookings.typeTour", Icon: Ticket },
+  [BookingType.FERRY]: { labelKey: "bookings.typeFerry", Icon: Ship },
+  [BookingType.BUS]: { labelKey: "bookings.typeBus", Icon: Bus },
+  [BookingType.CRUISE]: { labelKey: "bookings.typeCruise", Icon: Ship },
+  [BookingType.TRANSFER]: {
+    labelKey: "bookings.typeTransfer",
+    Icon: CarTaxiFront,
+  },
+  [BookingType.VACATION_RENTAL]: {
+    labelKey: "bookings.typeVacationRental",
+    Icon: House,
+  },
 };
 
 /** The name and icon for a kind of booking; "Other" for one the app does not know. */

@@ -363,7 +363,7 @@ func TestTransferTrips_WhatTheTravelerDoes(t *testing.T) {
 			t.Fatal(err)
 		}
 		pasteBooking(t, env, user, tripID, remind)
-		wantPlanLines(t, env, tripID, toHotel+" | 0 | 2027-03-14 | 1 | 03-14 13:00 | - | America/Cancun", strings.Replace(homeLine, "| 9 |", "| 8 |", 1))
+		wantPlanLines(t, env, tripID, "Transfer Gate 3 → Hacienda Tres Ceibas | 0 | 2027-03-14 | 1 | 03-14 13:00 | - | America/Cancun", strings.Replace(homeLine, "| 9 |", "| 8 |", 1))
 
 		other := newTrip(t, env, user)
 		if _, err := bookingHandler(env, "").LinkBookingToTrip(ctx, connect.NewRequest(&toquiv1.LinkBookingToTripRequest{BookingId: id, TripId: other.String()})); err != nil {

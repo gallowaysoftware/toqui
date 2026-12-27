@@ -907,7 +907,7 @@ func TestUpdate_HappyPath(t *testing.T) {
 	}
 	svc := newTestService(q, &stubAIProvider{tb: t})
 
-	got, err := svc.Update(context.Background(), userID, bookingID, dbgen.UpdateBookingParams{})
+	got, err := svc.Update(context.Background(), userID, bookingID, Edit{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -928,7 +928,7 @@ func TestUpdate_ErrorWrapped(t *testing.T) {
 	}
 	svc := newTestService(q, &stubAIProvider{tb: t})
 
-	_, err := svc.Update(context.Background(), uuid.New(), uuid.New(), dbgen.UpdateBookingParams{})
+	_, err := svc.Update(context.Background(), uuid.New(), uuid.New(), Edit{})
 	if !errors.Is(err, wantErr) {
 		t.Errorf("expected wantErr to wrap, got %v", err)
 	}

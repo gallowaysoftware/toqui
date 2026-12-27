@@ -39,23 +39,27 @@ WHERE $2::uuid IS NULL
 RETURNING *;
 
 -- name: UpdateBooking :one
--- Only for a person's own edit: it closes the booking to later mails.
+-- Only for a person's own edit. cleared are the fields they emptied, edited
+-- those that later mails leave alone from now on, and closes is set where
+-- those mails are to change nothing at all.
 UPDATE bookings SET
   title = COALESCE(NULLIF(sqlc.arg(title), ''), title),
   type = COALESCE(NULLIF(sqlc.arg(type), ''), type),
-  confirmation_code = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code),
+  confirmation_code = CASE WHEN 'confirmation_code' = ANY (sqlc.arg(cleared)::text[]) THEN NULL ELSE COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code) END,
   provider = COALESCE(NULLIF(sqlc.arg(provider), ''), provider),
   start_time = COALESCE(sqlc.arg(start_time), start_time),
-  end_time = COALESCE(sqlc.arg(end_time), end_time),
-  address = COALESCE(NULLIF(sqlc.arg(address), ''), address),
+  end_time = CASE WHEN 'end_time' = ANY (sqlc.arg(cleared)::text[]) THEN NULL ELSE COALESCE(sqlc.arg(end_time), end_time) END,
+  address = CASE WHEN 'address' = ANY (sqlc.arg(cleared)::text[]) THEN NULL ELSE COALESCE(NULLIF(sqlc.arg(address), ''), address) END,
   departure_location = COALESCE(NULLIF(sqlc.arg(departure_location), ''), departure_location),
   arrival_location = COALESCE(NULLIF(sqlc.arg(arrival_location), ''), arrival_location),
   num_guests = COALESCE(sqlc.arg(num_guests), num_guests),
-  price_cents = COALESCE(sqlc.arg(price_cents), price_cents),
+  price_cents = CASE WHEN 'price' = ANY (sqlc.arg(cleared)::text[]) THEN NULL ELSE COALESCE(sqlc.arg(price_cents), price_cents) END,
   currency = COALESCE(NULLIF(sqlc.arg(currency), ''), currency),
   timezone = COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone),
   zone_guessed = zone_guessed AND COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone) = timezone,
-  edited_by_person = TRUE,
+  details_json = COALESCE(sqlc.narg(details_json)::jsonb, details_json),
+  edited_fields = ARRAY(SELECT DISTINCT unnest(edited_fields || sqlc.arg(edited)::text[]) ORDER BY 1),
+  edited_by_person = edited_by_person OR sqlc.arg(closes)::boolean,
   updated_at = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
 RETURNING *;
@@ -237,10 +241,11 @@ ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time))));
 --   trip_id       — defense-in-depth so a future caller cannot merge a
 --                   booking from one trip into a booking on another even
 --                   if the SELECT phase is bypassed;
---   NOT edited_by_person — a person's edit (UpdateBooking) is never
+--   NOT edited_by_person — times a person set (UpdateBooking) are never
 --                   overwritten: the merge no-ops and the service returns
 --                   the existing record unchanged. Mails may merge any
---                   number of times until then;
+--                   number of times until then, around what edited_fields
+--                   names;
 --   updated_at = seen  — the import was compared with the booking as it
 --                   was then; one changed since is compared again.
 --
@@ -254,22 +259,22 @@ ORDER BY ABS(EXTRACT(EPOCH FROM (start_time - sqlc.arg(start_time))));
 -- message would point to a payload that doesn't match the new type).
 -- Type can only change via explicit UpdateBooking from a user action.
 UPDATE bookings SET
-  confirmation_code = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code),
-  provider          = COALESCE(NULLIF(sqlc.arg(provider), ''), provider),
-  title             = COALESCE(NULLIF(sqlc.arg(title), ''), title),
+  confirmation_code = CASE WHEN 'confirmation_code' = ANY (edited_fields) THEN confirmation_code ELSE COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code) END,
+  provider          = CASE WHEN 'provider' = ANY (edited_fields) THEN provider ELSE COALESCE(NULLIF(sqlc.arg(provider), ''), provider) END,
+  title             = CASE WHEN 'title' = ANY (edited_fields) THEN title ELSE COALESCE(NULLIF(sqlc.arg(title), ''), title) END,
   start_time        = CASE WHEN sqlc.arg(new_times)::boolean THEN sqlc.arg(start_time) ELSE COALESCE(sqlc.arg(start_time), start_time) END,
   end_time          = CASE WHEN sqlc.arg(new_times)::boolean THEN sqlc.arg(end_time) ELSE COALESCE(sqlc.arg(end_time), end_time) END,
-  address           = COALESCE(NULLIF(sqlc.arg(address), ''), address),
+  address           = CASE WHEN 'address' = ANY (edited_fields) THEN address ELSE COALESCE(NULLIF(sqlc.arg(address), ''), address) END,
   departure_location = COALESCE(NULLIF(sqlc.arg(departure_location), ''), departure_location),
   arrival_location  = COALESCE(NULLIF(sqlc.arg(arrival_location), ''), arrival_location),
-  num_guests        = COALESCE(sqlc.arg(num_guests), num_guests),
-  price_cents       = COALESCE(sqlc.arg(price_cents), price_cents),
-  currency          = COALESCE(NULLIF(sqlc.arg(currency), ''), currency),
+  num_guests        = CASE WHEN 'num_guests' = ANY (edited_fields) THEN num_guests ELSE COALESCE(sqlc.arg(num_guests), num_guests) END,
+  price_cents       = CASE WHEN 'price' = ANY (edited_fields) THEN price_cents ELSE COALESCE(sqlc.arg(price_cents), price_cents) END,
+  currency          = CASE WHEN 'price' = ANY (edited_fields) THEN currency ELSE COALESCE(NULLIF(sqlc.arg(currency), ''), currency) END,
   timezone          = COALESCE(NULLIF(sqlc.arg(timezone), ''), timezone),
   zone_guessed      = CASE WHEN sqlc.arg(timezone) = '' THEN zone_guessed ELSE sqlc.arg(zone_guessed) END,
   details_json      = COALESCE(sqlc.arg(details_json), details_json),
   raw_source        = COALESCE(NULLIF(sqlc.arg(raw_source), ''), raw_source),
-  apart_key         = CASE WHEN COALESCE(confirmation_code, '') = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code, '') THEN apart_key ELSE sqlc.arg(apart_key) END,
+  apart_key         = CASE WHEN 'confirmation_code' = ANY (edited_fields) OR COALESCE(confirmation_code, '') = COALESCE(NULLIF(sqlc.arg(confirmation_code), ''), confirmation_code, '') THEN apart_key ELSE sqlc.arg(apart_key) END,
   mail_issued_at    = GREATEST(mail_issued_at, sqlc.arg(mail_issued_at)),
   updated_at        = NOW()
 WHERE id = sqlc.arg(id)
@@ -287,8 +292,8 @@ RETURNING *;
 UPDATE bookings SET
   provider     = COALESCE(NULLIF(provider, ''), NULLIF(sqlc.arg(provider), '')),
   num_guests   = COALESCE(num_guests, sqlc.arg(num_guests)),
-  currency     = CASE WHEN price_cents IS NULL AND sqlc.arg(price_cents)::bigint > 0 THEN COALESCE(NULLIF(sqlc.arg(currency), ''), currency) ELSE currency END,
-  price_cents  = COALESCE(price_cents, NULLIF(sqlc.arg(price_cents)::bigint, 0)),
+  currency     = CASE WHEN price_cents IS NULL AND NOT 'price' = ANY (edited_fields) AND sqlc.arg(price_cents)::bigint > 0 THEN COALESCE(NULLIF(sqlc.arg(currency), ''), currency) ELSE currency END,
+  price_cents  = CASE WHEN 'price' = ANY (edited_fields) THEN price_cents ELSE COALESCE(price_cents, NULLIF(sqlc.arg(price_cents)::bigint, 0)) END,
   details_json = sqlc.arg(details_json)::jsonb || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
   updated_at   = NOW()
 WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND trip_id = sqlc.arg(trip_id)

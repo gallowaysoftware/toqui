@@ -47,6 +47,16 @@ message Booking {
   // Set by ListBookings on a booking someone else on the trip added: the
   // caller can read it and not change it, and it comes without raw_source.
   bool added_by_other = 32;
+  // When it starts and ends on the clock of the place it does, as
+  // YYYY-MM-DDTHH:MM, or YYYY-MM-DD where the time of day is not known. Empty
+  // where that clock is not known; a flight's end is that of its first journey.
+  string local_start = 33;
+  string local_end = 34;
+  // False for flights, and for what has several trips or stays: their times are
+  // in their details, one for each, and only a newer mail changes them.
+  bool times_editable = 35;
+  // The person set its times, and later mails change nothing of it.
+  bool closed_to_mails = 36;
 
   oneof booking_details {
     FlightDetails flight_details = 20;
@@ -331,6 +341,18 @@ message UpdateBookingRequest {
   int64 price_cents = 12;
   string currency = 13;
   string timezone = 14;
+  // As Booking.local_start and local_end. They take the place of start_time and
+  // end_time, and are refused where times_editable is false.
+  string local_start = 15 [(buf.validate.field).string.max_len = 16];
+  string local_end = 16 [(buf.validate.field).string.max_len = 16];
+  // Fields to empty, as an empty value above means no change.
+  repeated string clear = 17 [(buf.validate.field).repeated = {
+    max_items: 4
+    unique: true
+    items: {
+      string: {in: ["confirmation_code", "address", "end_time", "price"]}
+    }
+  }];
 }
 
 message UpdateBookingResponse {
