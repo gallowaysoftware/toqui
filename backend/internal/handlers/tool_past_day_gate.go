@@ -27,6 +27,7 @@ type pastDayGate struct {
 	start time.Time
 	today int
 	days  int // of the trip
+	moves bool
 }
 
 // heldDays is shared by the gates of one turn: the calls that were held, by tool
@@ -99,9 +100,9 @@ func holdWrongDays(planTools []tools.Tool, said string, start time.Time, today, 
 	held := &heldDays{calls: map[string]int{}}
 	out := slices.Clone(planTools)
 	for i, tool := range out {
-		switch tool.Definition().Name {
+		switch name := tool.Definition().Name; name {
 		case "create_itinerary_items", "move_itinerary_items":
-			out[i] = &pastDayGate{inner: tool, held: held, said: said, start: start, today: today, days: days}
+			out[i] = &pastDayGate{inner: tool, held: held, said: said, start: start, today: today, days: days, moves: name == "move_itinerary_items"}
 		case "update_trip":
 			out[i] = &tripChange{Tool: tool, held: held}
 		}
@@ -132,6 +133,15 @@ func (t *tripChange) Execute(ctx context.Context, args json.RawMessage) (json.Ra
 		t.held.mu.Unlock()
 	}
 	return result, err
+}
+
+// offered reports whether a call was held for a reason: what that told the model
+// to do is not held in its turn.
+func (h *heldDays) offered(why string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, held := h.once[why]
+	return held
 }
 
 func (h *heldDays) isRedated() bool {
@@ -166,7 +176,7 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 	} else if len(named) == 1 && named[0] < g.today && len(ahead) == 0 {
 		was = named[0]
 	}
-	if name == "create_itinerary_items" && was > 0 && len(days) == 0 && g.held.holdsOnce("day_before", chat.ModelCall(ctx)) {
+	if name == "create_itinerary_items" && was > 0 && len(days) == 0 && !slices.ContainsFunc(newItems(args), newItem.isBeside) && g.held.holdsOnce("day_before", chat.ModelCall(ctx)) {
 		slog.Info("plan change held", "about_day", was, "tool", name)
 		return planResultJSON(map[string]any{
 			"status": chat.HeldOtherDayStatus,
@@ -195,7 +205,7 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 				meant, tripDayLabel(g.start, meant), ahead[0], tripDayLabel(g.start, ahead[0]), chat.ForThisTurn, meant, ahead[0]),
 		})
 	}
-	if len(days) == 0 || (name == "create_itinerary_items" && tellsOf(g.said, days, g.today)) || !g.held.holds(name, days, chat.ModelCall(ctx)) {
+	if len(days) == 0 || (name == "create_itinerary_items" && (tellsOf(g.said, days, g.today) || g.held.offered("day_before") && slices.Equal(days, []int{was}))) || !g.held.holds(name, days, chat.ModelCall(ctx)) {
 		return g.inner.Execute(ctx, args)
 	}
 	day := days[0]
@@ -221,7 +231,7 @@ func (g *pastDayGate) isOver(day int, status, next string) (json.RawMessage, err
 // that is over; or 0. Asked to move something to a Friday that was over the
 // model chose a Monday, and called a Monday "Thursday".
 func (g *pastDayGate) namedInstead(ahead []int) int {
-	weekdays, dates, numbered := weekdaysNamed(g.said), datesNamed(g.said), daysByNumber(g.said)
+	weekdays, dates, numbered := weekdaysNamed(g.said), datesNamed(g.said, g.moves), daysByNumber(g.said)
 	isNamed := func(day int) bool {
 		at := g.start.AddDate(0, 0, day-1)
 		return weekdays[at.Weekday()] || slices.ContainsFunc(dates, func(d namedDate) bool { return d.is(at) })
@@ -249,7 +259,7 @@ func (g *pastDayGate) daysNamed() (days []int, outside string) {
 	if g.days <= 0 {
 		return nil, ""
 	}
-	dates, weekdays := datesNamed(g.said), weekdaysNamed(g.said)
+	dates, weekdays := datesNamed(g.said, g.moves), weekdaysNamed(g.said)
 	own := map[time.Weekday]bool{} // those the dates fall on
 	for _, d := range dates {
 		found := false

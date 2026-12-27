@@ -57,9 +57,9 @@ var aRange = regexp.MustCompile(`(?:^|[^\d:./-])(\d{1,2}(?:st|nd|rd|th|er|º|\.)
 
 var (
 	// "2-3 hours" is no range of days.
-	aLength = regexp.MustCompile(`^ ?(?:h\b|hours?|hrs?|min|stunden|heures|horas|ore\b|people|persons?|pm|am|€|eur)`)
+	aLength = regexp.MustCompile(`^ ?(?:h\b|uhr|hours?|hrs?|min|stunden|heures|horas|ore\b|people|persons?|pm|am|€|eur)`)
 	// joinsDates stands between the two ends of "26 December to 29 December".
-	joinsDates = regexp.MustCompile(`^,? ?(?:-|–|—|to|through|bis(?: zum)?|au|al|a|ao|から|~|〜) ?(?:the |el |le |il )?$`)
+	joinsDates = regexp.MustCompile(`^(?:,? ?20\d{2})?,? ?(?:-|–|—|to|through|bis(?: zum)?|au|al|a|ao|から|~|〜) ?(?:the |el |le |il )?$`)
 )
 
 func saysARange(said string) bool {
@@ -72,14 +72,36 @@ var (
 	mayAfter  = regexp.MustCompile(`^ +(?:be|not|have|work|need|also|just|still|get|take|want|suit|fit|feel|seem|cost|make|go|person|people|of us|more)(?:$|[^\pL])`)
 )
 
+// monthIn is the month of a match whose groups for the twelve begin at first, and
+// where in the text it stands.
+func monthIn(m []int, first int) (month time.Month, at, end int) {
+	for i := range monthNames {
+		if at := m[2*(first+i)]; at >= 0 {
+			return time.Month(i + 1), at, m[2*(first+i)+1]
+		}
+	}
+	return 0, 0, 0
+}
+
+// isTheVerb reports whether the month of "7 may be late" is none, the number and
+// the word being where they are given.
+func isTheVerb(said string, number, at, end int) bool {
+	return said[at:end] == "may" && (mayBefore.MatchString(said[:number]) || mayAfter.MatchString(said[end:]))
+}
+
 // datesNamed are the calendar dates that a message says something is to be on, in
-// no order: none where it says a range of days.
-func datesNamed(said string) (dates []namedDate) {
+// no order. "From 26 to 29 December" is where a thing goes for a move, and for
+// anything else a range of days, of which it names none.
+func datesNamed(said string, forAMove bool) (dates []namedDate) {
 	said = strings.ToLower(said)
-	if saysARange(said) {
+	if !forAMove && saysARange(said) {
 		return nil
 	}
-	var spans [][2]int
+	type span struct {
+		at, end int
+		date    namedDate
+	}
+	var spans []span
 	dropped := false
 	add := func(at, end int, year, month, day string, m time.Month) {
 		number := func(s string) int { n, _ := strconv.Atoi(s); return n }
@@ -92,10 +114,7 @@ func datesNamed(said string) (dates []namedDate) {
 		case notTheTarget.MatchString(said[:at]):
 			dropped = true
 		default:
-			spans = append(spans, [2]int{at, end})
-			if !slices.Contains(dates, d) {
-				dates = append(dates, d)
-			}
+			spans = append(spans, span{at, end, d})
 		}
 	}
 	// Of a match, the text of a group, "" if it has none.
@@ -105,17 +124,9 @@ func datesNamed(said string) (dates []namedDate) {
 		}
 		return said[m[2*n]:m[2*n+1]]
 	}
-	monthIn := func(m []int, first int) (month time.Month, at, end int) {
-		for i := range monthNames {
-			if group(m, first+i) != "" {
-				return time.Month(i + 1), m[2*(first+i)], m[2*(first+i)+1]
-			}
-		}
-		return 0, 0, 0
-	}
 	for _, m := range dayThenMonth.FindAllStringSubmatchIndex(said, -1) {
 		month, at, end := monthIn(m, 2)
-		if said[at:end] == "may" && (mayBefore.MatchString(said[:m[2]]) || mayAfter.MatchString(said[end:])) {
+		if isTheVerb(said, m[2], at, end) {
 			continue
 		}
 		add(m[2], end, group(m, 14), "", group(m, 1), month)
@@ -133,11 +144,14 @@ func datesNamed(said string) (dates []namedDate) {
 	for _, m := range japaneseDate.FindAllStringSubmatchIndex(said, -1) {
 		add(m[2], m[1], "", group(m, 1), group(m, 2), 0)
 	}
-	joined := slices.ContainsFunc(spans, func(a [2]int) bool {
-		return slices.ContainsFunc(spans, func(b [2]int) bool { return a[1] <= b[0] && joinsDates.MatchString(said[a[1]:b[0]]) })
-	})
-	if dropped || joined {
-		return nil
+	for _, a := range spans {
+		joined := slices.ContainsFunc(spans, func(b span) bool { return a.end <= b.at && joinsDates.MatchString(said[a.end:b.at]) })
+		if !forAMove && (joined || dropped) {
+			return nil
+		}
+		if !joined && !slices.Contains(dates, a.date) {
+			dates = append(dates, a.date)
+		}
 	}
 	return dates
 }
@@ -232,7 +246,12 @@ func newItems(args json.RawMessage) []newItem {
 
 func (i newItem) hasNoDay() bool {
 	day, err := wholeArg("day", nullAsAbsent(i.Day))
-	return err == nil && day <= 0 && len(nullAsAbsent(i.After)) == 0 && len(nullAsAbsent(i.Before)) == 0
+	return err == nil && day <= 0 && !i.isBeside()
+}
+
+// isBeside is set for an item that goes on the day of another.
+func (i newItem) isBeside() bool {
+	return len(nullAsAbsent(i.After))+len(nullAsAbsent(i.Before)) > 0
 }
 
 // onDay gives the one item of a call the day that the traveler named, where the
@@ -254,7 +273,7 @@ func onDay(args json.RawMessage, day int) json.RawMessage {
 
 // speaksOfYesterday reports whether a message says yesterday and no other day.
 func speaksOfYesterday(said string) bool {
-	return saysYesterday(said) && !saysOtherDay.MatchString(said) && len(daysByNumber(said)) == 0 && len(datesNamed(said)) == 0
+	return saysYesterday(said) && !saysOtherDay.MatchString(inTheMorning.ReplaceAllString(said, " ")) && len(daysByNumber(said)) == 0 && len(datesNamed(said, false)) == 0
 }
 
 func saysYesterday(said string) bool {
@@ -267,7 +286,9 @@ func daysByNumber(said string) (days []int) {
 	said = strings.ToLower(said)
 	var ofMonths []int
 	for _, m := range dayThenMonth.FindAllStringSubmatchIndex(said, -1) {
-		ofMonths = append(ofMonths, m[2])
+		if _, at, end := monthIn(m, 2); !isTheVerb(said, m[2], at, end) {
+			ofMonths = append(ofMonths, m[2])
+		}
 	}
 	for _, m := range dayByNumber.FindAllStringSubmatchIndex(said, -1) {
 		at, end := max(m[2], m[4]), max(m[3], m[5])

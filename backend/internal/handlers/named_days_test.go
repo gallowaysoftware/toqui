@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -41,12 +42,14 @@ func TestDatesNamed(t *testing.T) {
 		"26. Dezember bis 29. Dezember":                "",
 		"On 22 May, get us a table":                    "05-22",
 		"a spa on 22 Nov, 2-3 hours":                   "11-22",
+		"December 26, 2026 to December 29, 2026":       "",
+		"Tasting on 22 Nov, 14-16 Uhr":                 "11-22",
 		"el día 22 de noviembre":                       "11-22",
 		"flight on 5 March 1130":                       "03-05",
 		"room 12, table for 4 on Friday, flight 1130":  "",
 	} {
 		var got []string
-		for _, d := range datesNamed(said) {
+		for _, d := range datesNamed(said, false) {
 			s := time.Date(2000, d.month, d.day, 0, 0, 0, 0, time.UTC).Format("01-02")
 			if d.year != 0 {
 				s += "-" + time.Date(d.year, 1, 1, 0, 0, 0, 0, time.UTC).Format("2006")
@@ -108,6 +111,8 @@ func TestHoldWrongDays_ByWhatTheMessageNames(t *testing.T) {
 		{"in German, in the morning", "Füge am 22. November am Morgen ein Spa hinzu", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
 		{"a rental over several days", "Add a rental car from December 26 to December 29", `{"items":[{"title":"Car"}]}`, "", `{"items":[{"title":"Car"}]}`},
 		{"a day that is over", "We went to the spa on December 26. Add another spa visit", `{"items":[{"title":"Spa"}]}`, "another_day_was_named", ""},
+		{"beside another, with a date", "Add a coffee after the spa on December 26", `{"items":[{"title":"Coffee","after":"3a20af00"}]}`, "", `{"items":[{"title":"Coffee","after":"3a20af00"}]}`},
+		{"yesterday morning in Spanish", "Ayer por la mañana desayunamos en Marlow, apúntalo", `{"items":[{"day_number":3,"title":"Breakfast"}]}`, "another_day_was_named", ""},
 		{"with its weekday", "add a spa on Friday 8 January", `{"items":[{"title":"Spa"}]}`, "date_outside_trip", ""},
 		{"a date that is not of the trip, and a day", "we fly home on 8 January, add a spa on day 4", `{"items":[{"day_number":4,"title":"Spa"}]}`, "", `{"items":[{"day_number":4,"title":"Spa"}]}`},
 		{"another date than the one named", "add a spa on December 29", `{"items":[{"day_number":4,"title":"Spa"}]}`, "another_day_was_named", ""},
@@ -263,5 +268,33 @@ func TestMove_WhatIsBookedIsHeldOnce(t *testing.T) {
 		if got := turn.holdsBooked(tc.items, tc.call); got != tc.want {
 			t.Errorf("%d: held = %v", i, got)
 		}
+	}
+}
+
+func TestHoldWrongDays_AMoveFromOneDateToAnother(t *testing.T) {
+	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		said   string
+		day    int
+		status string
+	}{
+		{"Move the spa from December 28 to January 5", 5, "date_outside_trip"},
+		{"Move the spa from December 28 to 5 January", 5, "date_outside_trip"},
+		{"Move the spa from December 28 to December 30", 5, "another_day_was_named"},
+		{"Move the spa on December 28 to December 30", 5, "another_day_was_named"},
+		{"Move the spa from December 28 to December 30", 6, ""},
+		{"move the hike from December 29 to day 4", 4, ""},
+	} {
+		plan := &fakePlan{items: kyoto()}
+		move := holdWrongDays([]tools.Tool{NewMoveItineraryTool(plan, uuid.New(), uuid.New())}, tc.said, start, 1, 7)[0]
+		_, raw := runPlanTool(t, move, fmt.Sprintf(`{"items":[%q],"to_day":%d,"existing":"keep"}`, hikeID, tc.day))
+		var got struct{ Status string }
+		_ = json.Unmarshal([]byte(raw), &got)
+		if got.Status != tc.status || (len(plan.calls) == 0) != (tc.status != "") {
+			t.Errorf("%q to day %d: %s", tc.said, tc.day, raw)
+		}
+	}
+	if got := daysByNumber("day 5 may be better"); len(got) != 1 || got[0] != 5 {
+		t.Errorf("daysByNumber = %v", got)
 	}
 }
