@@ -36,6 +36,8 @@ func TestZoned_NewsThatNamesNoPlaceKeepsTheBookingsClock(t *testing.T) {
 		{"in a script with no spaces", "集合場所は東京駅です 16:00", "東京", "", "2027-03-15T15:00:00Z"},
 		{"its name and a word more", "Night photography walk deluxe, 16:00", "Night photography walk deluxe", "", "2027-03-15T16:00:00Z"},
 		{"a spot", "Main entrance, 16:00", "", "Main entrance", "2027-03-15T16:00:00Z"},
+		{"in Korean", "서울역에서 만나요 16:00", "서울", "", "2027-03-15T15:00:00Z"},
+		{"the same place in French", "Lieu inchangé, 16:00", "", "Lieu inchangé", "2027-03-15T16:00:00Z"},
 		{"the same place", "Place: same as before, 16:00", "", "same as before", "2027-03-15T16:00:00Z"},
 		{"an address", "Drottninggatan 1, 16:00", "", "Drottninggatan 1", "2027-03-15T15:00:00Z"},
 	} {
@@ -122,7 +124,7 @@ func TestPricedAsIn(t *testing.T) {
 		{"one with none", "EUR 100.00", ride("100", "EUR"), ride("", "EUR"), [2]int64{10000, 0}},
 		{"thousands with dots", "₫2.814.400 and ₫3.052.400", ride("2814.4", "VND"), ride("3052.4", "VND"), [2]int64{2814400, 3052400}},
 		{"and in hundredths", "Rp 2.854.100 / Rp 2.234.500", ride("2854.1", "IDR"), ride("2234.5", "IDR"), [2]int64{285410000, 223450000}},
-		{"points", "Total $45.50. You earned 45,500 points. $12.00", ride("45.5", "USD"), ride("12", "USD"), [2]int64{4550, 1200}},
+		{"points", "Total $45.5. You earned 45,500 points. $12.00", ride("45.5", "USD"), ride("12", "USD"), [2]int64{4550, 1200}},
 		{"three digits after a dot", "KWD 12.500", ride("12.5", "KWD"), ride("", "KWD"), [2]int64{1250, 0}},
 	} {
 		p := tc.first
@@ -171,7 +173,22 @@ func TestZoned_NewsOfARideThatNamesNoPlace(t *testing.T) {
 		t.Errorf("a ferry: from %q to %q", ferry.Timezone, ferry.EndTimezone)
 	}
 	driver := ParsedBooking{Type: "transfer", MailKind: mailNotice, StartTime: "2027-03-15T09:00", Timezone: "Europe/London", Details: []byte(`{"pickup_location":"Hotel lobby"}`)}
-	if driver.zoned(athens); driver.Timezone != "Europe/Athens" || driver.guessed {
-		t.Errorf("a transfer not booked yet: %q", driver.Timezone)
+	for _, zone := range []string{"Europe/London", ""} {
+		driver.Timezone = zone
+		if driver.zoned(athens); driver.Timezone != "Europe/Athens" || driver.guessed {
+			t.Errorf("a transfer not booked yet: %q", driver.Timezone)
+		}
+	}
+	tour := ParsedBooking{Type: "tour", MailKind: mailNotice, StartTime: "2027-03-15T09:00", Timezone: "Europe/London", Details: []byte(`{"meeting_point":"Terminal 2, hotel pickup"}`)}
+	if tour.zoned(athens); tour.Timezone != "Europe/Athens" {
+		t.Errorf("a meeting point: %q", tour.Timezone)
+	}
+	rental := ParsedBooking{Type: "car_rental", MailKind: mailNotice, StartTime: "2027-05-11T09:00", Timezone: "America/New_York", EndTimezone: "America/Chicago", Details: []byte(`{"pickup_location":"JFK Airport"}`)}
+	if rental.zoned(athens); rental.Timezone != "America/New_York" || rental.EndTimezone != "America/Chicago" {
+		t.Errorf("a rental that names its pickup: from %q to %q", rental.Timezone, rental.EndTimezone)
+	}
+	returned := ParsedBooking{Type: "car_rental", MailKind: mailNotice, EndTime: "2027-05-20T18:00", EndTimezone: "America/New_York", Details: []byte(`{"dropoff_location":"JFK Airport"}`)}
+	if returned.zoned(athens); returned.EndTimezone != "America/New_York" {
+		t.Errorf("a rental that names its return alone ends in %q", returned.EndTimezone)
 	}
 }

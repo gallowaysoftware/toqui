@@ -71,13 +71,15 @@ func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	if news := p.MailKind == mailNotice || p.MailKind == mailCancellation; news && notOffset != nil && p.Type != "flight" && !p.saysPlace() {
 		// Taken from the language of the mail: a tour in Kyoto was moved to an
 		// hour in London.
-		p.EndTimezone = ""
+		if p.Type != "car_rental" || !namesPlace(detail(p.Details, "dropoff_location")) {
+			p.EndTimezone = ""
+		}
 		_, tripOK := LoadZone(tr.Timezone.String)
 		switch {
-		case p.Type == "transfer" && ok && tripOK:
+		case p.Type == "transfer" && tripOK:
 			// With no zone it would have no time if it is not booked yet. If it is,
 			// it is read on the booking's clock.
-			p.Timezone = tr.Timezone.String
+			p.Timezone, ok = tr.Timezone.String, true
 		case ok && tripOK:
 			ok = false
 		case ok && p.Type != "transfer":
@@ -95,31 +97,45 @@ func (p *ParsedBooking) zoned(tr dbgen.Trip) {
 	p.Timezone, p.guessed = trip.Clock(tr, p.EndTimezone).String(), true
 }
 
-// asBefore is said for a place in place of its name.
-var asBefore = regexp.MustCompile(`(?i)\b(?:same|unchanged|as before|as booked|tbd|tba|unverändert|inchangé|sin cambios|invariato|inalterado)\b|変更なし`)
+// asBefore are words said of a place in place of its name.
+var asBefore = []string{"same", "unchanged", "before", "tbd", "tba", "unverandert", "inchange", "inchangee", "mismo", "misma", "invariato", "inalterado", "変更なし"}
+
+// namesPlace reports whether a text is the name of a place, and not of a spot
+// such as the lobby or word that it is as before.
+func namesPlace(s string) bool {
+	words := placeWords(s)
+	return placeKind(s) == placeNamed && !slices.ContainsFunc(asBefore, func(w string) bool { return words[w] })
+}
 
 // saysPlace reports whether the mail names a place that its zone can be of, and
-// not just the hotel or the restaurant: a parser gives that as the place too.
+// not just the hotel or the restaurant: a parser gives that as the place too. A
+// meeting point is no such place: most are a spot, in any words.
 func (p ParsedBooking) saysPlace() bool {
-	names := []string{p.Provider, nameOf(p.Type, p.Details), withoutMark(p.Title)}
-	isPlace := func(s string) bool {
-		return placeKind(s) == placeNamed && !asBefore.MatchString(s) &&
-			!slices.ContainsFunc(names, func(name string) bool { return maps.Equal(placeWords(name), placeWords(s)) })
+	names := []string{p.Provider, withoutMark(p.Title)}
+	if p.Type != "car_rental" { // which is named by its pickup
+		names = append(names, nameOf(p.Type, p.Details))
 	}
 	// "Kikunoi Honten" of "Kikunoi" is the restaurant, and so is the reverse.
 	ofName := func(name string) bool {
 		theirs, its := placeWords(name), placeWords(p.ZonePlace)
-		return len(theirs) > 0 && len(its)-len(theirs) <= 1 && len(its) >= len(theirs) && allWordsIn(name, p.ZonePlace)
+		return len(theirs) > 0 && len(its)-len(theirs) <= 1 && allWordsIn(name, p.ZonePlace)
 	}
-	if isPlace(p.ZonePlace) && !slices.ContainsFunc(names, ofName) && !allWordsIn(p.ZonePlace, nameOf(p.Type, p.Details)) && saysWords(p.text, p.ZonePlace) {
-		return true
-	}
-	if p.Type == "transfer" && slices.ContainsFunc(p.mailedTrips(), func(t TransferTrip) bool { return isPlace(t.PickupLocation) || isPlace(t.DropoffLocation) }) {
+	if namesPlace(p.ZonePlace) && !slices.ContainsFunc(names, ofName) && !slices.ContainsFunc(names[2:], func(name string) bool { return allWordsIn(p.ZonePlace, name) }) && saysWords(p.text, p.ZonePlace) {
 		return true
 	}
 	from, to := rideEnds(p.Details, p.DepartureLocation, p.ArrivalLocation)
-	return slices.ContainsFunc([]string{p.Address, from, to, detail(p.Details, "address"), detail(p.Details, "meeting_point", "location")}, isPlace) ||
-		p.Type == "car_rental" && isPlace(detail(p.Details, "pickup_location"))
+	places := []string{p.Address, from, to, detail(p.Details, "address")}
+	switch p.Type {
+	case "car_rental":
+		places = append(places, detail(p.Details, "pickup_location"))
+	case "transfer":
+		for _, t := range p.mailedTrips() {
+			places = append(places, t.PickupLocation, t.DropoffLocation)
+		}
+	}
+	return slices.ContainsFunc(places, func(s string) bool {
+		return namesPlace(s) && !slices.ContainsFunc(names, func(name string) bool { return maps.Equal(placeWords(name), placeWords(s)) })
+	})
 }
 
 // saysWords reports whether text has a place as words of its own, whatever its
@@ -131,7 +147,7 @@ func saysWords(text, place string) bool {
 	if strings.ContainsFunc(place, unwrittenSpaces) {
 		return strings.Contains(strings.ReplaceAll(words(text), " ", ""), strings.ReplaceAll(words(place), " ", ""))
 	}
-	if short && (place == strings.ToLower(place) || !regexp.MustCompile(`(?:^|[^\pL])`+regexp.QuoteMeta(strings.TrimSpace(place))+`(?:$|[^\pL])`).MatchString(text)) {
+	if short && (place != strings.ToUpper(place) && place == strings.ToLower(place) || !regexp.MustCompile(`(?:^|[^\pL])`+regexp.QuoteMeta(strings.TrimSpace(place))+`(?:$|[^\pL])`).MatchString(text)) {
 		return false
 	}
 	return strings.TrimSpace(place) != "" && strings.Contains(words(text), words(place))
@@ -140,7 +156,7 @@ func saysWords(text, place string) bool {
 // unwrittenSpaces reports whether a letter is of a script that puts no space
 // between words.
 func unwrittenSpaces(r rune) bool {
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai)
+	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Hangul)
 }
 
 const clockLayout = "2006-01-02T15:04:05"

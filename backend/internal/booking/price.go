@@ -128,7 +128,7 @@ func (p *ParsedBooking) otherDates(b dbgen.Booking) bool {
 }
 
 var (
-	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|Rp\.?|[€£$¥₩₫])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|[€£$¥₩₫đ円원]))?`)
+	money = regexp.MustCompile(`((?:\b[A-Z]{3}|Fr\.|Rp\.?|[€£$¥₩₫₹₺₱฿])[\s\x{a0}\x{202f}]?)?(\d{1,3}(?:[ .,'’\x{a0}\x{202f}]\d{3}\b)+|\d+)([.,]\d{2}\b)?([\s\x{a0}\x{202f}]?(?:[A-Z]{3}\b|VNĐ|Ft\b|[€£$¥₩₫đ円원]))?`)
 
 	notDigits = regexp.MustCompile(`\D`)
 )
