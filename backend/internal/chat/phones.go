@@ -14,9 +14,10 @@ var (
 	digitRun = regexp.MustCompile(`(?:\+\d{1,3}[ .-]?)?(?:\(\d{1,5}\)[ .-]?)?(?:0\d{1,4}/)?\d+(?:[ .-]\d+)*`)
 	// A run of digits is a phone number if it starts like one, or if the word
 	// before it says so: prices and years are runs of digits too.
-	startsAsPhone = regexp.MustCompile(`^(?:\+|0|\(\d{2,5}\))`)
+	startsAsPhone = regexp.MustCompile(`^(?:\+|0|\(0\d{1,4}\)|\(\d{2,3}\))`)
 	saysPhone     = regexp.MustCompile(`(?i)(?:\b(?:tel|telephone|phone|call|dial|hotline|helpline|whatsapp)\b|☎|📞|電話)[^\d\n]{0,20}$`)
-	dateOrHours   = regexp.MustCompile(`^(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|\d{1,2}\.\d{2}-\d{1,2}\.\d{2})(?:\D|$)`)
+	dateOrHours   = regexp.MustCompile(`^(?:\d{1,2}[./-]\d{1,2}[./-]\d{4}|\d{4}[./-]\d{1,2}[./-]\d{1,2}|(?:\d{1,2}\.)?\d{1,2}-\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}\.\d{1,2}\.\d{2}-|\d{1,2}\.\d{2}[ -]\d{1,2}\.\d{2}|[012]\d[0-5]\d-[012]\d[0-5]\d$)`)
+	pricedIn      = regexp.MustCompile(`^ ?(?:yen|won|euros?|dollars|[A-Z]{3}\b|[€£$¥₩円원])`)
 	digits        = regexp.MustCompile(`\d+`)
 )
 
@@ -71,11 +72,13 @@ func numbersIn(run string) []string {
 
 // readings is the number that a run is, and those it is if the last one or two
 // of its groups are the next figure in the sentence.
-func readings(run string) []string {
+func readings(run string, starts bool) []string {
 	groups := digits.FindAllString(run, -1)
 	all := []string{strings.TrimLeft(strings.Join(groups, ""), "0")}
 	for n := len(groups) - 1; n > 0 && n >= len(groups)-2; n-- {
-		if number := strings.Join(groups[:n], ""); len(number) >= wholePhone {
+		number := strings.Join(groups[:n], "")
+		// A number that starts like none is a short one, with no area code.
+		if len(number) >= wholePhone || !starts && n == len(groups)-1 && len(groups[n]) < 3 && len(number) >= minPhone {
 			all = append(all, strings.TrimLeft(number, "0"))
 		}
 	}
@@ -98,7 +101,7 @@ func phoneNote(reply string, req *ai.ChatRequest, work []toolRun) string {
 	for _, at := range digitRun.FindAllStringIndex(reply, -1) {
 		run := reply[at[0]:at[1]]
 		if len(strings.Join(digits.FindAllString(run, -1), "")) >= minPhone && !dateOrHours.MatchString(run) &&
-			(startsAsPhone.MatchString(run) || saysPhone.MatchString(reply[:at[0]])) {
+			(startsAsPhone.MatchString(run) || saysPhone.MatchString(reply[:at[0]]) && !pricedIn.MatchString(reply[at[1]:])) {
 			phones = append(phones, run)
 		}
 	}
@@ -132,7 +135,7 @@ func phoneNote(reply string, req *ai.ChatRequest, work []toolRun) string {
 	}
 	var unchecked []string
 	for _, phone := range phones {
-		if !slices.ContainsFunc(readings(phone), func(n string) bool {
+		if !slices.ContainsFunc(readings(phone, startsAsPhone.MatchString(phone)), func(n string) bool {
 			return slices.ContainsFunc(known, func(k string) bool { return samePhone(n, k) })
 		}) && !slices.Contains(unchecked, phone) {
 			unchecked = append(unchecked, phone)

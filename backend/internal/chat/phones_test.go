@@ -8,7 +8,7 @@ import (
 
 func TestPhoneNote(t *testing.T) {
 	req := &ai.ChatRequest{
-		SystemPrompt: "Hotel. Tel +81 75-344-3815, confirmation 20417. Taxi 551 1234. Desk 030 12345. Bar 075\u2011555\u20110199, spa ０７５-６６６-０１２３",
+		SystemPrompt: "Hotel. Tel +81 75-344-3815, confirmation 20417. Taxi 551 1234, 551 12345. Desk 030 12345. Bar 075\u2011555\u20110199, spa ０７５-６６６-０１２３",
 		Messages: []ai.Message{
 			{Role: "user", ContentBlocks: []ai.ContentBlock{{Type: "text", Text: "my sister is on 0902 555 0117"}}},
 			{Role: "assistant", Content: "Call the clinic, 075-111-2222."},
@@ -28,6 +28,12 @@ func TestPhoneNote(t *testing.T) {
 		"Again **075-111-2222**, and also +81 3-1234-5678":                                                  "075-111-2222, +81 3-1234-5678",
 		"the same exchange, +81 75-344-9999":                                                                "+81 75-344-9999",
 		"Phone: 6123 4567":                                                                                  "6123 4567",
+		"Call 551 12345 24 hours a day":                                                                     "",
+		"Open 0900-1700; ferries at 09.05 10.05 11.05":                                                      "",
+		"Closed 05-08.01.2027, 05.01.27-08.01.27":                                                           "",
+		"teamLab (2024) 3800 yen, (1397) 1200-1500 yen":                                                     "",
+		"Call ahead: 1200-1500 yen each":                                                                    "",
+		"01.23.45.67.89":                                                                                    "01.23.45.67.89",
 		"Joe's Pizza: (212) 366-1182":                                                                       "(212) 366-1182",
 		"From 09.00-12.00, 28-12-2026, 2026-12-28":                                                          "",
 		"01.01. - 05.01.2027, vom 01.-04.01.2027":                                                           "",

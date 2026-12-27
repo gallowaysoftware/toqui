@@ -32,7 +32,7 @@ const (
 // "2.5 hours before", nor of a day of a month in Japanese.
 var noticePattern = regexp.MustCompile(`(?i)(?:^|[^\d.,月])(\d{1,3})[ -]*` +
 	`(hours?|hrs?\.?|h|stunden?|std\.?|heures?|horas?|or[ae]|時間|days?|tag(?:en?)?|jours?|d[ií]as?|giorn[io]|日|weeks?|wochen?|semaines?|semanas?|settiman[ae])` +
-	`['’]?(?: ?\([^()]{1,20}\))? *(?:(?:or more|full|of|im|zum|à l['’]|d['’]|de|di)? *)` +
+	`['’]?(?: ?\([^()]{1,20}\))? *(?:(?:or more|or less|以上|full|of|im|zum|à l['’]|d['’]|de|di)? *)` +
 	`(?:before|prior|in advance|ahead|notice|vor|avant|avance|antes|antelaci[oó]n|anticipaci[oó]n|anticip[oe]|anteced[eê]ncia|prima|前)`)
 
 // dayBefore is Japanese for "until the day before".
@@ -62,16 +62,46 @@ func (n notice) from(at time.Time) time.Time {
 	return at.Add(-time.Duration(n.n) * time.Hour)
 }
 
+// ofCancelling is what the words about a notice have if it is one for cancelling
+// or changing, and not for checking in.
+var ofCancelling = regexp.MustCompile(`(?i)cancel|refund|chang|free|storn|kostenlos|kostenfrei|änder|annul|rembours|gratui|modif|gratis|anula|reembols|disdett|rimbors|キャンセル|無料|変更|取消`)
+
+// noticesOf lists the notices that the mails of a booking name, those for
+// cancelling first: a reminder that names four others comes before the
+// confirmation.
+func noticesOf(b dbgen.Booking) []notice {
+	var all []notice
+	for _, mail := range booking.Mails(b.RawSource.String) {
+		for _, n := range noticesIn(mail) {
+			if !slices.ContainsFunc(all, n.like) {
+				all = append(all, n)
+			}
+		}
+	}
+	slices.SortStableFunc(all, func(a, b notice) int { return cmp.Compare(b.cancelling(), a.cancelling()) })
+	return all[:min(len(all), maxNotices)]
+}
+
+func (n notice) cancelling() int {
+	if ofCancelling.MatchString(n.quote) {
+		return 1
+	}
+	return 0
+}
+
+func (n notice) like(o notice) bool {
+	return n.n == o.n && n.days == o.days && n.cancelling() == o.cancelling()
+}
+
 // noticesIn lists the notices that a text names, in its order.
 func noticesIn(text string) []notice {
 	text = strings.Join(strings.Fields(text), " ") // no-break spaces too
 	var found []notice
 	add := func(n notice, from, to int) {
-		if n.n == 0 || len(found) == maxNotices || slices.ContainsFunc(found, func(o notice) bool { return o.n == n.n && o.days == n.days }) {
-			return
-		}
 		n.quote = around(text, from, to)
-		found = append(found, n)
+		if n.n > 0 && !slices.ContainsFunc(found, n.like) {
+			found = append(found, n)
+		}
 	}
 	for _, at := range noticePattern.FindAllStringSubmatchIndex(text, -1) {
 		n, _ := strconv.Atoi(text[at[2]:at[3]])
@@ -142,6 +172,10 @@ func (u upcoming) line(now time.Time) string {
 			fmt.Fprintf(&sb, " Its mail: %q:", sanitizeForPrompt(n.quote, 200))
 		}
 		by := n.from(u.at)
+		if u.dated && !n.days {
+			// Which hour of that day is not known, only the day.
+			by = u.at.AddDate(0, 0, -n.n/24)
+		}
 		fmt.Fprintf(&sb, " %s before is %s", n, by.Format(layout))
 		last := by
 		if u.dated {
@@ -183,18 +217,22 @@ func deadlineLines(now time.Time, tripZone string, start pgtype.Date, bookings [
 	}
 	booked := make(map[uuid.UUID]upcoming)
 	for _, b := range bookings {
-		if !b.StartTime.Valid || booking.Cancelled(b) {
+		if booking.Cancelled(b) {
 			continue
 		}
 		zone, ok := booking.LoadZone(b.Timezone.String)
 		if !ok {
 			zone = time.UTC
 		}
-		u := upcoming{title: b.Title, at: b.StartTime.Time.In(zone), guessed: !ok || b.ZoneGuessed, notices: noticesIn(b.RawSource.String)}
+		u := upcoming{title: b.Title, at: b.StartTime.Time.In(zone), guessed: b.ZoneGuessed, notices: noticesOf(b)}
 		// As bookingWhen reads it: a date alone is stored as midnight.
 		u.dated = ok && u.at.Hour() == 0 && u.at.Minute() == 0
-		booked[b.ID] = u
-		add(u)
+		if b.Type == "flight" || b.Type == "transfer" {
+			booked[b.ID] = u
+		}
+		if b.StartTime.Valid {
+			add(u)
+		}
 	}
 	for _, it := range items {
 		if it.BookingID.Valid {

@@ -209,7 +209,7 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 							},
 							"description": {
 								"type": "string",
-								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., 'A walk to the next stop' or 'Take metro Line 2, allow half an hour'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. Take a taxi to the Gion district afterward.'"
+								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., 'A walk to the next stop' or 'Take metro Line 2'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. Take a taxi to the Gion district afterward.'"
 							},
 							"location_name": {
 								"type": "string",
@@ -893,10 +893,10 @@ func planKind(itemType, title string) string {
 	switch strings.ToLower(itemType) {
 	case "accommodation", "hotel", "vacation_rental":
 		return "stay"
-	case "meal", "restaurant":
+	case "meal", "restaurant", "nightlife":
 		return "meal"
 	case "transport", "transfer":
-		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") {
+		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") || mealIn(title) != "" {
 			return ""
 		}
 		return "ride"

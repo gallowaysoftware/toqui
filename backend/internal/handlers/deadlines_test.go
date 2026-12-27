@@ -90,3 +90,26 @@ func TestDeadlineLines(t *testing.T) {
 		t.Errorf("with nothing ahead = %q", got)
 	}
 }
+
+func TestNoticesOf_TheOneForCancellingIsNotLost(t *testing.T) {
+	b := dbgen.Booking{RawSource: pgtype.Text{Valid: true, String: "Reminder: be there 1 hour before, or 2 hours before, or 3 hours before. Check-in opens 24 hours before departure. Bags 30 hours before." +
+		"\n\n===== Earlier mail =====\n\nFree cancellation up to 72 hours before, or 24 hours before with a fee to cancel."}}
+	got := noticesOf(b)
+	if len(got) != maxNotices || got[0].String() != "72 hours" || got[1].String() != "24 hours" || !strings.Contains(got[1].quote, "cancel") {
+		t.Errorf("notices %+v", got)
+	}
+}
+
+func TestUpcomingLine_WithNoHour(t *testing.T) {
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := upcoming{title: "Stay", at: time.Date(2027, 3, 29, 0, 0, 0, 0, paris), dated: true, notices: []notice{{n: 24, quote: "24 hours"}, {n: 3, quote: "3 hours"}}}
+	got := u.line(time.Date(2027, 3, 28, 12, 0, 0, 0, paris)) // the clocks have changed that night
+	for _, want := range []string{"24 hours before is Sunday, March 28, 2027: that is TODAY", "3 hours before is Monday, March 29, 2027: STILL OPEN"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %s", want, got)
+		}
+	}
+}

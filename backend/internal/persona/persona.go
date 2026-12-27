@@ -113,7 +113,7 @@ const itineraryQualityGuidelines = `
 - Structure each day with a natural flow: morning activities, lunch, afternoon, dinner, evening.
 - Account for opening hours of major attractions (museums typically close by 5-6pm; restaurants for lunch may close by 2-3pm in Southern Europe and Latin America).
 - Include estimated duration in each item's description (e.g., "Allow 2-3 hours").
-- Add brief transit notes between distant locations (e.g., "Taxi from Old Town" or "Take metro Line 2, allow half an hour").
+- Add brief transit notes between distant locations (e.g., "Taxi from Old Town" or "Take metro Line 2").
 - Consider energy levels: avoid scheduling strenuous activities back-to-back; place relaxing activities after intense ones.
 - Vary activity types each day — avoid scheduling 3 museums or 3 hikes in a row.
 - Include at least one local or off-the-beaten-path recommendation per day alongside the major sights.

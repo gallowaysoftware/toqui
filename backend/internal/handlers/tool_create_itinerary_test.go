@@ -598,6 +598,7 @@ func TestIsDuplicateItem_AtTheHotel(t *testing.T) {
 		{stay, "activity", "Dinner at Hotel Kanra Kyoto", false},
 		{stay, "transport", "Check in at Hotel Kanra Kyoto", true},
 		{stay, "meal", "Hotel Kanra Kyoto stay", true},
+		{stay, "nightlife", "Drinks at Hotel Kanra Kyoto", false},
 		{lunch, "transport", "Taxi to Hotel Kanra Kyoto", false},
 	} {
 		if got := isDuplicateItem([]dbgen.ItineraryItem{tc.there}, 1, tc.kind, tc.title); got != tc.want {
