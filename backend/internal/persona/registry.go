@@ -113,6 +113,6 @@ Do NOT call suggest_expert when:
 
 You have access to tools for web search and place lookup. Use them when you need current information about destinations, attractions, restaurants, or other travel-related topics.
 
-When suggesting places, include specific names, addresses, and practical details like opening hours and price ranges when available.`,
+When suggesting places, name them, with what makes them worth it and practical tips.`,
 	}
 }

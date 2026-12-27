@@ -333,7 +333,7 @@ func (t *CreateItineraryTool) Execute(ctx context.Context, args json.RawMessage)
 			outside = append(outside, fmt.Sprintf("%s (sent for Day %d)", item.Title, item.DayNumber))
 			continue
 		}
-		if there := duplicateOf(existing, item.DayNumber, item.Title); there != nil {
+		if there := duplicateOf(existing, item.DayNumber, item.Type, item.Title); there != nil {
 			if item.times.Start.Valid() && item.times != planItemTimes(*there) {
 				timesNotSet = append(timesNotSet, fmt.Sprintf("%s for %s", timesText(item.times), planItemLabel(*there, planRefs(existing)[there.ID])))
 			}
@@ -781,7 +781,7 @@ func repeatedDay(items []createItineraryItemArg, existing, savedThisTurn []dbgen
 		}
 		all := true
 		for _, it := range items {
-			if it.Title != "" && !isDuplicateItem(held, day, it.Title) {
+			if it.Title != "" && !isDuplicateItem(held, day, it.Type, it.Title) {
 				all = false
 				break
 			}
@@ -833,8 +833,8 @@ func normalizeTitle(s string) string {
 // short-circuit before overlap even matters. See #190 LB-3.
 const dedupOverlapThreshold = 0.7
 
-func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string) bool {
-	return duplicateOf(existing, dayNumber, title) != nil
+func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, itemType, title string) bool {
+	return duplicateOf(existing, dayNumber, itemType, title) != nil
 }
 
 // duplicateOf returns the existing item on the given day whose title is
@@ -844,7 +844,7 @@ func isDuplicateItem(existing []dbgen.ItineraryItem, dayNumber int, title string
 // worse than a false-negative: a false-positive returns
 // `nothing_added_already_present` when the user DID want a new item,
 // which was the #190 LB-3 narration bug.
-func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *dbgen.ItineraryItem {
+func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, itemType, title string) *dbgen.ItineraryItem {
 	norm := normalizeTitle(title)
 	if norm == "" {
 		return nil
@@ -858,6 +858,9 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *d
 			continue
 		}
 		existNorm := normalizeTitle(e.Title.String)
+		if apartFromStay(itemType, e.Type.String) || otherMeal(norm, existNorm) {
+			continue
+		}
 		// Exact or containment match
 		if existNorm == norm || strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
 			return &existing[i]
@@ -870,6 +873,37 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, title string) *d
 		}
 	}
 	return nil
+}
+
+// apartFromStay tells dinner at a hotel, or the ride there, from the stay: they
+// share the hotel's name and little else.
+func apartFromStay(a, b string) bool {
+	a, b = strings.ToLower(a), strings.ToLower(b)
+	return stayTypes[a] && besideStay[b] || stayTypes[b] && besideStay[a]
+}
+
+var (
+	stayTypes  = map[string]bool{"accommodation": true, "hotel": true, "vacation_rental": true}
+	besideStay = map[string]bool{"meal": true, "restaurant": true, "nightlife": true, "transport": true, "transfer": true}
+)
+
+// otherMeal tells breakfast from dinner at the same place.
+func otherMeal(a, b string) bool {
+	x, y := mealIn(a), mealIn(b)
+	return x != "" && y != "" && x != y
+}
+
+func mealIn(title string) string {
+	meal := ""
+	for _, w := range strings.Fields(title) {
+		if slices.Contains([]string{"breakfast", "brunch", "lunch", "dinner"}, w) {
+			if meal != "" && meal != w {
+				return ""
+			}
+			meal = w
+		}
+	}
+	return meal
 }
 
 // significantWords returns the set of words longer than 3 chars (skips

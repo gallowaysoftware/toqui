@@ -61,10 +61,10 @@ func TestPastDay_OfNewItems(t *testing.T) {
 
 func TestClockLine(t *testing.T) {
 	now := time.Date(2026, 12, 26, 23, 10, 0, 0, time.UTC)
-	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What starts before 08:10 on Monday, December 28, 2026 is ") {
+	if got := clockLine(now, "Asia/Tokyo", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 where the traveler is (Asia/Tokyo). What the plan has before now is over") {
 		t.Errorf("clockLine = %q", got)
 	}
-	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What starts before 19:10 on Sunday, December 27, 2026 (America/Halifax), which is 08:10 on Monday, December 28, 2026 (Asia/Tokyo), is ") {
+	if got := clockLine(now, "America/Halifax", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 19:10 on Saturday, December 26, 2026 where the traveler is (America/Halifax). On the trip (Asia/Tokyo) it is 08:10 on Sunday, December 27, 2026. What the plan has before now is over") {
 		t.Errorf("clockLine from home = %q", got)
 	}
 	if got := clockLine(now, "", "Asia/Tokyo"); !strings.HasPrefix(got, "It is now 08:10 on Sunday, December 27, 2026 on the trip (Asia/Tokyo).") {

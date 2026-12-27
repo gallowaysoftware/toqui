@@ -597,6 +597,10 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			emit(StreamEvent{Type: "text_delta", Text: delta})
 			passages = append(passages, nothingChangedNote)
 		}
+		if note := phoneNote(replyText(passages), aiReq, work); note != "" {
+			emit(StreamEvent{Type: "text_delta", Text: "\n\n" + note})
+			passages = append(passages, note)
+		}
 		text := replyText(passages)
 		s.completeTurn(ctx, emit, userID, tripID, sessionID, text)
 		s.logUsage(ctx, userID, aiReq.ModelTier, modelCalls, totalInputTokens, totalOutputTokens)
@@ -614,6 +618,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		passages := slices.Concat(said, []string{closingNote(interruptedLead, work)})
 		if unchanged(passages) {
 			passages = append(passages, nothingChangedNote)
+		}
+		if note := phoneNote(replyText(passages), aiReq, work); note != "" {
+			passages = append(passages, note)
 		}
 		text := replyText(passages)
 		s.storeReply(ctx, userID, tripID, sessionID, text)

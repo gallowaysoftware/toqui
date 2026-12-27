@@ -398,7 +398,7 @@ func (h *ChatHandler) runTurn(ctx context.Context, userID uuid.UUID, req *connec
 			tripStatus = companionStatus
 		}
 		params.ExtraSystemContext = buildTripContext(todayLine(now, req.Msg.TimeZone, tripZone), tripTitle, tripDescription, destinationCountry, destinationCountries, tripStartDate, tripEndDate, tripStatus, tripThemes, existingItinerary, existingBookings, collaboratorCount, tripBudgetCents, tripCurrency, tripRole, userID)
-		params.Clock = clockLine(now, req.Msg.TimeZone, zoneNow)
+		params.Clock = strings.TrimSpace(clockLine(now, req.Msg.TimeZone, zoneNow) + deadlineLines(now, zoneNow, tripStartDate, existingBookings, existingItinerary))
 		if t == nil {
 			params.ExtraSystemContext = todayLine(now, req.Msg.TimeZone, "") + "\n\n" + noTripContext
 		}
