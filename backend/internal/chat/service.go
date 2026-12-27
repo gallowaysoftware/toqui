@@ -1,13 +1,11 @@
 package chat
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"regexp"
@@ -18,13 +16,13 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
-	"github.com/ledongthuc/pdf"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
 	"github.com/gallowaysoftware/toqui/backend/internal/chatstore"
+	"github.com/gallowaysoftware/toqui/backend/internal/pdftext"
 	"github.com/gallowaysoftware/toqui/backend/internal/persona"
 )
 
@@ -2004,7 +2002,7 @@ func (s *Service) GetHistory(ctx context.Context, userID uuid.UUID, tripID, sess
 //
 // Images are sent as base64-encoded image blocks (Claude vision / Gemini inlineData).
 // Text files and CSVs are inlined as text blocks.
-// PDFs are noted by filename (full PDF parsing is not yet implemented).
+// Of a PDF the text is inlined, or its filename where it has none to read.
 func buildAttachmentBlocks(textContent string, attachments []Attachment) []ai.ContentBlock {
 	blocks := make([]ai.ContentBlock, 0, 1+len(attachments))
 
@@ -2043,7 +2041,7 @@ func buildAttachmentBlocks(textContent string, attachments []Attachment) []ai.Co
 		case att.MediaType == "application/pdf":
 			// PDF attachments → extract text and inject as context.
 			// Falls back to a filename-only note if extraction fails.
-			extractedText, err := extractPDFText(att.Data)
+			extractedText, err := pdftext.Extract(att.Data, maxPDFTextBytes)
 			if err != nil || strings.TrimSpace(extractedText) == "" {
 				slog.Warn("pdf text extraction failed, falling back to filename note",
 					"filename", att.Filename,
@@ -2075,51 +2073,6 @@ func buildAttachmentBlocks(textContent string, attachments []Attachment) []ai.Co
 // maxPDFTextBytes is the maximum number of characters extracted from a PDF
 // to avoid overflowing the AI context window.
 const maxPDFTextBytes = 10_000
-
-// extractPDFText extracts plain text from a PDF given its raw bytes.
-// It uses the ledongthuc/pdf library for pure-Go extraction.
-// The returned text is capped at maxPDFTextBytes characters.
-func extractPDFText(data []byte) (string, error) {
-	r := bytes.NewReader(data)
-	reader, err := pdf.NewReader(r, int64(len(data)))
-	if err != nil {
-		return "", fmt.Errorf("open pdf: %w", err)
-	}
-
-	plainTextReader, err := reader.GetPlainText()
-	if err != nil {
-		return "", fmt.Errorf("get plain text: %w", err)
-	}
-
-	var sb strings.Builder
-	buf := make([]byte, 4096)
-	for {
-		n, readErr := plainTextReader.Read(buf)
-		if n > 0 {
-			remaining := maxPDFTextBytes - sb.Len()
-			if remaining <= 0 {
-				sb.WriteString("\n[... content truncated to stay within context limit ...]")
-				break
-			}
-			chunk := buf[:n]
-			if len(chunk) > remaining {
-				chunk = chunk[:remaining]
-				sb.Write(chunk)
-				sb.WriteString("\n[... content truncated to stay within context limit ...]")
-				break
-			}
-			sb.Write(chunk)
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return sb.String(), fmt.Errorf("read pdf text: %w", readErr)
-		}
-	}
-
-	return sb.String(), nil
-}
 
 // stripRetryArtifacts removes self-referential meta-narration that the AI
 // sometimes produces after a fabrication retry. These sentences reference the
