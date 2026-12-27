@@ -36,6 +36,12 @@ func TestDatesNamed(t *testing.T) {
 		"du 3 au 5 mai":                                "",
 		"move the hike from December 29 to day 4":      "",
 		"the week starting on December 26":             "",
+		"from December 26 to December 29":              "",
+		"December 26 to December 29":                   "",
+		"26. Dezember bis 29. Dezember":                "",
+		"On 22 May, get us a table":                    "05-22",
+		"a spa on 22 Nov, 2-3 hours":                   "11-22",
+		"el día 22 de noviembre":                       "11-22",
 		"flight on 5 March 1130":                       "03-05",
 		"room 12, table for 4 on Friday, flight 1130":  "",
 	} {
@@ -70,6 +76,7 @@ func TestTimeNamed(t *testing.T) {
 		"add a 2h walking tour":               "",
 		"1h30 food tour":                      "",
 		"une balade de 2 heures":              "",
+		"3時間のハイキング":                           "",
 		"Jazz à 9h30":                         "09:30",
 		"Jazz 18h30":                          "18:30",
 		"it costs 12.50":                      "",
@@ -96,6 +103,11 @@ func TestHoldWrongDays_ByWhatTheMessageNames(t *testing.T) {
 	start := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC) // a Friday; today is Day 3 of 7
 	for _, tc := range []struct{ name, said, args, status, sent string }{
 		{"a date that is not of the trip", "add a spa on 22 Nov", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"in Spanish, by its day", "Añade un spa el día 22 de noviembre por la mañana", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"in Portuguese", "Adicione um spa no dia 22 de novembro", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"in German, in the morning", "Füge am 22. November am Morgen ein Spa hinzu", `{"items":[{"day_number":4,"title":"Spa"}]}`, "date_outside_trip", ""},
+		{"a rental over several days", "Add a rental car from December 26 to December 29", `{"items":[{"title":"Car"}]}`, "", `{"items":[{"title":"Car"}]}`},
+		{"a day that is over", "We went to the spa on December 26. Add another spa visit", `{"items":[{"title":"Spa"}]}`, "another_day_was_named", ""},
 		{"with its weekday", "add a spa on Friday 8 January", `{"items":[{"title":"Spa"}]}`, "date_outside_trip", ""},
 		{"a date that is not of the trip, and a day", "we fly home on 8 January, add a spa on day 4", `{"items":[{"day_number":4,"title":"Spa"}]}`, "", `{"items":[{"day_number":4,"title":"Spa"}]}`},
 		{"another date than the one named", "add a spa on December 29", `{"items":[{"day_number":4,"title":"Spa"}]}`, "another_day_was_named", ""},

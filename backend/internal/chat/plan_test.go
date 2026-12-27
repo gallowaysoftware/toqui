@@ -92,6 +92,13 @@ func TestWantsOnlyIdeas(t *testing.T) {
 		"Nur ein paar Ideen für Samstag bitte",
 		"Solo ideas por ahora, gracias",
 		"土曜の午後、アイデアだけください",
+		"アイデアだけでいいです",
+		"Nur Ideen, bitte nichts buchen",
+		"Juste des idées, ne réserve rien",
+		"Juste quelques idées, ne mets rien dans le plan",
+		"Solo idee, non prenotare niente",
+		"Solo ideas por ahora, no añadas nada",
+		"ideas only please, don't plan anything",
 	} {
 		if !wantsOnlyIdeas(message) || HoldFor(message) != HoldIdeas {
 			t.Errorf("%q asks for ideas only", message)

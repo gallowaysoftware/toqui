@@ -864,7 +864,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over or not in the trip. Tell me so and ask which day I mean. Change nothing.)"
 				}
 				if bookedHeld {
-					nudge = "(Automated follow-up: your last turn produced no output. The move was held because the item is booked for the day it is on. Tell me that the booking itself has to be changed first, and change nothing.)"
+					nudge = "(Automated follow-up: your last turn produced no output. The move was held because the item is booked for the day it is on. Tell me that the booking itself has to be changed first. Move only what the last result says can be moved without it.)"
 				}
 				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})
 				continue

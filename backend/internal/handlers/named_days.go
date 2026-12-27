@@ -53,29 +53,49 @@ type namedDate struct {
 var notTheTarget = regexp.MustCompile(`(?:^|[^\pL])(?:from|since|before|after|until|till|starting|starting on|vom|von|seit|vor|nach|bis|ab|du|depuis|avant|après|del|desde|antes del?|después del?|hasta|dal|dopo|prima del) (?:the |el |le |il )?$`)
 
 // aRange is several days, as in "3-5 May" and "May 3 to 5".
-var aRange = regexp.MustCompile(`(?:^|[^\d:./-])\d{1,2}(?:st|nd|rd|th|er|º|\.)? ?(?:-|–|—|to|through|until|till|and|bis|und|au|et|al|a|y|e|&) ?(?:the )?\d{1,2}(?:st|nd|rd|th|er|º|\.)?(?:$|[^\d:])`)
+var aRange = regexp.MustCompile(`(?:^|[^\d:./-])(\d{1,2}(?:st|nd|rd|th|er|º|\.)? ?(?:-|–|—|to|through|until|till|and|bis|und|au|et|al|a|y|e|&) ?(?:the )?\d{1,2}(?:st|nd|rd|th|er|º|\.)?)(?:$|[^\d:])`)
+
+var (
+	// "2-3 hours" is no range of days.
+	aLength = regexp.MustCompile(`^ ?(?:h\b|hours?|hrs?|min|stunden|heures|horas|ore\b|people|persons?|pm|am|€|eur)`)
+	// joinsDates stands between the two ends of "26 December to 29 December".
+	joinsDates = regexp.MustCompile(`^,? ?(?:-|–|—|to|through|bis(?: zum)?|au|al|a|ao|から|~|〜) ?(?:the |el |le |il )?$`)
+)
+
+func saysARange(said string) bool {
+	return slices.ContainsFunc(aRange.FindAllStringSubmatchIndex(said, -1), func(m []int) bool { return !aLength.MatchString(said[m[3]:]) })
+}
 
 // "7 may be late" and "may 1 person skip it" have no month.
 var (
 	mayBefore = regexp.MustCompile(`(?:^|[^\pL])(?:day|at|or) $`)
-	mayAfter  = regexp.MustCompile(`^[ ,]*(?:be|not|have|work|need|also|just|still|get|take|want|suit|fit|feel|seem|cost|make|go|person|people|of us|more)(?:$|[^\pL])`)
+	mayAfter  = regexp.MustCompile(`^ +(?:be|not|have|work|need|also|just|still|get|take|want|suit|fit|feel|seem|cost|make|go|person|people|of us|more)(?:$|[^\pL])`)
 )
 
 // datesNamed are the calendar dates that a message says something is to be on, in
 // no order: none where it says a range of days.
 func datesNamed(said string) (dates []namedDate) {
 	said = strings.ToLower(said)
-	if aRange.MatchString(said) {
+	if saysARange(said) {
 		return nil
 	}
-	add := func(at int, year, month, day string, m time.Month) {
+	var spans [][2]int
+	dropped := false
+	add := func(at, end int, year, month, day string, m time.Month) {
 		number := func(s string) int { n, _ := strconv.Atoi(s); return n }
 		if month != "" {
 			m = time.Month(number(month))
 		}
 		d := namedDate{m, number(day), number(year)}
-		if d.day >= 1 && d.day <= 31 && d.month >= 1 && d.month <= 12 && !notTheTarget.MatchString(said[:at]) && !slices.Contains(dates, d) {
-			dates = append(dates, d)
+		switch {
+		case d.day < 1 || d.day > 31 || d.month < 1 || d.month > 12:
+		case notTheTarget.MatchString(said[:at]):
+			dropped = true
+		default:
+			spans = append(spans, [2]int{at, end})
+			if !slices.Contains(dates, d) {
+				dates = append(dates, d)
+			}
 		}
 	}
 	// Of a match, the text of a group, "" if it has none.
@@ -98,20 +118,26 @@ func datesNamed(said string) (dates []namedDate) {
 		if said[at:end] == "may" && (mayBefore.MatchString(said[:m[2]]) || mayAfter.MatchString(said[end:])) {
 			continue
 		}
-		add(m[2], group(m, 14), "", group(m, 1), month)
+		add(m[2], end, group(m, 14), "", group(m, 1), month)
 	}
 	for _, m := range monthThenDay.FindAllStringSubmatchIndex(said, -1) {
 		month, at, end := monthIn(m, 1)
 		if said[at:end] == "may" && mayAfter.MatchString(said[m[2*13+1]:]) {
 			continue
 		}
-		add(at, group(m, 14), "", group(m, 13), month)
+		add(at, m[2*13+1], group(m, 14), "", group(m, 13), month)
 	}
 	for _, m := range isoDate.FindAllStringSubmatchIndex(said, -1) {
-		add(m[2], group(m, 1), group(m, 2), group(m, 3), 0)
+		add(m[2], m[7], group(m, 1), group(m, 2), group(m, 3), 0)
 	}
 	for _, m := range japaneseDate.FindAllStringSubmatchIndex(said, -1) {
-		add(m[2], "", group(m, 1), group(m, 2), 0)
+		add(m[2], m[1], "", group(m, 1), group(m, 2), 0)
+	}
+	joined := slices.ContainsFunc(spans, func(a [2]int) bool {
+		return slices.ContainsFunc(spans, func(b [2]int) bool { return a[1] <= b[0] && joinsDates.MatchString(said[a[1]:b[0]]) })
+	})
+	if dropped || joined {
+		return nil
 	}
 	return dates
 }
@@ -160,6 +186,9 @@ func timeNamed(said string) string {
 	}
 	if notItsStart.MatchString(said[:first]) {
 		return ""
+	}
+	if strings.HasPrefix(said[all[0][1]:], "間") {
+		return "" // 3時間 is three hours
 	}
 	matched := strings.ToLower(said[first:all[0][1]])
 	if strings.Contains(matched, "h") && !strings.Contains(matched, "uhr") && !atTheHour.MatchString(said[:first]) {
@@ -225,17 +254,34 @@ func onDay(args json.RawMessage, day int) json.RawMessage {
 
 // speaksOfYesterday reports whether a message says yesterday and no other day.
 func speaksOfYesterday(said string) bool {
-	return saysYesterday(said) && !saysOtherDay.MatchString(said) && !dayByNumber.MatchString(said) && len(datesNamed(said)) == 0
+	return saysYesterday(said) && !saysOtherDay.MatchString(said) && len(daysByNumber(said)) == 0 && len(datesNamed(said)) == 0
 }
 
 func saysYesterday(said string) bool {
 	return yesterdayWord.MatchString(said) || (hierWord.MatchString(said) && inFrench.MatchString(said))
 }
 
-// saysDay reports whether a message names a day of the plan by its number.
-func saysDay(said string, day int) bool {
-	return slices.ContainsFunc(dayByNumber.FindAllStringSubmatch(said, -1), func(m []string) bool {
-		n, _ := strconv.Atoi(m[1] + m[2])
-		return n == day
-	})
+// daysByNumber are the days of the plan that a message names by their number:
+// not that of "el día 22 de noviembre".
+func daysByNumber(said string) (days []int) {
+	said = strings.ToLower(said)
+	var ofMonths []int
+	for _, m := range dayThenMonth.FindAllStringSubmatchIndex(said, -1) {
+		ofMonths = append(ofMonths, m[2])
+	}
+	for _, m := range dayByNumber.FindAllStringSubmatchIndex(said, -1) {
+		at, end := max(m[2], m[4]), max(m[3], m[5])
+		if !slices.Contains(ofMonths, at) {
+			n, _ := strconv.Atoi(said[at:end])
+			days = append(days, n)
+		}
+	}
+	return days
+}
+
+// inTheMorning has the word for tomorrow in Spanish and German.
+var inTheMorning = regexp.MustCompile(`(?i)\b(?:la mañana|am morgen)\b`)
+
+func namesToday(said string) bool {
+	return saysToday.MatchString(inTheMorning.ReplaceAllString(said, " "))
 }

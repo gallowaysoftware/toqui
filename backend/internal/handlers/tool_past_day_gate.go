@@ -148,7 +148,7 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 	}
 	name := g.inner.Definition().Name
 	named, outside := g.daysNamed()
-	if len(named) == 1 && name == "create_itinerary_items" {
+	if len(named) == 1 && named[0] >= g.today && name == "create_itinerary_items" {
 		args = onDay(args, named[0])
 	}
 	days, ahead := daysOf(args, g.today)
@@ -160,12 +160,18 @@ func (g *pastDayGate) Execute(ctx context.Context, args json.RawMessage) (json.R
 				outside, tripDayLabel(g.start, 1), tripDayLabel(g.start, g.days), chat.ForThisTurn),
 		})
 	}
-	if yesterday := g.today - 1; name == "create_itinerary_items" && yesterday > 0 && len(days) == 0 && speaksOfYesterday(g.said) && g.held.holdsOnce("yesterday", chat.ModelCall(ctx)) {
-		slog.Info("plan change held", "yesterday", yesterday, "tool", name)
+	was := 0 // the day that is over which the message is about
+	if speaksOfYesterday(g.said) {
+		was = g.today - 1
+	} else if len(named) == 1 && named[0] < g.today && len(ahead) == 0 {
+		was = named[0]
+	}
+	if name == "create_itinerary_items" && was > 0 && len(days) == 0 && g.held.holdsOnce("day_before", chat.ModelCall(ctx)) {
+		slog.Info("plan change held", "about_day", was, "tool", name)
 		return planResultJSON(map[string]any{
 			"status": chat.HeldOtherDayStatus,
-			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler speaks of yesterday, which was Day %d, %s, and this call is not for that day.%sif they are telling you what they did then, make the call again now with day_number %d. If not, make the same call again now. Nothing is saved until you do.",
-				yesterday, tripDayLabel(g.start, yesterday), chat.ForThisTurn, yesterday),
+			"message": fmt.Sprintf("NOTHING WAS CHANGED: the traveler speaks of Day %d, %s, which was %s, and this call is not for that day.%sif they are telling you what they did then, make the call again now with day_number %d. If not, make the same call again now, with the day it is for. Nothing is saved until you do.",
+				was, tripDayLabel(g.start, was), daysAgo(g.today-was), chat.ForThisTurn, was),
 		})
 	}
 	if items := newItems(args); name == "create_itinerary_items" && len(items) == 1 && len(nullAsAbsent(items[0].Start)) == 0 {
@@ -215,12 +221,12 @@ func (g *pastDayGate) isOver(day int, status, next string) (json.RawMessage, err
 // that is over; or 0. Asked to move something to a Friday that was over the
 // model chose a Monday, and called a Monday "Thursday".
 func (g *pastDayGate) namedInstead(ahead []int) int {
-	weekdays, dates := weekdaysNamed(g.said), datesNamed(g.said)
+	weekdays, dates, numbered := weekdaysNamed(g.said), datesNamed(g.said), daysByNumber(g.said)
 	isNamed := func(day int) bool {
 		at := g.start.AddDate(0, 0, day-1)
 		return weekdays[at.Weekday()] || slices.ContainsFunc(dates, func(d namedDate) bool { return d.is(at) })
 	}
-	if len(weekdays)+len(dates) == 0 || len(ahead) == 0 || slices.ContainsFunc(ahead, func(day int) bool { return isNamed(day) || saysDay(g.said, day) }) {
+	if len(weekdays)+len(dates) == 0 || len(ahead) == 0 || slices.ContainsFunc(ahead, func(day int) bool { return isNamed(day) || slices.Contains(numbered, day) }) {
 		return 0
 	}
 	for day := g.today; day <= g.days; day++ {
@@ -270,6 +276,9 @@ func (g *pastDayGate) daysNamed() (days []int, outside string) {
 		}
 		from := g.today
 		if strings.Contains(strings.ToLower(g.said), "next "+strings.ToLower(weekday.String())) {
+			if from == 1 {
+				continue // the trip may not have begun: this one, or the one after
+			}
 			from++
 		}
 		for day := from; day <= g.days; day++ {
@@ -279,7 +288,7 @@ func (g *pastDayGate) daysNamed() (days []int, outside string) {
 			}
 		}
 	}
-	if len(dates) != 1 || len(days) > 0 || saysToday.MatchString(g.said) || dayByNumber.MatchString(g.said) {
+	if len(dates) != 1 || len(days) > 0 || namesToday(g.said) || len(daysByNumber(g.said)) > 0 {
 		outside = ""
 	}
 	return days, outside

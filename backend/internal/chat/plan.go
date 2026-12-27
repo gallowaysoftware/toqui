@@ -367,14 +367,15 @@ var (
 	saysOnlyIdeas = regexp.MustCompile(`\b(?:just|only) (?:(?:looking for|after|give|send|tell|show|need|want|me|us|some|a|few|couple of|quick|\d+|two|three|four|five|six|ten) ){0,5}(?:ideas|suggestions)\b|\b(?:ideas|suggestions) only\b|\bjust brainstorming\b` +
 		`|\b(?:` + unsaved + `|(?:don't|dont|do not) (?:save|add)) (?:just )?(?:yet|for now) *(?:$|[.!?;\n)])` +
 		`|(?:^|[\s,.;:(])(?:nur|bloß|juste|seulement|simplement|solo|sólo|solamente|soltanto|só|somente|apenas) (?:(?:ein|paar|einige|zwei|drei|\d+|quelques|des|de|deux|trois|unas|algunas|dos|tres|qualche|delle|due|tre|umas|algumas|três) ){0,3}(?:ideen|vorschläge|idées|ideas|sugerencias|idee|suggerimenti|ideias|sugestões|suggestions)` +
-		`|(?:アイデア|アイディア|案|提案)だけ(?:$|[^でじ])`)
+		`|(?:アイデア|アイディア|案|提案)だけ(?:$|[^でじ]|で(?:$|[^なは]))`)
 
 	// Without "yet" this is said of ideas only when the message asks for some.
 	asksForIdeas  = regexp.MustCompile(`\b(?:give|send|tell|show|some|any|few|more|what|got)\b[^.!?\n]*\b(?:ideas|suggestions)\b`)
 	leavesUnsaved = regexp.MustCompile(`\b` + unsaved + ` *(?:$|[.!?;\n)])`)
 
-	// Said of reservations, it asks for no change and for no ideas either.
-	booksNothing = regexp.MustCompile(`\b(?:don't|dont|do not) (?:book|reserve) (?:it|them|anything)\b`)
+	// A verb of change that is negated asks for none.
+	changesNothing = regexp.MustCompile(`\b(?:don't|dont|do not) (?:book|reserve|plan|schedule) (?:it|them|anything)\b` +
+		`|\bnichts (?:\S+ )?(?:buchen|hinzufügen|eintragen|planen|speichern|ändern)|\bn(?:e |')\S+ rien(?: (?:dans|au|sur) (?:le|mon|notre) plan\w*)?|\b(?:no|non|não) \S+ (?:nada|niente|nulla)\b`)
 
 	// "not just ideas", and ideas that are the traveler's own.
 	notOnlyIdeas = regexp.MustCompile(`\b(?:not|than|is|are|was|were|they're|these|those) (?:just|only) (?:\w+ ){0,2}(?:ideas|suggestions)\b|\b(?:ideas|suggestions) (?:i|we|of (?:mine|ours|my|our))\b|\b(?:my|our|no) (?:\w+ )?(?:ideas|suggestions)\b` +
@@ -394,7 +395,7 @@ func wantsOnlyIdeas(message string) bool {
 	text = notOnlyIdeas.ReplaceAllString(text, " ")
 	said := saysOnlyIdeas.MatchString(text) || (asksForIdeas.MatchString(text) && leavesUnsaved.MatchString(text))
 	rest := leavesUnsaved.ReplaceAllString(saysOnlyIdeas.ReplaceAllString(text, " . "), " . ")
-	return said && !asksForAChange.MatchString(booksNothing.ReplaceAllString(rest, " "))
+	return said && !asksForAChange.MatchString(changesNothing.ReplaceAllString(rest, " "))
 }
 
 var firstPersonSave = regexp.MustCompile(`(?i)\bi(?:['’]ve| have)? (?:(?:just|now|also|already|gone ahead and|went ahead and) )*(?:added|saved)\b`)
