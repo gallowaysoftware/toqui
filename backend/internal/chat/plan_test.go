@@ -563,3 +563,93 @@ func TestGoneNote(t *testing.T) {
 		t.Errorf("a long list is written %q", got)
 	}
 }
+
+func TestAnswered(t *testing.T) {
+	talk := []ai.Message{{Role: "user", Content: "add ramen on Thursday"}, {Role: "assistant", Content: "Added on Thursday."}, {Role: "assistant"}, {Role: "user", Content: "actually no, Friday"}}
+	if got := Answered(withAnswered(t.Context(), talk)); got != "Added on Thursday." {
+		t.Errorf("Answered = %q", got)
+	}
+	if got := Answered(withAnswered(t.Context(), talk[:1])); got != "" {
+		t.Errorf("Answered on a first message = %q", got)
+	}
+}
+
+func TestEarlierToolResult_ADayThatWasOver(t *testing.T) {
+	was := `{"status":"day_is_over","message":"NOTHING WAS CHANGED: Day 1 is over.` + ForThisTurn + `make the same call again now."}`
+	if !wasHeld(was) {
+		t.Fatal("a call held for its day counts as carried out")
+	}
+	got := earlierToolResult(chatstore.StoredToolResult{Name: "move_itinerary_items", Content: was})
+	if !strings.Contains(got, "NOTHING WAS CHANGED: Day 1 is over.") || strings.Contains(got, "again now") {
+		t.Errorf("a later turn is shown %s", got)
+	}
+}
+
+// The loop's own follow-ups are not to talk the model into a day that is over.
+func TestReply_ADayThatIsOverStaysHeld(t *testing.T) {
+	const over = `{"status":"day_is_over","message":"NOTHING WAS CHANGED: Day 1 is over."}`
+	for _, tc := range []struct {
+		name, said, tool string
+		streams          []scriptedStream
+		want             string
+		calls            int
+	}{
+		{"asked which day", "Add a day trip to Arashiyama on Friday", "create_itinerary_items", []scriptedStream{
+			toolStream("create_itinerary_items"),
+			stream(text("Friday has already passed. Which day do you mean?"), done("end_turn")),
+		}, "Friday has already passed. Which day do you mean?\n\n" + nothingChangedNote, 1},
+		{"said nothing at first", "Move the ramen to Friday", "move_itinerary_items", []scriptedStream{
+			toolStream("move_itinerary_items"), stream(done("end_turn")),
+			stream(text("Friday is over. Which day?"), done("end_turn")),
+		}, "Friday is over. Which day?\n\n" + nothingChangedNote, 1},
+		{"said it was done", "we had okonomiyaki last night, put it in the plan", "create_itinerary_items", []scriptedStream{
+			toolStream("create_itinerary_items"),
+			stream(text("Adding that memory to yesterday for you.\n\nDone — logged on Day 2 (Sat Dec 26) as the last item of the day: **Okonomiyaki at Issen Yoshoku**."), done("end_turn")),
+			toolStream("create_itinerary_items"),
+			stream(text("Okonomiyaki is on Day 2 now."), done("end_turn")),
+		}, "Okonomiyaki is on Day 2 now.", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				provider := &scriptedProvider{streams: tc.streams}
+				svc, _ := planService(provider)
+				tool := &answersTool{fakeTool: fakeTool{name: tc.tool}, answers: []string{over, `{"persisted":true,"moved_count":1,"newly_created_count":1}`}}
+				events := sendWith(t, svc, SendMessageParams{UserID: traveler, Content: tc.said, Mode: "planning", ExtraTools: []tools.Tool{tool}})
+				if got := completed(events); got != tc.want {
+					t.Errorf("reply = %q, want %q", got, tc.want)
+				}
+				if len(tool.steps) != tc.calls {
+					t.Errorf("the tool was called %d times, want %d", len(tool.steps), tc.calls)
+				}
+				last := provider.requests[len(provider.requests)-1].Messages
+				if got := last[len(last)-1].Content; strings.Contains(got, "call again now") {
+					t.Errorf("the model was told %q", got)
+				}
+			})
+		})
+	}
+}
+
+// Of a batch with one item for a day that is over, the others are still wanted.
+func TestReply_TheRestOfABatchIsStillSaved(t *testing.T) {
+	const over = `{"status":"some_days_are_over","message":"NOTHING WAS CHANGED: Day 3 is over."}`
+	for name, second := range map[string]scriptedStream{
+		"said nothing":           stream(done("end_turn")),
+		"claimed it and did not": stream(text("I've added ramen on Day 5 and tea on Day 6."), done("end_turn")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				provider := &scriptedProvider{streams: []scriptedStream{
+					toolStream("create_itinerary_items"), second, toolStream("create_itinerary_items"),
+					stream(text("Ramen and tea are on the plan."), done("end_turn")),
+				}}
+				svc, _ := planService(provider)
+				create := &answersTool{fakeTool: fakeTool{name: "create_itinerary_items"}, answers: []string{over, `{"persisted":true,"newly_created_count":2}`}}
+				events := sendWith(t, svc, SendMessageParams{UserID: traveler, Content: "Build my itinerary for the rest of the trip", Mode: "planning", ExtraTools: []tools.Tool{create}})
+				if got := completed(events); got != "Ramen and tea are on the plan." || len(create.steps) != 2 {
+					t.Errorf("reply = %q after %d calls", got, len(create.steps))
+				}
+			})
+		})
+	}
+}

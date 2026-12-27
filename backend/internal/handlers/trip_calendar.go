@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
+	"github.com/gallowaysoftware/toqui/backend/internal/dbgen"
 )
 
 const (
@@ -47,6 +48,92 @@ func todayLine(now time.Time, deviceZone, tripZone string) string {
 		return fmt.Sprintf("Today's date in the trip's time zone (%s) is %s; %s.", loc, now.In(loc).Format(dateFormatToday), localDateUnknown)
 	}
 	return fmt.Sprintf("Today's date in UTC is %s; %s.", now.UTC().Format(dateFormatToday), localDateUnknown)
+}
+
+// clockLine is the time for the note beside a message, or "" where no zone
+// tells it: a wrong hour is worse than none. Where the device is in another zone
+// than the trip it gives both.
+func clockLine(now time.Time, deviceZone, tripZone string) string {
+	const layout = "15:04 on " + dateFormatToday
+	here, known := booking.LoadZone(deviceZone)
+	there, planned := booking.LoadZone(tripZone)
+	line := ""
+	switch {
+	case !known && !planned:
+		return ""
+	case !known:
+		line = fmt.Sprintf("It is now %s on the trip (%s).", now.In(there).Format(layout), there)
+	default:
+		line = fmt.Sprintf("It is now %s where the traveler is (%s).", now.In(here).Format(layout), here)
+		if planned && now.In(here).Format(layout) != now.In(there).Format(layout) {
+			line += fmt.Sprintf(" On the trip (%s) it is %s.", there, now.In(there).Format(layout))
+		}
+	}
+	soon := now.Add(24 * time.Hour)
+	limit := ""
+	switch {
+	case !known:
+		limit = soon.In(there).Format(layout)
+	case planned && now.In(here).Format(layout) != now.In(there).Format(layout):
+		limit = fmt.Sprintf("%s (%s), which is %s (%s),", soon.In(here).Format(layout), here, soon.In(there).Format(layout), there)
+	default:
+		limit = soon.In(here).Format(layout)
+	}
+	line += fmt.Sprintf(" What starts before %s is less than 24 hours away: a deadline of 24 hours before it HAS PASSED.", limit)
+	return line + " What the plan has before now is over, and what comes next is the first thing after it. Go by this time for what is open, and for whether a deadline has passed. A booking and its deadlines go by the time zone named with it."
+}
+
+// zoneOfTrip is the zone the trip is in now: its own, else that of a booking
+// that is on now, or within a day of it. Not of a flight, which may start from
+// home.
+func zoneOfTrip(now time.Time, tripZone string, bookings []dbgen.Booking) string {
+	if _, ok := booking.LoadZone(tripZone); ok {
+		return tripZone
+	}
+	zone, nearest, began := "", 24*time.Hour, time.Time{}
+	for _, b := range bookings {
+		if _, ok := booking.LoadZone(b.Timezone.String); !ok || b.Type == "flight" || !b.StartTime.Valid {
+			continue
+		}
+		away := b.StartTime.Time.Sub(now)
+		if away < 0 {
+			away = -away
+			if b.EndTime.Valid {
+				away = max(0, now.Sub(b.EndTime.Time))
+			}
+		}
+		// Of two that are on, the later: parking at the airport at home goes on too.
+		if away < nearest || (away == nearest && b.StartTime.Time.After(began)) {
+			zone, nearest, began = b.Timezone.String, away, b.StartTime.Time
+		}
+	}
+	return zone
+}
+
+// dayUnderWay is the number of the trip's day that it is, or 0 when the trip is
+// not under way, has no end or no zone tells the date. Between two zones it is
+// the earlier day: one is not over while it goes on in either.
+func dayUnderWay(now time.Time, deviceZone, tripZone string, start, end *time.Time) int {
+	day := 0
+	for _, zone := range []string{deviceZone, tripZone} {
+		loc, ok := booking.LoadZone(zone)
+		if !ok {
+			continue
+		}
+		y, m, d := now.In(loc).Date()
+		today := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+		n := tripDays(start, &today)
+		if n < 1 {
+			return 0
+		}
+		if day == 0 || n < day {
+			day = n
+		}
+	}
+	if day <= tripDays(start, end) {
+		return day
+	}
+	return 0
 }
 
 // itineraryDayNamespace is fixed for good: day ids are derived from it, and

@@ -3,13 +3,16 @@ package handlers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/ai"
 	"github.com/gallowaysoftware/toqui/backend/internal/ai/tools"
+	"github.com/gallowaysoftware/toqui/backend/internal/chat"
 )
 
 // CompanionGate wraps a tool that changes the plan and only allows execution
@@ -35,7 +38,41 @@ type CompanionGate struct {
 	provider       ai.Provider
 	lastUserMsg    func() string // returns the most recent user message
 	toolNameForLog string
+	verdict        *gateVerdict
 }
+
+// gateVerdict is what the classifier said of the message, shared by the gates
+// of one turn. Asked again for every call, a model that was refused went on to
+// other days until one got through.
+type gateVerdict struct {
+	mu    sync.Mutex
+	asked bool
+	said  intent
+}
+
+type intent int
+
+const (
+	intentUnknown intent = iota
+	intentModify
+	intentInfo
+)
+
+// of asks the classifier once, also where no answer came: every call of the turn
+// would wait as long.
+func (v *gateVerdict) of(ask func() intent) intent {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.asked {
+		v.asked, v.said = true, ask()
+	}
+	return v.said
+}
+
+// gateTimeout is longer than an answer takes when the model is busy with other
+// requests. The traveler waits either way: at 3 seconds a plain "move the ramen
+// to Friday" was turned down as a question.
+const gateTimeout = 12 * time.Second
 
 // NewCompanionGate wraps the given tool with an LLM-based intent gate.
 // The provider is used for the fast-tier classification call.
@@ -47,6 +84,7 @@ func NewCompanionGate(inner tools.Tool, provider ai.Provider, lastUserMsg func()
 		provider:       provider,
 		lastUserMsg:    lastUserMsg,
 		toolNameForLog: inner.Definition().Name,
+		verdict:        &gateVerdict{},
 	}
 }
 
@@ -72,14 +110,21 @@ func (g *CompanionGate) Execute(ctx context.Context, args json.RawMessage) (json
 		return g.inner.Execute(ctx, args)
 	}
 
-	if !g.classifyItineraryIntent(ctx, userMsg) {
+	switch g.verdict.of(func() intent { return g.classifyItineraryIntent(ctx, userMsg) }) {
+	case intentUnknown:
+		slog.Warn("companion gate: no verdict, blocked tool call", "tool", g.toolNameForLog)
+		return json.Marshal(map[string]any{
+			"status":  "not_checked",
+			"message": "NOTHING WAS CHANGED: it could not be checked whether the traveler asked for this change." + chat.ForThisTurn + "do not call this tool again. Tell them that it did not work just now, and to ask again.",
+		})
+	case intentInfo:
 		slog.Info("companion gate: blocked tool call on info query",
 			"tool", g.toolNameForLog,
 			"user_msg_preview", userMsg[:min(len(userMsg), 80)],
 		)
 		return json.Marshal(map[string]any{
 			"status":  "not_needed",
-			"message": "The user's message is an informational query, not a request to modify the itinerary. Answer the question directly in your response text instead. Do NOT call this tool again for this message.",
+			"message": "The user's message is an informational query, not a request to modify the itinerary. Answer the question directly in your response text instead. Do NOT call this tool again for this message, with these or other values.",
 		})
 	}
 
@@ -221,15 +266,17 @@ func hasExplicitModifyIntent(msg string) bool {
 // (add, remove, save, move or change items) vs an informational query (recommend, suggest,
 // what should I do). This works across all languages.
 //
-// Returns true = allow the tool call, false = block it.
-// On any error (timeout, provider failure), defaults to BLOCK to protect
-// the user's itinerary from unwanted modifications (fail-closed).
-func (g *CompanionGate) classifyItineraryIntent(ctx context.Context, userMsg string) bool {
+// It is unknown on any error (timeout, provider failure), and the call is
+// blocked (fail-closed).
+func (g *CompanionGate) classifyItineraryIntent(ctx context.Context, userMsg string) intent {
 	if userMsg == "" {
-		return false
+		return intentInfo
+	}
+	if before := chat.Answered(ctx); before != "" {
+		userMsg = fmt.Sprintf("The assistant had said:\n%s\n\nThe user's message to classify:\n%s", lastRunes(before, 600), userMsg)
 	}
 
-	classifyCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	classifyCtx, cancel := context.WithTimeout(ctx, gateTimeout)
 	defer cancel()
 
 	req := &ai.ChatRequest{
@@ -255,6 +302,8 @@ MODIFY examples (user explicitly asks to change their plan):
 - "rename the hike to Kurama walk" → MODIFY
 - "ajoute ça à mon planning" → MODIFY
 - "これを旅程に追加して" → MODIFY
+- "actually no, Friday", after the assistant said it added or moved something → MODIFY
+- "yes please", after the assistant offered to change the plan → MODIFY
 
 INFO examples (user asks for information, opinions, or recommendations):
 - "recommend a good restaurant" → INFO
@@ -285,7 +334,7 @@ INFO examples (user asks for information, opinions, or recommendations):
 	eventCh, err := g.provider.ChatStream(classifyCtx, req)
 	if err != nil {
 		slog.Debug("companion gate classifier failed, blocking tool call", "error", err)
-		return false // fail-closed: block on error to protect itinerary
+		return intentUnknown
 	}
 
 	var response strings.Builder
@@ -295,18 +344,25 @@ INFO examples (user asks for information, opinions, or recommendations):
 		}
 		if event.Type == ai.EventError {
 			slog.Debug("companion gate classifier error, blocking tool call", "error", event.Error)
-			return false // fail-closed
+			return intentUnknown
 		}
 	}
 
 	result := strings.TrimSpace(strings.ToUpper(response.String()))
-	isModify := strings.HasPrefix(result, "MODIFY")
+	slog.Debug("companion gate classifier result", "result", result)
+	switch {
+	case strings.HasPrefix(result, "MODIFY"):
+		return intentModify
+	case result == "":
+		return intentUnknown
+	}
+	return intentInfo
+}
 
-	slog.Debug("companion gate classifier result",
-		"result", result,
-		"is_modify", isModify,
-		"user_msg_preview", userMsg[:min(len(userMsg), 60)],
-	)
-
-	return isModify
+// lastRunes is the end of s, where a reply makes its offer.
+func lastRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return "..." + string(r[len(r)-n:])
+	}
+	return s
 }

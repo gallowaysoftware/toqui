@@ -38,8 +38,6 @@ func (h *LocationHandler) UpdateLocation(ctx context.Context, req *connect.Reque
 		h.locationCache.Set(userID, req.Msg.Location.Latitude, req.Msg.Location.Longitude, 0)
 		slog.Debug("cached user location",
 			"user_id", userID,
-			"lat", req.Msg.Location.Latitude,
-			"lng", req.Msg.Location.Longitude,
 		)
 	}
 

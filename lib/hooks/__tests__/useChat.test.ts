@@ -2116,4 +2116,149 @@ describe("useChat", () => {
       expect(result.current.lastFailedMessage).toBeNull();
     });
   });
+
+  describe("refreshHistory", () => {
+    const first = historyResponse([
+      { id: "1", role: "user", content: "hi" },
+      { id: "2", role: "assistant", content: "hello" },
+    ]);
+    const contents = (r: { current: ReturnType<typeof useChat> }) =>
+      r.current.messages.map((m) => m.content);
+    const opened = async () => {
+      const transport = {};
+      (useTransport as Mock).mockReturnValue(transport);
+      mockGetChatHistory.mockResolvedValue(first);
+      const { result } = renderHook(() => useChat("trip-1", "companion"));
+      await waitFor(() => expect(contents(result)).toEqual(["hi", "hello"]));
+      return result;
+    };
+    beforeEach(() => vi.spyOn(console, "error").mockImplementation(() => {}));
+    afterEach(() => {
+      vi.restoreAllMocks();
+      (useTransport as Mock).mockImplementation(() => ({}));
+    });
+
+    it("shows what was said elsewhere since", async () => {
+      const result = await opened();
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([
+          { id: "1", role: "user", content: "hi" },
+          { id: "2", role: "assistant", content: "hello" },
+          { id: "3", role: "assistant", content: "Shall I clear Day 5?" },
+        ]),
+      );
+      await act(() => result.current.refreshHistory());
+      expect(contents(result)).toEqual(["hi", "hello", "Shall I clear Day 5?"]);
+    });
+
+    it("keeps what is shown when it fails, and what was not sent when it works", async () => {
+      const result = await opened();
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("unsent"));
+      const shown = contents(result);
+      expect(shown.slice(0, 3)).toEqual(["hi", "hello", "unsent"]);
+
+      mockGetChatHistory.mockRejectedValue(new Error("offline"));
+      await act(() => result.current.refreshHistory());
+      expect(contents(result)).toEqual(shown);
+
+      mockGetChatHistory.mockResolvedValue(first);
+      await act(() => result.current.refreshHistory());
+      expect(contents(result)).toEqual(shown);
+    });
+
+    it("shows once what the server did store of a failed message", async () => {
+      const result = await opened();
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("skip dinner"));
+      const turn = [
+        ...first.messages,
+        { id: "3", role: "user", content: "skip dinner" },
+        { id: "4", role: "assistant", content: "Dinner is off the plan." },
+      ];
+      mockGetChatHistory.mockResolvedValue(historyResponse(turn));
+      const want = ["hi", "hello", "skip dinner", "Dinner is off the plan."];
+      for (let visit = 0; visit < 3; visit++) {
+        await act(() => result.current.refreshHistory());
+        expect(contents(result)).toEqual(want);
+      }
+    });
+
+    it("drops a failed message that was sent again and answered", async () => {
+      const result = await opened();
+      mockSendMessage.mockImplementationOnce(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("skip dinner"));
+      mockSendMessage.mockReturnValueOnce(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Dinner is off.", messageId: "4", sessionId: "s" }),
+        ]),
+      );
+      await act(() => result.current.sendMessage("skip dinner"));
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([
+          ...first.messages,
+          { id: "3", role: "user", content: "skip dinner" },
+          { id: "4", role: "assistant", content: "Dinner is off." },
+        ]),
+      );
+      await act(() => result.current.refreshHistory());
+      expect(contents(result)).toEqual(["hi", "hello", "skip dinner", "Dinner is off."]);
+    });
+
+    it("keeps an unsent message that says the same as an earlier one", async () => {
+      const result = await opened();
+      mockSendMessage.mockReturnValueOnce(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Moved", messageId: "4", sessionId: "s" }),
+        ]),
+      );
+      await act(() => result.current.sendMessage("yes"));
+      mockSendMessage.mockImplementation(() => {
+        throw new Error("offline");
+      });
+      await act(() => result.current.sendMessage("yes"));
+      const shown = contents(result);
+      expect(shown).toHaveLength(6);
+      mockGetChatHistory.mockResolvedValue(
+        historyResponse([
+          ...first.messages,
+          { id: "3", role: "user", content: "yes" },
+          { id: "4", role: "assistant", content: "Moved" },
+        ]),
+      );
+      for (let visit = 0; visit < 2; visit++) {
+        await act(() => result.current.refreshHistory());
+        expect(contents(result)).toEqual(shown);
+      }
+    });
+
+    it("does not write over a message sent meanwhile", async () => {
+      const result = await opened();
+      let answer: (r: typeof first) => void = () => {};
+      mockGetChatHistory.mockReturnValue(
+        new Promise((resolve) => (answer = resolve)),
+      );
+      mockSendMessage.mockReturnValue(
+        streamEvents([
+          evt("messageComplete", { fullContent: "Done", messageId: "m", sessionId: "s" }),
+        ]),
+      );
+      let refreshed: Promise<void> = Promise.resolve();
+      act(() => {
+        refreshed = result.current.refreshHistory();
+      });
+      await act(() => result.current.sendMessage("yes please"));
+      await act(async () => {
+        answer(historyResponse([{ id: "9", role: "user", content: "yes please" }]));
+        await refreshed;
+      });
+      expect(contents(result)).toEqual(["hi", "hello", "yes please", "Done"]);
+    });
+  });
 });

@@ -11,7 +11,7 @@ export function useTrips() {
   const { accessToken } = useAuth();
   const client = useMemo(() => createClient(TripService, transport), [transport]);
 
-  const { data: trips = [], isLoading, error, isError } = useQuery({
+  const { data: trips = [], isLoading, isPending, error, isError, refetch } = useQuery({
     queryKey: ["trips"],
     queryFn: async () => {
       const res = await client.listTrips({ pagination: { pageSize: 50 } });
@@ -20,7 +20,7 @@ export function useTrips() {
     enabled: !!accessToken,
   });
 
-  return { trips, isLoading, error, isError };
+  return { trips, isLoading, isPending, error, isError, refetch };
 }
 
 export function useTrip(tripId: string) {
@@ -28,7 +28,7 @@ export function useTrip(tripId: string) {
   const { accessToken } = useAuth();
   const client = useMemo(() => createClient(TripService, transport), [transport]);
 
-  const { data: trip, isLoading, error } = useQuery({
+  const { data: trip, isLoading, error, refetch } = useQuery({
     queryKey: ["trip", tripId],
     queryFn: async () => {
       const res = await client.getTrip({ id: tripId });
@@ -37,7 +37,7 @@ export function useTrip(tripId: string) {
     enabled: !!accessToken && !!tripId,
   });
 
-  return { trip, isLoading, error };
+  return { trip, isLoading, error, refetch };
 }
 
 export function useCreateTrip() {

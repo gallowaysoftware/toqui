@@ -10,6 +10,8 @@ import {
 import { Text } from "@/components/ui/Text";
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { useFocusEffect, useLocalSearchParams } from "expo-router";
 import {
   MapPin,
   Utensils,
@@ -21,6 +23,8 @@ import { useChat } from "@/lib/hooks/useChat";
 import { useAuth } from "@/lib/auth";
 import { useTheme } from "@/lib/theme";
 import { useLocation } from "@/lib/hooks/useLocation";
+import { useTrip, useTrips } from "@/lib/hooks/useTrips";
+import { companionTrip, localToday } from "@/lib/tripDates";
 import { Button } from "@/components/ui/Button";
 import { READING_WIDTH, fonts, radius, space } from "@/lib/design";
 import { MessageBubble } from "@/components/chat/MessageBubble";
@@ -51,8 +55,51 @@ export default function CompanionScreen() {
   const { accessToken, isLoading: authLoading } = useAuth();
   const { colors } = useTheme();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const { messages, isStreaming, toolActivity, sendMessage, abortStream } =
-    useChat(undefined, "companion");
+  const { tripId: openedFor } = useLocalSearchParams<{ tripId?: string }>();
+  const list = useTrips();
+  const opened = useTrip(openedFor ?? "");
+  // Chosen once a visit: a trip that ends at midnight does not take the
+  // conversation with it.
+  const [chosen, setChosen] = useState<string>();
+  const gone =
+    opened.error instanceof ConnectError && opened.error.code === Code.NotFound;
+  const current =
+    list.trips.find((candidate) => candidate.id === chosen) ??
+    companionTrip(list.trips, localToday());
+  if (current?.id !== chosen) setChosen(current?.id);
+  const trip = openedFor && !gone ? opened.trip : current;
+  // Offline a request waits: there is no trip, no error and nothing loading.
+  const notLoaded =
+    openedFor && !gone
+      ? !opened.trip
+      : list.isPending || (list.isError && list.trips.length === 0);
+  const {
+    messages,
+    isStreaming,
+    toolActivity,
+    sendMessage,
+    abortStream,
+    historyError,
+    retryHistory,
+    refreshHistory,
+  } = useChat(trip?.id, "companion");
+
+  // The trip's own chat is the same conversation, and may have gone on since.
+  const comeBack = useRef(() => {});
+  useEffect(() => {
+    comeBack.current = () => {
+      if (isStreaming) return;
+      setChosen(undefined);
+      void refreshHistory();
+    };
+  });
+  const visited = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (visited.current) comeBack.current();
+      visited.current = true;
+    }, []),
+  );
 
   const { location, isTracking, permissionState, startTracking, stopTracking } =
     useLocation();
@@ -72,25 +119,23 @@ export default function CompanionScreen() {
     };
   }, [stopTracking]);
 
-  // Wrap sendMessage to prepend location context when available
+  // The location goes beside the message, not in it: the server keeps messages.
   const sendWithLocation = useCallback(
     (
       content: string,
       attachments?: { filename: string; mediaType: string; data: Uint8Array }[],
     ) => {
-      if (location) {
-        const locationPrefix = `[User location: ${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}]\n`;
-        sendMessage(locationPrefix + content, attachments);
-      } else {
-        sendMessage(content, attachments);
-      }
+      void sendMessage(content, attachments, location ?? undefined);
     },
     [location, sendMessage],
   );
 
+  const hasTrip = !!trip;
   const suggestions = useMemo(() => {
     if (location) {
-      return LOCATION_SUGGESTION_DEFS.map((s) => ({
+      return LOCATION_SUGGESTION_DEFS.filter(
+        (s) => hasTrip || s.key !== "navigateNext",
+      ).map((s) => ({
         ...s,
         label: t(`companion.locationSuggestions.${s.key}`),
       }));
@@ -99,7 +144,7 @@ export default function CompanionScreen() {
       ...s,
       label: t(`companion.suggestions.${s.key}`),
     }));
-  }, [t, location]);
+  }, [t, location, hasTrip]);
 
   const lastAssistantMessage = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -126,10 +171,25 @@ export default function CompanionScreen() {
   const showDeniedBanner =
     permissionState === "denied" && !isTracking && accessToken;
 
-  if (authLoading) {
+  if (authLoading || (accessToken && (list.isLoading || opened.isLoading))) {
     return (
       <View style={styles.center}>
         <ActivityIndicator size="large" color={colors.accent} />
+      </View>
+    );
+  }
+
+  if (accessToken && notLoaded) {
+    return (
+      <View style={styles.center}>
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+          {t("trips.loadError")}
+        </Text>
+        <Button
+          label={t("common.retry")}
+          variant="outline"
+          onPress={() => void (openedFor && !gone ? opened : list).refetch()}
+        />
       </View>
     );
   }
@@ -171,6 +231,11 @@ export default function CompanionScreen() {
         keyboardVerticalOffset={90}
       >
         <View style={styles.notices}>
+          <Text style={[styles.about, { color: colors.textSecondary }]}>
+            {trip
+              ? t("companion.aboutTrip", { title: trip.title })
+              : t("companion.noTrip")}
+          </Text>
           {isTracking && location && (
             <Pressable
               style={[styles.location, { backgroundColor: colors.tealSoft }]}
@@ -219,22 +284,46 @@ export default function CompanionScreen() {
             if (hasMessages) scrollToLatest(flatListRef.current, isStreaming);
           }}
           ListEmptyComponent={
-            <View style={styles.empty}>
-              <Text
-                accessibilityRole="header"
-                style={[styles.emptyTitle, { color: colors.textPrimary }]}
-              >
-                {t("companion.emptyTitle")}
-              </Text>
-              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                {t("companion.subtitle")}
-              </Text>
-              <SuggestionChips
-                suggestions={suggestions}
-                onSelect={sendWithLocation}
-              />
-              {feedbackLink}
-            </View>
+            historyError && !isStreaming ? (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
+                  {t("chat.couldNotLoadMessages")}
+                </Text>
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("chat.couldNotLoadMessagesHint")}
+                </Text>
+                <Button
+                  label={t("chat.retry")}
+                  variant="outline"
+                  onPress={retryHistory}
+                  style={styles.start}
+                />
+              </View>
+            ) : (
+              <View style={styles.empty}>
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.emptyTitle, { color: colors.textPrimary }]}
+                >
+                  {t("companion.emptyTitle")}
+                </Text>
+                <Text
+                  style={[styles.emptyText, { color: colors.textSecondary }]}
+                >
+                  {t("companion.subtitle")}
+                </Text>
+                <SuggestionChips
+                  suggestions={suggestions}
+                  onSelect={sendWithLocation}
+                />
+                {feedbackLink}
+              </View>
+            )
           }
           ListFooterComponent={
             <>
@@ -286,6 +375,7 @@ const styles = StyleSheet.create({
     padding: space.lg,
     flexGrow: 1,
   },
+  about: { fontSize: 13, paddingHorizontal: space.lg, paddingTop: space.sm },
   empty: { paddingTop: space.xxl, gap: space.md },
   emptyTitle: { fontFamily: fonts.display, fontSize: 26, letterSpacing: -0.5 },
   emptyText: { fontSize: 15, lineHeight: 22, marginBottom: space.sm },

@@ -50,11 +50,16 @@ const questionNote = "It reads as a question. If that is all it is, answer it on
 // same listing is in the system prompt, but a model answering in a long
 // conversation went by its own older replies, which stand nearer.
 func withPlanNote(m *ai.Message, listing string, question bool) {
-	note := planNoteHead
+	note := ""
 	if question {
-		note += questionNote
+		note = questionNote
 	}
-	note += "A plan_now in a later tool result replaces this list for the days it names.\n" + listing + ")"
+	withNote(m, note+"What your earlier replies call planned and this list does not have was removed since. A plan_now in a later tool result replaces this list for the days it names.\n"+listing)
+}
+
+// withNote adds what the traveler did not write to the message being answered.
+func withNote(m *ai.Message, note string) {
+	note = planNoteHead + note + ")"
 	if len(m.ContentBlocks) > 0 {
 		m.ContentBlocks = append(m.ContentBlocks, ai.ContentBlock{Type: "text", Text: note})
 		return
@@ -67,6 +72,14 @@ const (
 	// because of what the message says (HoldFor). The loop gives such a turn a
 	// step more, and does not count the call as work done.
 	HeldStatus = "held_for_question"
+	// HeldDayStatus is that of a call held because its day is over.
+	HeldDayStatus = "day_is_over"
+	// HeldSomeDaysStatus is for a call that also has items for days ahead.
+	HeldSomeDaysStatus = "some_days_are_over"
+	// HeldOtherDayStatus is for a call for another day than the one named.
+	HeldOtherDayStatus = "another_day_was_named"
+	// ForThisTurn comes before what a result says for its own turn only.
+	ForThisTurn = " For this reply: "
 	// HeldMessage and HeldIdeasMessage open that result's message. The rest of
 	// it is for the turn it was made in.
 	HeldMessage      = "NOTHING WAS CHANGED: this call was held, because the traveler's message reads as a question."
@@ -92,11 +105,17 @@ func HoldFor(message string) Hold {
 	return HoldNothing
 }
 
-func heldForQuestion(result string) bool {
+func wasHeld(result string) bool {
+	status := statusOf(result)
+	return status == HeldStatus || status == HeldDayStatus || status == HeldSomeDaysStatus || status == HeldOtherDayStatus
+}
+
+func statusOf(result string) string {
 	var out struct {
 		Status string `json:"status"`
 	}
-	return json.Unmarshal([]byte(result), &out) == nil && out.Status == HeldStatus
+	_ = json.Unmarshal([]byte(result), &out)
+	return out.Status
 }
 
 type modelCallKey struct{}
@@ -110,6 +129,24 @@ func ModelCall(ctx context.Context) int {
 
 func withModelCall(ctx context.Context, n int) context.Context {
 	return context.WithValue(ctx, modelCallKey{}, n)
+}
+
+type answeredKey struct{}
+
+// Answered is the reply that the traveler's message answers, for a tool that is
+// being run with ctx. Empty for the first message of a conversation.
+func Answered(ctx context.Context) string {
+	said, _ := ctx.Value(answeredKey{}).(string)
+	return said
+}
+
+func withAnswered(ctx context.Context, messages []ai.Message) context.Context {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if m := messages[i]; m.Role == "assistant" && strings.TrimSpace(m.Content) != "" {
+			return context.WithValue(ctx, answeredKey{}, m.Content)
+		}
+	}
+	return ctx
 }
 
 const earlierPlanResult = "This is what the call did when it was made. The plan may have been changed since; the Existing itinerary list is how it is now."
@@ -132,13 +169,14 @@ func earlierToolResult(tr chatstore.StoredToolResult) string {
 	if changedNothing(fields) {
 		var said string
 		_ = json.Unmarshal(fields["message"], &said)
-		if heldForQuestion(tr.Content) {
-			if strings.HasPrefix(said, HeldIdeasMessage) {
-				said = HeldIdeasMessage
-			} else {
-				said = HeldMessage
+		if wasHeld(tr.Content) {
+			for _, head := range []string{HeldIdeasMessage, HeldMessage} {
+				if strings.HasPrefix(said, head) {
+					said = head
+				}
 			}
 		}
+		said, _, _ = strings.Cut(said, ForThisTurn)
 		if at := strings.Index(said, "plan_now in this result"); at >= 0 {
 			said = said[:at]
 		}
@@ -389,6 +427,8 @@ func claimsASave(reply string) bool {
 }
 
 var (
+	saysDone = regexp.MustCompile(`(?im)^\W*(?:all )?done\b`)
+
 	greeting = regexp.MustCompile(`^(?:(?:hi|hey|hello|please|remind me|tell me|(?:can|could) you (?:please )?(?:tell|remind) me)\b\W*)+`)
 
 	// Whole sentences: "what's on day 2 is boring, mix it up" opens like one.

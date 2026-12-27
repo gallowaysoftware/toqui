@@ -141,6 +141,8 @@ type SendMessageParams struct {
 	ExtraTools []tools.Tool
 	// ExtraSystemContext is appended to the system prompt (e.g., trip list for selection mode)
 	ExtraSystemContext string
+	// Clock says what time it is where the traveler is. Empty where that is not known.
+	Clock string
 	// ReadOnly is a viewer of a shared trip: ExtraTools holds nothing that
 	// changes it, and the persona prompt drops its rules for such tools.
 	ReadOnly bool
@@ -362,6 +364,11 @@ func (s *Service) SendMessage(ctx context.Context, params SendMessageParams) (<-
 				withPlanNote(&messages[n-1], plan.Listing, question)
 			}
 		}
+		// Here and not in the system prompt, where a minute gone by would make
+		// the model read the whole conversation anew.
+		if params.Clock != "" {
+			withNote(&messages[n-1], params.Clock)
+		}
 	}
 
 	slog.Info("chat request classified",
@@ -571,6 +578,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 	var itineraryDone bool      // a create_itinerary_items call settled in ANY iteration, under any persona
 	var planChanged bool        // likewise a move, a delete or an edit (planEdited)
 	var held bool               // a plan call was held for confirmation (HeldStatus)
+	var dayHeld bool            // or because its day is over (HeldDayStatus), and nothing was changed since
+	var dayRetried bool         // told once that a change held for its day was not made
+	var heldToRedo bool         // or to be made again for other days (HeldSomeDaysStatus, HeldOtherDayStatus)
 	steps := maxToolLoopIterations
 
 	// The model can say it made a change that was held and that it never made.
@@ -623,6 +633,7 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		return complete(s.appendClosingNote(emit, said, streamed, lead, work), modelCalls), false
 	}
 
+	turnCtx = withAnswered(turnCtx, aiReq.Messages)
 	for iteration := 0; iteration < steps; iteration++ {
 		if ctx.Err() != nil {
 			slog.Info("tool loop: client disconnected, stopping", "iteration", iteration)
@@ -679,7 +690,15 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 
 		// A held call asks the model something, so it is never the last step:
 		// the turn goes on, and has a step more to make the call again in.
-		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return heldForQuestion(tr.Content) })
+		heldNow := slices.ContainsFunc(toolResults, func(tr ai.ToolResult) bool { return wasHeld(tr.Content) })
+		for _, tr := range toolResults {
+			switch statusOf(tr.Content) {
+			case HeldDayStatus:
+				dayHeld = true
+			case HeldSomeDaysStatus, HeldOtherDayStatus:
+				heldToRedo = true
+			}
+		}
 		if heldNow && !held {
 			held = true
 			steps++
@@ -693,9 +712,11 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 			)
 			if itinerarySettled(toolCalls, toolResults) {
 				itineraryDone = true
+				dayHeld = false
 			}
 			if planEdited(toolCalls, toolResults) {
 				planChanged = true
+				dayHeld = false
 			}
 
 			// Mid-loop persona swap: if suggest_expert fired, drain the channel
@@ -820,6 +841,12 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				if held && !planWasChanged(work) {
 					nudge = "(Automated follow-up: your last turn produced no output. The change you were going to make to my plan was held, because my message does not plainly ask for it. If I asked for that change or agreed to it, make the same call again now. If I only asked something, answer it with text and change nothing.)"
 				}
+				if heldToRedo && !planWasChanged(work) {
+					nudge = "(Automated follow-up: your last turn produced no output. Nothing was changed. Make the call again now as the result of the last one says, and tell me what you did and what you left out.)"
+				}
+				if dayHeld {
+					nudge = "(Automated follow-up: your last turn produced no output. The change was held because the day it is for is over. Tell me so and ask which day I mean. Change nothing.)"
+				}
 				aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: nudge})
 				continue
 			}
@@ -832,6 +859,15 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 				return complete(said, iteration+1), false
 			}
 			return fail(errors.New("no response from AI — please try again"), cutShortLead, iteration+1)
+		}
+
+		// Asked to note down last night's dinner, the model said that it had.
+		if dayHeld && !dayRetried && (claimsASave(responseText) || saysDone.MatchString(responseText)) {
+			dayRetried = true
+			slog.Warn("tool loop: a change held for its day was said to be made — re-prompting", "session_id", sessionID, "iteration", iteration)
+			aiReq.Messages = append(aiReq.Messages, ai.Message{Role: "user", Content: "(Automated follow-up: nothing was saved, because the day it is for is over. If I was telling you what we have already done, make the same call again now. Otherwise change nothing, tell me that the day is over and ask which day I mean.)"})
+			said = said[:saidBefore]
+			continue
 		}
 
 		// Fabrication detection: planning mode, the AI sometimes claims it
@@ -858,7 +894,9 @@ func (s *Service) processEventsWithToolLoop(ctx, turnCtx context.Context, aiReq 
 		// A viewer is offered no create tool: re-prompting for it could only
 		// get the call written out as text.
 		_, canCreateItems := extraTools["create_itinerary_items"]
-		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone {
+		// After a day that is over the reply asks which one is meant; told to
+		// save something, the model saved it on that day.
+		if aiReq.Mode == "planning" && canCreateItems && fabricationRetries < 2 && !itineraryDone && !dayHeld {
 			// Neither asks for anything to be saved, so only a claim to have
 			// saved something is held against the reply.
 			plainQuestion := onlyAsksWhatIsPlanned(latestUserMsg)
@@ -1343,7 +1381,7 @@ func (t turnResult) work() []toolRun {
 	// processOneTurn appends a call and its result together, so they pair by position.
 	runs := make([]toolRun, 0, len(t.toolResults))
 	for i, tr := range t.toolResults {
-		if heldForQuestion(tr.Content) {
+		if wasHeld(tr.Content) {
 			continue
 		}
 		runs = append(runs, toolRun{name: t.toolCalls[i].Name, result: tr.Content})

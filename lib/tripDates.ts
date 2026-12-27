@@ -83,3 +83,13 @@ export function formatTripDay(
     timeZone: "UTC",
   });
 }
+
+/** The trip under way, of several the one that started last. */
+export function companionTrip<T extends Dated>(
+  trips: T[],
+  today: string,
+): T | undefined {
+  return trips
+    .filter((trip) => tripPhase(trip, today).kind === "underway")
+    .sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
+}

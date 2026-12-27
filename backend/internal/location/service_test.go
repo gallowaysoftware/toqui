@@ -2,9 +2,11 @@ package location
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -360,5 +362,16 @@ func TestGetNearby_InvalidJSON(t *testing.T) {
 	_, err := svc.GetNearby(context.Background(), 35.676, 139.650, "restaurants", 1000)
 	if err == nil {
 		t.Fatal("expected error for invalid JSON response")
+	}
+}
+
+// The request's address has where the traveler is, and the key.
+func TestGetNearby_AFailedRequestDoesNotSayWhere(t *testing.T) {
+	client := &mockHTTPClient{doFunc: func(req *http.Request) (*http.Response, error) {
+		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: errors.New("timeout")}
+	}}
+	_, err := NewService("test-key", WithHTTPClient(client)).GetNearby(t.Context(), 35.003712, 135.778812, "cafe", 1000)
+	if err == nil || strings.Contains(err.Error(), "35.0") || strings.Contains(err.Error(), "test-key") || !strings.Contains(err.Error(), "timeout") {
+		t.Errorf("error = %v", err)
 	}
 }
