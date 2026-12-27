@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -208,7 +209,7 @@ func (t *CreateItineraryTool) Definition() ai.ToolDefinition {
 							},
 							"description": {
 								"type": "string",
-								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., '15 min walk to next stop' or 'Take metro Line 2, 20 min'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. 10 min taxi to Gion district afterward.'"
+								"description": "Include: (1) estimated duration (e.g., 'Allow 2-3 hours'), (2) a practical tip (e.g., 'Go early to avoid crowds', 'Book 2 weeks ahead'), (3) transit note to next stop if far (e.g., 'A walk to the next stop' or 'Take metro Line 2, allow half an hour'). Example: 'Allow 2-3 hours. The shrine is stunning at sunrise with fewer crowds. Take a taxi to the Gion district afterward.'"
 							},
 							"location_name": {
 								"type": "string",
@@ -858,11 +859,13 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, itemType, title 
 			continue
 		}
 		existNorm := normalizeTitle(e.Title.String)
-		if apartFromStay(itemType, e.Type.String) || otherMeal(norm, existNorm) {
+		if existNorm == norm {
+			return &existing[i]
+		}
+		if apart(itemType, norm, e.Type.String, existNorm) {
 			continue
 		}
-		// Exact or containment match
-		if existNorm == norm || strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
+		if strings.Contains(existNorm, norm) || strings.Contains(norm, existNorm) {
 			return &existing[i]
 		}
 		// Word overlap on significant words.
@@ -875,27 +878,38 @@ func duplicateOf(existing []dbgen.ItineraryItem, dayNumber int, itemType, title 
 	return nil
 }
 
-// apartFromStay tells dinner at a hotel, or the ride there, from the stay: they
-// share the hotel's name and little else.
-func apartFromStay(a, b string) bool {
-	a, b = strings.ToLower(a), strings.ToLower(b)
-	return stayTypes[a] && besideStay[b] || stayTypes[b] && besideStay[a]
+// apart tells dinner at a hotel, or the ride there, from the stay, and
+// breakfast from dinner at one place: they share its name and little else.
+func apart(typeA, a, typeB, b string) bool {
+	x, y := planKind(typeA, a), planKind(typeB, b)
+	if x != "" && y != "" && x != y {
+		return true
+	}
+	x, y = mealIn(a), mealIn(b)
+	return x != "" && y != "" && x != y
 }
 
-var (
-	stayTypes  = map[string]bool{"accommodation": true, "hotel": true, "vacation_rental": true}
-	besideStay = map[string]bool{"meal": true, "restaurant": true, "nightlife": true, "transport": true, "transfer": true}
-)
-
-// otherMeal tells breakfast from dinner at the same place.
-func otherMeal(a, b string) bool {
-	x, y := mealIn(a), mealIn(b)
-	return x != "" && y != "" && x != y
+func planKind(itemType, title string) string {
+	switch strings.ToLower(itemType) {
+	case "accommodation", "hotel", "vacation_rental":
+		return "stay"
+	case "meal", "restaurant":
+		return "meal"
+	case "transport", "transfer":
+		if strings.Contains(title, "check in") || strings.Contains(title, "check-in") || strings.Contains(title, "check out") || strings.Contains(title, "check-out") {
+			return ""
+		}
+		return "ride"
+	}
+	if mealIn(title) != "" {
+		return "meal"
+	}
+	return ""
 }
 
 func mealIn(title string) string {
 	meal := ""
-	for _, w := range strings.Fields(title) {
+	for _, w := range strings.FieldsFunc(title, func(r rune) bool { return !unicode.IsLetter(r) }) {
 		if slices.Contains([]string{"breakfast", "brunch", "lunch", "dinner"}, w) {
 			if meal != "" && meal != w {
 				return ""

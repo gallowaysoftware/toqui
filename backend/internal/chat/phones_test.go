@@ -8,22 +8,33 @@ import (
 
 func TestPhoneNote(t *testing.T) {
 	req := &ai.ChatRequest{
-		SystemPrompt: "Hotel. Tel +81 75-344-3815, confirmation 20417",
+		SystemPrompt: "Hotel. Tel +81 75-344-3815, confirmation 20417. Taxi 551 1234. Desk 030 12345. Bar 075\u2011555\u20110199, spa ０７５-６６６-０１２３",
 		Messages: []ai.Message{
-			{Role: "user", Content: "my sister is on 0902 555 0117"},
+			{Role: "user", ContentBlocks: []ai.ContentBlock{{Type: "text", Text: "my sister is on 0902 555 0117"}}},
 			{Role: "assistant", Content: "Call the clinic, 075-111-2222."},
 			{Role: "tool", ToolResults: []ai.ToolResult{{Content: `{"results":[{"snippet":"Tel 075-000-7119"}]}`}}},
 		},
 	}
-	work := []toolRun{{name: "web_search", result: `{"query":"helpline 075-222-9119","results":[{"snippet":"(075) 000-1188"}]}`}}
+	work := []toolRun{{name: "web_search", result: `{"results":[{"snippet":"(075) 000-1188"}]}`}}
 	for reply, want := range map[string]string{
 		"The hotel: 075-344-3815. The clinic: 075-000-7119 or 075-000-1188. Your sister: +44 902 555 0117.": "",
-		"Call 075-222-9119, or 119.":                                     "075-222-9119",
-		"Again **075-111-2222**, and 075 111 2222; also +81 3-1234-5678": "075-111-2222, +81 3-1234-5678",
-		"Phone: 6123 4567":                                               "6123 4567",
-		"From 09.00-12.00, 28-12-2026, 2026-12-28":                       "",
-		"1200-1500 yen, open since 1907-2024, 600-8176":                  "",
-		"24 hours before 09:00, 2 x 18,000":                              "",
+		"Call the hotel at 075-344-3815 (24 hours).":                                                        "",
+		"075-344-3815 (09:00-20:00), 075-344-3815 - 5 min":                                                  "",
+		"075-344-3815. 2 rooms. Or 075-344-3815 24 h":                                                       "",
+		"+354 551 1234, +49 30 12345, 075 555 0199":                                                         "",
+		"the spa, 075-666-0123":                                                                             "",
+		"Call 075-222-9119, or 119.":                                                                        "075-222-9119",
+		"Tel 075-344-3815 / 075-111-3333":                                                                   "075-111-3333",
+		"Again **075-111-2222**, and also +81 3-1234-5678":                                                  "075-111-2222, +81 3-1234-5678",
+		"the same exchange, +81 75-344-9999":                                                                "+81 75-344-9999",
+		"Phone: 6123 4567":                                                                                  "6123 4567",
+		"Joe's Pizza: (212) 366-1182":                                                                       "(212) 366-1182",
+		"From 09.00-12.00, 28-12-2026, 2026-12-28":                                                          "",
+		"01.01. - 05.01.2027, vom 01.-04.01.2027":                                                           "",
+		"05/01 - 08/01/2027":                                                                                "",
+		"typically 1200-1500 yen, the hotel is 1200-1500":                                                   "",
+		"Hotels run 15000 - 25000 yen, locally 1500–2500":                                                   "",
+		"open since 1907-2024, 600-8176, 2 x 18,000, 09:00":                                                 "",
 	} {
 		if want != "" {
 			want = uncheckedPhones + want
@@ -31,6 +42,10 @@ func TestPhoneNote(t *testing.T) {
 		if got := phoneNote(reply, req, work); got != want {
 			t.Errorf("phoneNote(%q) = %q, want %q", reply, got, want)
 		}
+	}
+	req.Messages[0].ContentBlocks = append(req.Messages[0].ContentBlocks, ai.ContentBlock{Type: "image"})
+	if got := phoneNote("Call 075-222-9119.", req, work); got != "" {
+		t.Errorf("with a photo = %q", got)
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/gallowaysoftware/toqui/backend/internal/booking"
@@ -18,115 +19,214 @@ import (
 const (
 	// maxDeadlineStarts bounds the note that goes with every message.
 	maxDeadlineStarts = 8
+	maxNotices        = 4
+	// How much of the mail is quoted about a notice.
+	quoteBefore, quoteAfter = 70, 40
 	// Within deadlinesNear of its start a booking or plan item gets the usual
 	// notices worked out even where no mail names one: the traveler may.
 	deadlinesNear = 72 * time.Hour
 )
 
 // noticePattern finds "24 hours before", "24h notice", "3 days prior" and the
-// like: the lead is told from a tour's length by the word after it.
-var noticePattern = regexp.MustCompile(`(?i)(\d{1,3})[\s-]*(hours?|hrs?|h|stunden|std\.?|heures?|horas?|ore|時間|days?|tagen?|jours?|d[ií]as?|giorni|日)(?:'|’)?\s*(?:or more |full )?(?:before|prior|in advance|ahead|notice|vor|avant|antes|de antelaci[oó]n|prima|de ant[ei]ced[eê]ncia|前)`)
+// like: what tells the notice from a tour's length is the word after it. Not of
+// "2.5 hours before", nor of a day of a month in Japanese.
+var noticePattern = regexp.MustCompile(`(?i)(?:^|[^\d.,月])(\d{1,3})[ -]*` +
+	`(hours?|hrs?\.?|h|stunden?|std\.?|heures?|horas?|or[ae]|時間|days?|tag(?:en?)?|jours?|d[ií]as?|giorn[io]|日|weeks?|wochen?|semaines?|semanas?|settiman[ae])` +
+	`['’]?(?: ?\([^()]{1,20}\))? *(?:(?:or more|full|of|im|zum|à l['’]|d['’]|de|di)? *)` +
+	`(?:before|prior|in advance|ahead|notice|vor|avant|avance|antes|antelaci[oó]n|anticipaci[oó]n|anticip[oe]|anteced[eê]ncia|prima|前)`)
+
+// dayBefore is Japanese for "until the day before".
+const dayBefore = "前日"
 
 type notice struct {
-	n    int
-	days bool
+	n     int
+	days  bool
+	quote string // the mail's own words, "" if no mail names it
 }
 
 func (n notice) String() string {
+	unit := "hour"
 	if n.days {
-		return fmt.Sprintf("%d days", n.n)
+		unit = "day"
 	}
-	return fmt.Sprintf("%d hours", n.n)
+	if n.n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s", n.n, unit)
 }
 
-// noticesIn lists the notices that a text asks for, longest first.
+func (n notice) from(at time.Time) time.Time {
+	if n.days {
+		return at.AddDate(0, 0, -n.n)
+	}
+	return at.Add(-time.Duration(n.n) * time.Hour)
+}
+
+// noticesIn lists the notices that a text names, in its order.
 func noticesIn(text string) []notice {
+	text = strings.Join(strings.Fields(text), " ") // no-break spaces too
 	var found []notice
-	for _, m := range noticePattern.FindAllStringSubmatch(text, -1) {
-		n, err := strconv.Atoi(m[1])
-		if err != nil || n == 0 {
-			continue
+	add := func(n notice, from, to int) {
+		if n.n == 0 || len(found) == maxNotices || slices.ContainsFunc(found, func(o notice) bool { return o.n == n.n && o.days == n.days }) {
+			return
 		}
-		unit := strings.ToLower(m[2])
-		days := unit == "日" || slices.ContainsFunc([]string{"da", "ta", "jo", "di", "dí", "gi"}, func(p string) bool { return strings.HasPrefix(unit, p) })
-		if one := (notice{n, days}); !slices.Contains(found, one) {
-			found = append(found, one)
+		n.quote = around(text, from, to)
+		found = append(found, n)
+	}
+	for _, at := range noticePattern.FindAllStringSubmatchIndex(text, -1) {
+		n, _ := strconv.Atoi(text[at[2]:at[3]])
+		unit := strings.ToLower(text[at[4]:at[5]])
+		is := func(starts ...string) bool {
+			return slices.ContainsFunc(starts, func(s string) bool { return strings.HasPrefix(unit, s) })
+		}
+		switch {
+		case is("week", "woche", "sema", "setti"):
+			add(notice{n: 7 * n, days: true}, at[2], at[1])
+		default:
+			add(notice{n: n, days: is("day", "tag", "jour", "dia", "día", "giorn", "日")}, at[2], at[1])
 		}
 	}
-	slices.SortFunc(found, func(a, b notice) int { return cmp.Compare(b.hours(), a.hours()) })
+	if at := strings.Index(text, dayBefore); at >= 0 {
+		add(notice{n: 1, days: true}, at, at+len(dayBefore))
+	}
 	return found
 }
 
-func (n notice) hours() int {
-	if n.days {
-		return n.n * 24
+// around is text[from:to] with some of what stands about it, in whole words.
+func around(text string, from, to int) string {
+	before, after := []rune(text[:from]), []rune(text[to:])
+	if len(before) > quoteBefore {
+		before = before[len(before)-quoteBefore:]
+		if i := slices.Index(before, ' '); i >= 0 {
+			before = before[i+1:]
+		}
 	}
-	return n.n
+	if len(after) > quoteAfter {
+		after = after[:quoteAfter]
+		for i := len(after) - 1; i >= 0; i-- {
+			if after[i] == ' ' {
+				after = after[:i]
+				break
+			}
+		}
+	}
+	return string(before) + text[from:to] + string(after)
+}
+
+// upcoming is something with a start, and the notices before it.
+type upcoming struct {
+	title   string
+	at      time.Time
+	dated   bool // its date is known and its hour is not
+	guessed bool // at is on the clock there, whose zone is not known
+	notices []notice
+}
+
+// line says of each notice when it runs out and, where that is known, whether
+// it has.
+func (u upcoming) line(now time.Time) string {
+	var sb strings.Builder
+	layout, place := clockLayout, u.at.Location().String()
+	if u.dated {
+		layout, place = dateFormatToday, place+", hour not known"
+	}
+	if u.guessed {
+		place = "on the clock there, in a time zone that is not known"
+	}
+	fmt.Fprintf(&sb, "\n- %s starts %s (%s).", sanitizeForPrompt(u.title, 150), u.at.Format(layout), place)
+	if u.notices[0].quote == "" {
+		sb.WriteString(" No mail names a notice; if one of these applies:")
+	}
+	for _, n := range u.notices {
+		if n.quote != "" {
+			fmt.Fprintf(&sb, " Its mail: %q:", sanitizeForPrompt(n.quote, 200))
+		}
+		by := n.from(u.at)
+		fmt.Fprintf(&sb, " %s before is %s", n, by.Format(layout))
+		last := by
+		if u.dated {
+			last = by.AddDate(0, 0, 1)
+		}
+		switch {
+		case u.guessed:
+			sb.WriteString(" on that clock.")
+		case !last.After(now):
+			fmt.Fprintf(&sb, ": PASSED %s ago.", howLong(now.Sub(last)))
+		case by.After(now):
+			fmt.Fprintf(&sb, ": STILL OPEN, %s left.", howLong(by.Sub(now)))
+		default:
+			sb.WriteString(": that is TODAY, so it may have passed already.")
+		}
+	}
+	return sb.String()
 }
 
 // deadlineLines works out, for what starts next, when a notice of so many hours
 // or days before it runs out, and whether it has: a model that does the sum
 // tells travelers that they can still cancel for free when they cannot.
 func deadlineLines(now time.Time, tripZone string, start pgtype.Date, bookings []dbgen.Booking, items []dbgen.ItineraryItem) string {
-	type upcoming struct {
-		title   string
-		at      time.Time
-		notices []notice
-	}
 	var next []upcoming
-	add := func(title string, at time.Time, notices []notice) {
-		if !at.After(now) {
+	add := func(u upcoming) {
+		over := u.at
+		if u.dated || u.guessed {
+			over = over.AddDate(0, 0, 1)
+		}
+		if !over.After(now) {
 			return
 		}
-		if at.Sub(now) <= deadlinesNear {
-			for _, usual := range []notice{{24, false}, {48, false}} {
-				if !slices.ContainsFunc(notices, func(n notice) bool { return n.hours() == usual.hours() }) {
-					notices = append(notices, usual)
-				}
-			}
+		if len(u.notices) == 0 && u.at.Sub(now) <= deadlinesNear {
+			u.notices = []notice{{n: 24}, {n: 48}}
 		}
-		if len(notices) > 0 {
-			next = append(next, upcoming{title, at, notices})
+		if len(u.notices) > 0 {
+			next = append(next, u)
 		}
 	}
+	booked := make(map[uuid.UUID]upcoming)
 	for _, b := range bookings {
-		loc, ok := booking.LoadZone(b.Timezone.String)
-		if !ok || !b.StartTime.Valid || booking.Cancelled(b) {
+		if !b.StartTime.Valid || booking.Cancelled(b) {
 			continue
 		}
-		add(b.Title, b.StartTime.Time.In(loc), noticesIn(b.RawSource.String))
+		zone, ok := booking.LoadZone(b.Timezone.String)
+		if !ok {
+			zone = time.UTC
+		}
+		u := upcoming{title: b.Title, at: b.StartTime.Time.In(zone), guessed: !ok || b.ZoneGuessed, notices: noticesIn(b.RawSource.String)}
+		// As bookingWhen reads it: a date alone is stored as midnight.
+		u.dated = ok && u.at.Hour() == 0 && u.at.Minute() == 0
+		booked[b.ID] = u
+		add(u)
 	}
 	for _, it := range items {
+		if it.BookingID.Valid {
+			// The way back of a flight, and a transfer's later trips.
+			u, ok := booked[it.BookingID.Bytes]
+			if !ok || u.guessed || !it.StartTime.Valid || !it.StartTime.Time.After(u.at) || strings.HasPrefix(it.Title.String, "Cancelled") {
+				continue
+			}
+			zone, ok := booking.LoadZone(it.Timezone.String)
+			if !ok {
+				continue
+			}
+			add(upcoming{title: it.Title.String, at: it.StartTime.Time.In(zone), notices: u.notices})
+			continue
+		}
 		zone, ok := booking.LoadZone(cmp.Or(it.Timezone.String, tripZone))
-		if !ok || !start.Valid || it.BookingID.Valid || !it.LocalStartTime.Valid() || !it.DayNumber.Valid || it.DayNumber.Int32 < 1 {
+		if !ok || !start.Valid || !it.LocalStartTime.Valid() || !it.DayNumber.Valid || it.DayNumber.Int32 < 1 {
 			continue
 		}
 		day := start.Time.AddDate(0, 0, int(it.DayNumber.Int32)-1)
-		add(it.Title.String, time.Date(day.Year(), day.Month(), day.Day(), 0, it.LocalStartTime.Minute(), 0, 0, zone), nil)
+		add(upcoming{title: it.Title.String, at: time.Date(day.Year(), day.Month(), day.Day(), 0, it.LocalStartTime.Minute(), 0, 0, zone)})
 	}
 	if len(next) == 0 {
 		return ""
 	}
 	slices.SortStableFunc(next, func(a, b upcoming) int { return a.at.Compare(b.at) })
 	var sb strings.Builder
-	sb.WriteString(" Deadlines worked out for you, go by these and do not work them out again:")
+	sb.WriteString(" Notices before what starts next, worked out for you. Go by these times and do not work them out again:")
 	for _, u := range next[:min(len(next), maxDeadlineStarts)] {
-		fmt.Fprintf(&sb, "\n- %s starts %s (%s).", sanitizeForPrompt(u.title, 150), u.at.Format(clockLayout), u.at.Location())
-		for _, n := range u.notices {
-			var by time.Time
-			if n.days {
-				by = u.at.AddDate(0, 0, -n.n)
-			} else {
-				by = u.at.Add(-time.Duration(n.n) * time.Hour)
-			}
-			if by.After(now) {
-				fmt.Fprintf(&sb, " %s before is %s: STILL OPEN, %s left.", n, by.Format(clockLayout), howLong(by.Sub(now)))
-			} else {
-				fmt.Fprintf(&sb, " %s before was %s: PASSED %s ago.", n, by.Format(clockLayout), howLong(now.Sub(by)))
-			}
-		}
+		sb.WriteString(u.line(now))
 	}
-	sb.WriteString("\nWhether a booking can be cancelled or changed for free, and until when, is only what its mail or the traveler says; these lines only say when that time is.")
+	sb.WriteString("\nWhat a notice is for, and whether it is about this booking, is what the mail or the traveler says. One of 24 hours may be for checking in and not for cancelling.")
 	return sb.String()
 }
 

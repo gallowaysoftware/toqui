@@ -24,11 +24,11 @@ func TestSystemPrompt_ForOwnersAndEditorsIsPinned(t *testing.T) {
 	want := map[string]string{
 		"toqui/":           "51443cdcf896c7a807f820526fa5186e19a8e89b53c0a8ee99e15a6346ae5d17",
 		"toqui/selection":  "5648503dfe68934f1e59a7478e04854d8e7f3a88b262d85cd59a853deca0cfc3",
-		"toqui/planning":   "ce71d28a0e1ea68d231c43716a803cec441c1493326748bc221da45f3dacd8e1",
+		"toqui/planning":   "046bd8b81595b7645142c13c13b28089ba4b15803836f4759dd37a2047ed07f6",
 		"toqui/companion":  "6f7cec21b666b7f8c22f08b860ef3c24187862e60f34bf72e7879a695d83f77e",
 		"expert/":          "5d5385c0ad1fb48b3df96337a14cf488af95a480e44ee50bcd42077d8716837f",
 		"expert/selection": "0dd8671255d595812504b44b74f15a5b7e11105ccfab16511b245373a8d2a7d0",
-		"expert/planning":  "0234c28a09b73edbdc7b28bc11c1fdcc3a36870b4a148e7bd41a340737931988",
+		"expert/planning":  "ea7c5baafce5d571c908532f26d9513239e865e0dbe7b5547c83d28776e336af",
 		"expert/companion": "c3c1ad10ee07cb2cfb0279bec53c2a29f5387c3eeb2827036b47f1df4d0f24d3",
 	}
 	for name, p := range toquiAndExpert(t) {
