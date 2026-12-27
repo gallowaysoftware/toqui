@@ -1440,22 +1440,24 @@ type CostSummary struct {
 	BookingCount int64
 }
 
-// GetTripCostSummary adds up, by currency, the bookings ForMember gives the
-// reader, but for the cancelled ones. A price with no currency counts as dollars.
+// GetTripCostSummary is CostsOf for the bookings ForMember gives the reader.
 func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UUID) ([]CostSummary, error) {
 	bookings, err := ForMember(ctx, s.queries, userID, tripID)
 	if err != nil {
 		return nil, fmt.Errorf("get trip cost summary: %w", err)
 	}
+	return CostsOf(bookings), nil
+}
+
+// CostsOf adds up, by currency, what bookings cost that are not cancelled. A
+// price with no currency counts as dollars.
+func CostsOf(bookings []dbgen.Booking) []CostSummary {
 	summaries := []CostSummary{}
 	for _, b := range bookings {
 		if b.PriceCents.Int64 <= 0 || Cancelled(b) {
 			continue
 		}
-		currency := "USD"
-		if b.Currency.Valid {
-			currency = b.Currency.String
-		}
+		currency := cmp.Or(b.Currency.String, "USD")
 		i := slices.IndexFunc(summaries, func(c CostSummary) bool { return c.Currency == currency })
 		if i < 0 {
 			i = len(summaries)
@@ -1465,7 +1467,7 @@ func (s *Service) GetTripCostSummary(ctx context.Context, userID, tripID uuid.UU
 		summaries[i].BookingCount++
 	}
 	slices.SortStableFunc(summaries, func(a, b CostSummary) int { return cmp.Compare(b.TotalCents, a.TotalCents) })
-	return summaries, nil
+	return summaries
 }
 
 // ListByTrip is ForMember.

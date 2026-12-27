@@ -257,6 +257,32 @@ func TestDetectConflicts_LoneRoundTripBookingNoMissingFlightWarning(t *testing.T
 	}
 }
 
+func TestDetectConflicts_FlightHomeAfterAJourneyByTrain(t *testing.T) {
+	base := time.Date(2027, 6, 4, 9, 0, 0, 0, time.UTC)
+	home := mkFlight(t, "FLR", "LIS", base, base.Add(3*time.Hour))
+	at := func(kind string, start time.Time) dbgen.Booking {
+		return dbgen.Booking{ID: uuid.New(), Type: kind, StartTime: pgtype.Timestamptz{Time: start, Valid: true}}
+	}
+	for _, tc := range []struct {
+		name   string
+		others []dbgen.Booking
+		want   bool
+	}{
+		{"trains and a hotel before it", []dbgen.Booking{at("train", base.AddDate(0, 0, -14)), at("hotel", base.AddDate(0, 0, -3))}, false},
+		{"a hotel after it too", []dbgen.Booking{at("train", base.AddDate(0, 0, -14)), at("hotel", base.Add(6*time.Hour))}, true},
+		{"only the train to the airport", []dbgen.Booking{at("train", base.Add(-3*time.Hour))}, true},
+		{"nothing dated", []dbgen.Booking{{ID: uuid.New(), Type: "hotel"}}, true},
+	} {
+		bookings := append([]dbgen.Booking{home}, tc.others...)
+		if got := hasConflict(DetectConflicts(bookings), ConflictMissingReturnFlight); got != tc.want {
+			t.Errorf("%s: warned %v, want %v", tc.name, got, tc.want)
+		}
+		if got := !hasReturnFlight(bookings); got != tc.want {
+			t.Errorf("%s: a gap %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestDetectConflicts_OneWayStopoverStillMissesReturn(t *testing.T) {
 	base := time.Date(2027, 3, 20, 21, 0, 0, 0, time.UTC)
 	flight := mkFlight(t, "YYZ", "KEF", base, base.Add(6*time.Hour))

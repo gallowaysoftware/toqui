@@ -194,6 +194,32 @@ func TestBuildTripContext_BookingPriceAndMails(t *testing.T) {
 	}
 }
 
+func TestBookingCosts(t *testing.T) {
+	me, other := uuid.New(), uuid.New()
+	of := func(user uuid.UUID, kind, title string, cents int64, currency string) dbgen.Booking {
+		return dbgen.Booking{UserID: user, Type: kind, Title: title, PriceCents: pgtype.Int8{Int64: cents, Valid: cents > 0}, Currency: pgtype.Text{String: currency, Valid: currency != ""}}
+	}
+	bookings := []dbgen.Booking{
+		of(me, "hotel", "Inn", 45050, "EUR"), of(me, "train", "TGV", 3250, "EUR"), of(other, "train", "Night train", 12600, "EUR"),
+		of(me, "tour", "Temples", 12000, "JPY"), of(me, "restaurant", "Lipp", 0, ""), of(me, "flight", "Cancelled: Flight", 90000, "EUR"),
+	}
+	got := bookingCosts(bookings, me)
+	for _, want := range []string{
+		"All bookings added up: 609.00 EUR (hotel 450.50 EUR, train 158.50 EUR), the most expensive of them Inn, 450.50 EUR; 12000 JPY.",
+		"you are talking to: 483.00 EUR; 12000 JPY.", " 1 more have no price here.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if got := bookingCosts(bookings[4:5], me); got != "" {
+		t.Errorf("costs with no price: %q", got)
+	}
+	if got := bookingCosts(bookings[:1], me); strings.Contains(got, "Of that") || strings.Contains(got, "(hotel") {
+		t.Errorf("one booking: %q", got)
+	}
+}
+
 func TestBuildTripContext_BothTripsOfATransfer(t *testing.T) {
 	shuttle := dbgen.Booking{
 		Type:      "transfer",

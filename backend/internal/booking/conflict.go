@@ -91,7 +91,7 @@ func DetectConflicts(bookings []dbgen.Booking) []Conflict {
 	out = append(out, detectTightLayovers(flights)...)
 	out = append(out, detectHotelBeforeArrival(flights, hotels)...)
 	out = append(out, detectCarReturnMismatches(flights, cars)...)
-	if c := detectMissingReturnFlight(flights); c != nil {
+	if c := detectMissingReturnFlight(flights, bookings); c != nil {
 		out = append(out, *c)
 	}
 	return out
@@ -269,14 +269,14 @@ func detectCarReturnMismatches(flights, cars []dbgen.Booking) []Conflict {
 // Two-flight trips are treated as complete; if both flights are outbound
 // this catches it weakly via tight_layover or other checks, and if a
 // user is genuinely on a one-way the warning is easy to dismiss.
-func detectMissingReturnFlight(flights []dbgen.Booking) *Conflict {
+func detectMissingReturnFlight(flights, bookings []dbgen.Booking) *Conflict {
 	if len(flights) != 1 {
 		return nil
 	}
 	if flights[0].ID == uuid.Nil {
 		return nil
 	}
-	if IsRoundTrip(flights[0]) {
+	if IsRoundTrip(flights[0]) || isWayHome(flights[0], bookings) {
 		return nil
 	}
 	return &Conflict{
@@ -285,6 +285,26 @@ func detectMissingReturnFlight(flights []dbgen.Booking) *Conflict {
 		Message:    "You have an outbound flight but no return leg booked yet.",
 		BookingIDs: []string{flights[0].ID.String()},
 	}
+}
+
+// isWayHome reports whether a flight is the last thing booked, and something else
+// starts on an earlier day: the traveler came by train or by car.
+func isWayHome(flight dbgen.Booking, bookings []dbgen.Booking) bool {
+	leaves, before := startTime(flight), false
+	if leaves.IsZero() {
+		return false
+	}
+	for _, b := range bookings {
+		at := startTime(b)
+		if b.Type == "flight" || at.IsZero() {
+			continue
+		}
+		if at.After(leaves) {
+			return false
+		}
+		before = before || civilDate(inZone(at, b)).Time.Before(civilDate(inZone(leaves, flight)).Time)
+	}
+	return before
 }
 
 // startTime returns the booking's start_time as a time.Time, or zero if
