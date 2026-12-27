@@ -48,12 +48,19 @@ type stubQueries struct {
 	deleteBookingCalls []dbgen.DeleteBookingParams
 }
 
-func (s *stubQueries) FindBookingByConfirmationCode(ctx context.Context, arg dbgen.FindBookingByConfirmationCodeParams) (dbgen.Booking, error) {
+func (s *stubQueries) FindBookingByConfirmationCode(ctx context.Context, arg dbgen.FindBookingByConfirmationCodeParams) ([]dbgen.Booking, error) {
 	if s.findBookingByConfirmationCodeFn != nil {
-		return s.findBookingByConfirmationCodeFn(ctx, arg)
+		return oneOrNone(s.findBookingByConfirmationCodeFn(ctx, arg))
 	}
 	s.tb.Fatalf("unexpected stubQueries.FindBookingByConfirmationCode(%+v) — set findBookingByConfirmationCodeFn", arg)
-	return dbgen.Booking{}, nil
+	return nil, nil
+}
+
+func oneOrNone(b dbgen.Booking, err error) ([]dbgen.Booking, error) {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return []dbgen.Booking{b}, err
 }
 
 func (s *stubQueries) SetBookingCancelled(_ context.Context, arg dbgen.SetBookingCancelledParams) (dbgen.Booking, error) {
@@ -61,13 +68,13 @@ func (s *stubQueries) SetBookingCancelled(_ context.Context, arg dbgen.SetBookin
 	return dbgen.Booking{}, nil
 }
 
-func (s *stubQueries) FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) (dbgen.Booking, error) {
+func (s *stubQueries) FindBookingFuzzy(ctx context.Context, arg dbgen.FindBookingFuzzyParams) ([]dbgen.Booking, error) {
 	if s.findBookingFuzzyFn != nil {
-		return s.findBookingFuzzyFn(ctx, arg)
+		return oneOrNone(s.findBookingFuzzyFn(ctx, arg))
 	}
 	// Default: no fuzzy match found. This keeps existing tests passing without
 	// requiring every test to opt into fuzzy lookup.
-	return dbgen.Booking{}, pgx.ErrNoRows
+	return nil, nil
 }
 
 func (s *stubQueries) MergeBooking(ctx context.Context, arg dbgen.MergeBookingParams) (dbgen.Booking, error) {

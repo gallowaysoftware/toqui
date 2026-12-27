@@ -181,7 +181,10 @@ func (p ParsedBooking) cancellations(b dbgen.Booking, coded bool) (title string,
 		// Any other title is the merge's to give, unless the traveler wrote it.
 		if p.MailKind == mailCancellation && !p.issuedBefore(b) && b.EditedByPerson && TransferTrips(b) == nil &&
 			Cancelled(dbgen.Booking{Title: p.Title}) && !Cancelled(b) {
-			title = cancelledMark + b.Title
+			title = cancelledMark + withoutMark(b.Title)
+			if rides[p.Type] && p.inHoursOf(b).relationTo(b) == partOf {
+				title = partCancelledMark + withoutMark(b.Title)
+			}
 		}
 		return title, flights
 	}
