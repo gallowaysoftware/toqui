@@ -3,6 +3,7 @@ package booking
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -334,7 +335,7 @@ func (p ParsedBooking) sameByTheClock(b dbgen.Booking, r relation, apart time.Du
 	case isStay(b):
 		first, last, ok := p.days(b)
 		from, to := bookedDays(b)
-		return (r >= unclear && sameMinute) || (r == someAlike && coded && ok && first == from && last == to)
+		return (r >= unclear && sameMinute) || (r == someAlike && coded && ok && first == from && last == to && last != "" && !p.otherPlace(b))
 	case r <= otherTitle && p.MailKind == mailCancellation && !rides[p.Type]:
 		return false
 	}
@@ -364,7 +365,7 @@ func (p ParsedBooking) fits(b dbgen.Booking, r relation, dated, coded, only bool
 			return true
 		}
 		close := !hasTime(p.StartTime) || start.Sub(b.StartTime.Time).Abs() <= 4*time.Hour
-		return (coded && !rides[p.Type]) || (close && (!rides[p.Type] || (coded && only)))
+		return close && (!rides[p.Type] || (coded && only))
 	case partOf:
 		return !confirms || (coded && near)
 	case wholeOf:
@@ -386,6 +387,22 @@ func (p ParsedBooking) isOf(b dbgen.Booking) bool {
 // olderThan is issuedBefore, or a booking having this very mail and a later one.
 func (p ParsedBooking) olderThan(b dbgen.Booking) bool {
 	return p.issuedBefore(b) || (p.isOf(b) && strings.TrimSpace(Mails(b.RawSource.String)[0]) != strings.TrimSpace(p.text))
+}
+
+// otherPlace reports whether two names that have words in common are plainly of
+// two places: "Sol 1" and "Sol 2", or each has its own address.
+func (p ParsedBooking) otherPlace(b dbgen.Booking) bool {
+	numbers := func(s string) map[string]bool {
+		words := placeWords(s)
+		maps.DeleteFunc(words, func(w string, _ bool) bool { return strings.Trim(w, "0123456789") != "" })
+		return words
+	}
+	mine := numbers(cmp.Or(nameOf(p.Type, p.Details), p.Title))
+	booked := numbers(cmp.Or(nameOf(b.Type, b.DetailsJson), withoutCode(b.Title, b.ConfirmationCode.String)))
+	if len(mine) > 0 && len(booked) > 0 && !maps.Equal(mine, booked) {
+		return true
+	}
+	return p.Address != "" && b.Address.String != "" && !samePlace(p.Address, b.Address.String)
 }
 
 // ofDays are the types that take up days, one after another.

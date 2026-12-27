@@ -543,14 +543,14 @@ func sameByAnotherType(p ParsedBooking, b dbgen.Booking) bool {
 	return (like || p.Type == "other" || b.Type == "other") && sameName(p, b)
 }
 
-// sameName compares a mail's title, which has no confirmation code in it, with
-// a booking's, which had one if it was stored before that was so.
 // retyped reports whether a booking is what this very mail made, whose type a
 // person has changed since.
 func (p ParsedBooking) retyped(b dbgen.Booking) bool {
 	return likeType(p.Type) == likeType(b.Type) && p.isOf(b) && p.relationTo(b) >= unclear
 }
 
+// sameName compares a mail's title, which has no confirmation code in it, with
+// a booking's, which had one if it was stored before that was so.
 func sameName(p ParsedBooking, b dbgen.Booking) bool {
 	return strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(withoutCode(b.Title, b.ConfirmationCode.String)))
 }
