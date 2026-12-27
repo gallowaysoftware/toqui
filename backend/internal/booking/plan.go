@@ -184,6 +184,8 @@ func itemTimezone(hasTime bool, tz string) pgtype.Text {
 // planBefore is what a booking stood for on the plan before a change to it; its
 // zero value is a booking that was not there.
 type planBefore struct {
+	// of is the booking as it was.
+	of    *dbgen.Booking
 	parts int
 	// titles are the parts', where the change can be to another flight or by a
 	// person.
@@ -260,6 +262,15 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 	linked, err := q.ListBookingItems(ctx, dbgen.ListBookingItemsParams{BookingID: bookingID, TripID: tr.ID})
 	if err != nil {
 		return fmt.Errorf("list plan items: %w", err)
+	}
+	if had.of != nil {
+		if was, now := itemDescription(*had.of), itemDescription(b); was != now {
+			if err := q.DescribeBookingItems(ctx, dbgen.DescribeBookingItemsParams{
+				BookingID: bookingID, TripID: tr.ID, Was: was.String, Description: now,
+			}); err != nil {
+				return fmt.Errorf("describe plan items: %w", err)
+			}
+		}
 	}
 	items := planItems(tr, b)
 	known := make([]bool, len(items))

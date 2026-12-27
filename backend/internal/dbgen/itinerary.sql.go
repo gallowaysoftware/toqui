@@ -428,8 +428,8 @@ func (q *Queries) DeleteLeaverBookingItems(ctx context.Context, arg DeleteLeaver
 const describeBookingItems = `-- name: DescribeBookingItems :exec
 UPDATE itinerary_items SET description = $1::text
 WHERE booking_id = $2 AND trip_id = $3 AND (COALESCE(description, '') = $4::text
-    -- As made for the code or company it had before a mail changed that.
-    OR description ~ '^Booking[^(\n]*\(confirmation: [^()\n]*\)$')
+    -- Until 2026-12-27 a mail that changed the code or company left the item as it was made.
+    OR description ~ '^Booking(: [^(\n]*)? \(confirmation: [^()\n]*\)$')
 `
 
 type DescribeBookingItemsParams struct {
@@ -439,7 +439,7 @@ type DescribeBookingItemsParams struct {
 	Was         string      `json:"was"`
 }
 
-// For a code or a company the person corrected; a description they wrote stays.
+// For a new code or company; a description the traveler wrote stays.
 // No access check of its own: for the booking's writer, under a lock on the trip.
 func (q *Queries) DescribeBookingItems(ctx context.Context, arg DescribeBookingItemsParams) error {
 	_, err := q.db.Exec(ctx, describeBookingItems,

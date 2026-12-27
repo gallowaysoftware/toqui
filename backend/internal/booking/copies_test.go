@@ -232,6 +232,7 @@ func TestCopiesOf_APersonsWordIsNoNews(t *testing.T) {
 func TestCopiesOf_APersonMakesItAnother(t *testing.T) {
 	kind := func(k string) func(*dbgen.Booking) { return func(b *dbgen.Booking) { b.Type = k } }
 	name := func(b *dbgen.Booking) { b.Title = "Planetarium" }
+	edited := func(b *dbgen.Booking) { b.EditedFields = []string{"title", "price"} }
 	const at = "2027-05-10T10:00"
 	for _, tc := range []struct {
 		name     string
@@ -248,12 +249,12 @@ func TestCopiesOf_APersonMakesItAnother(t *testing.T) {
 	} {
 		ann, ben := booked(tc.kind, tc.code, "Museum", at, "", costing(100)), booked(tc.kind, tc.code, "Museum", at, "", costing(100))
 		ben.SameAs = pgtype.UUID{Bytes: ann.ID, Valid: true}
-		for who, now := range map[string][]dbgen.Booking{"the copy": {ann, with(ben, tc.edit, byHand)}, "the one shown": {with(ann, tc.edit, byHand), ben}} {
-			edited := now[0]
-			if !edited.EditedByPerson {
-				edited = now[1]
+		for who, now := range map[string][]dbgen.Booking{"the copy": {ann, with(ben, tc.edit, edited)}, "the one shown": {with(ann, tc.edit, edited), ben}} {
+			changed := now[0]
+			if changed.EditedFields == nil {
+				changed = now[1]
 			}
-			if got := copiesOf(now, priorTo(ann, ben), bookingChange{booking: edited.ID}); (len(got) == 1) != tc.together {
+			if got := copiesOf(now, priorTo(ann, ben), bookingChange{booking: changed.ID, byPerson: true}); (len(got) == 1) != tc.together {
 				t.Errorf("%s of %s: copies %v", tc.name, who, got)
 			}
 		}

@@ -158,12 +158,12 @@ SET booking_part = sqlc.arg(booking_part),
 WHERE i.id = sqlc.arg(id);
 
 -- name: DescribeBookingItems :exec
--- For a code or a company the person corrected; a description they wrote stays.
+-- For a new code or company; a description the traveler wrote stays.
 -- No access check of its own: for the booking's writer, under a lock on the trip.
 UPDATE itinerary_items SET description = sqlc.narg(description)::text
 WHERE booking_id = sqlc.arg(booking_id) AND trip_id = sqlc.arg(trip_id) AND (COALESCE(description, '') = sqlc.arg(was)::text
-    -- As made for the code or company it had before a mail changed that.
-    OR description ~ '^Booking[^(\n]*\(confirmation: [^()\n]*\)$');
+    -- Until 2026-12-27 a mail that changed the code or company left the item as it was made.
+    OR description ~ '^Booking(: [^(\n]*)? \(confirmation: [^()\n]*\)$');
 
 -- name: ReleaseBookingItems :exec
 -- An item whose part another item was found to be, so says none.

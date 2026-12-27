@@ -126,12 +126,15 @@ func TestUpdateBooking_ACorrectedCodeReachesThePlan(t *testing.T) {
 	if got := description(); got != "Booking: Blue Boats (confirmation: T2)" {
 		t.Errorf("described as %q", got)
 	}
-	if _, err := e.env.Pool.Exec(context.Background(), "UPDATE itinerary_items SET description = 'Bring T2 and towels' WHERE trip_id = $1", e.trip); err != nil {
-		t.Fatal(err)
-	}
-	e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "T3"})
-	if got := description(); got != "Bring T2 and towels" {
-		t.Errorf("the traveler's words became %q", got)
+	for _, words := range []string{"Bring T2 and towels", "Booking under Ana Ruiz, bring passports (confirmation: T2)"} {
+		if _, err := e.env.Pool.Exec(context.Background(), "UPDATE itinerary_items SET description = $2 WHERE trip_id = $1", e.trip, words); err != nil {
+			t.Fatal(err)
+		}
+		e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "T3"})
+		if got := description(); got != words {
+			t.Errorf("the traveler's words became %q", got)
+		}
+		e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "T2"})
 	}
 }
 
@@ -300,5 +303,31 @@ func TestIngestBooking_ARenamedBookingIsOnAgain(t *testing.T) {
 	}
 	if got := paste("itinerary", "Reef tour", "2027-03-14T15:00", "2027-03-14T18:00"); got != "Snorkelling" {
 		t.Errorf("booked anew: %q", got)
+	}
+}
+
+func TestIngestBooking_ACodeAMailBringsReachesThePlan(t *testing.T) {
+	coded := tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80")
+	e := newEditedBooking(t, strings.Replace(coded, `"T1"`, `""`, 1))
+	description := func(want string) {
+		t.Helper()
+		var got string
+		if err := e.env.Pool.QueryRow(context.Background(), "SELECT description FROM itinerary_items WHERE trip_id = $1", e.trip).Scan(&got); err != nil || got != want {
+			t.Errorf("described as %q (%v), want %q", got, err, want)
+		}
+	}
+	description("Booking: Blue Boats")
+	aDayLater(t, e.env, e.trip)
+	pasteBooking(t, e.env, e.user, e.trip, coded)
+	description("Booking: Blue Boats (confirmation: T1)")
+	e.mustEdit(&toquiv1.UpdateBookingRequest{ConfirmationCode: "T2"})
+	description("Booking: Blue Boats (confirmation: T2)")
+}
+
+func TestUpdateBooking_TimesInTheZoneGivenWithThem(t *testing.T) {
+	e := newEditedBooking(t, tourMail("itinerary", "Reef tour", "Pier 4", "2027-03-14T09:00", "2027-03-14T12:00", "80"))
+	b := e.mustEdit(&toquiv1.UpdateBookingRequest{Timezone: "America/New_York", LocalStart: "2027-03-20T10:30", LocalEnd: "2027-03-20T12:00"})
+	if b.LocalStart != "2027-03-20T10:30" || b.LocalEnd != "2027-03-20T12:00" {
+		t.Errorf("%s to %s", b.LocalStart, b.LocalEnd)
 	}
 }

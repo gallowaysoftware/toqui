@@ -390,7 +390,7 @@ func (s *Service) ingestOne(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			var had planBefore
 			if result.previous != nil {
 				was := planItems(tr, *result.previous)
-				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced}
+				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced, of: result.previous}
 				for _, it := range was {
 					had.marks = append(had.marks, it.mark)
 				}
@@ -1523,14 +1523,7 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit 
 		if booking, err = q.UpdateBooking(ctx, edit.UpdateBookingParams); err != nil {
 			return err
 		}
-		if was, now := itemDescription(existing), itemDescription(booking); was != now {
-			if err := q.DescribeBookingItems(ctx, dbgen.DescribeBookingItemsParams{
-				BookingID: pgtype.UUID{Bytes: bookingID, Valid: true}, TripID: tr.ID, Was: was.String, Description: now,
-			}); err != nil {
-				return err
-			}
-		}
-		had := planBefore{parts: planParts(tr, existing)}
+		had := planBefore{parts: planParts(tr, existing), of: &existing}
 		// A name for flights there and back says less of the first than its own.
 		renames := len(LaterJourneys(existing)) == 0
 		for _, it := range planItems(tr, existing) {

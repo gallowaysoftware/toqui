@@ -154,7 +154,8 @@ func (e *Edit) times(tr dbgen.Trip, b dbgen.Booking) error {
 	if !TimesEditable(b) {
 		return ErrTimesNotEditable
 	}
-	loc, known := LoadZone(b.Timezone.String)
+	zone, _ := e.Timezone.(string)
+	loc, known := LoadZone(cmp.Or(zone, b.Timezone.String))
 	if !known {
 		loc = trip.Clock(tr, "")
 		e.Timezone = loc.String()
