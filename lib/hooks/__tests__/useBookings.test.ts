@@ -208,6 +208,9 @@ describe("useIngestBooking", () => {
       wasUpdated: true,
       previousBookingId: "b-new",
       conflicts,
+      alsoIngested: [
+        { booking: { id: "b-2" }, wasUpdated: false, previousBookingId: "" },
+      ],
     });
 
     const { wrapper, queryClient } = createWrapper();
@@ -222,9 +225,14 @@ describe("useIngestBooking", () => {
         rawText: "Hilton confirmation...",
       });
       expect(returned).toEqual({
-        booking: newBooking,
-        wasUpdated: true,
-        matchedExisting: true,
+        ingested: [
+          { booking: newBooking, wasUpdated: true, matchedExisting: true },
+          {
+            booking: { id: "b-2" },
+            wasUpdated: false,
+            matchedExisting: false,
+          },
+        ],
         conflicts,
       });
     });
@@ -238,6 +246,7 @@ describe("useIngestBooking", () => {
       wasUpdated: true,
       previousBookingId: "b-1",
       conflicts: [],
+      alsoIngested: [],
     });
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -250,7 +259,7 @@ describe("useIngestBooking", () => {
     expect(invalidated(invalidateSpy)).toEqual(staleAfterBookingChange("t1"));
   });
 
-  it("refreshes nothing when the import fails", async () => {
+  it("refreshes when the import fails, as some of its bookings may be stored", async () => {
     mockIngestBooking.mockRejectedValue(new Error("unreadable"));
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -262,7 +271,7 @@ describe("useIngestBooking", () => {
       ).rejects.toThrow("unreadable");
     });
 
-    expect(invalidateSpy).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["bookings", "t1"] });
   });
 
   it.each([
@@ -275,6 +284,7 @@ describe("useIngestBooking", () => {
       wasUpdated: false,
       previousBookingId,
       conflicts: [],
+      alsoIngested: [],
     });
     const { wrapper } = createWrapper();
     const { result } = renderHook(() => useIngestBooking(), { wrapper });
@@ -284,8 +294,9 @@ describe("useIngestBooking", () => {
         type: 0,
         rawText: "text",
       });
-      expect(returned.wasUpdated).toBe(false);
-      expect(returned.matchedExisting).toBe(matchedExisting);
+      expect(returned.ingested).toEqual([
+        { booking: { id: "b-1" }, wasUpdated: false, matchedExisting },
+      ]);
     });
   });
 
@@ -293,7 +304,7 @@ describe("useIngestBooking", () => {
     // Even if the booking response had a different tripId (edge case),
     // the invalidation uses variables.tripId which is the right thing to do
     const booking = { id: "b-new", tripId: "t-different", title: "Rerouted" };
-    mockIngestBooking.mockResolvedValue({ booking });
+    mockIngestBooking.mockResolvedValue({ booking, alsoIngested: [] });
 
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -321,7 +332,7 @@ describe("useIngestBooking", () => {
   });
 
   it("does NOT invalidate the individual booking query", async () => {
-    mockIngestBooking.mockResolvedValue({ booking: { id: "b-new" } });
+    mockIngestBooking.mockResolvedValue({ booking: { id: "b-new" }, alsoIngested: [] });
 
     const { wrapper, queryClient } = createWrapper();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");

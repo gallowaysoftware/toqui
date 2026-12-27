@@ -60,6 +60,12 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 	}
 
 	b := result.Booking
+	var also []*toquiv1.AlsoIngested
+	for _, one := range result.Also {
+		also = append(also, &toquiv1.AlsoIngested{
+			Booking: bookingToProto(one.Booking), WasUpdated: one.WasUpdated, PreviousBookingId: one.PreviousID,
+		})
+	}
 
 	return connect.NewResponse(&toquiv1.IngestBookingResponse{
 		Booking:           bookingToProto(b),
@@ -67,6 +73,7 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 		PreviousBookingId: result.PreviousID,
 		Conflicts:         conflictsToProto(result.Conflicts),
 		CoverageGap:       coverageGapToProto(result.CoverageGap),
+		AlsoIngested:      also,
 	}), nil
 }
 
@@ -135,11 +142,12 @@ func (h *BookingHandler) IngestEmail(ctx context.Context, req *connect.Request[t
 		return nil, aiAwareError(ctx, "email ingest", err)
 	}
 
-	b := result.Booking
+	bookings := []*toquiv1.Booking{bookingToProto(result.Booking)}
+	for _, one := range result.Also {
+		bookings = append(bookings, bookingToProto(one.Booking))
+	}
 
-	return connect.NewResponse(&toquiv1.IngestEmailResponse{
-		Bookings: []*toquiv1.Booking{bookingToProto(b)},
-	}), nil
+	return connect.NewResponse(&toquiv1.IngestEmailResponse{Bookings: bookings}), nil
 }
 
 func (h *BookingHandler) UpdateBooking(ctx context.Context, req *connect.Request[toquiv1.UpdateBookingRequest]) (*connect.Response[toquiv1.UpdateBookingResponse], error) {

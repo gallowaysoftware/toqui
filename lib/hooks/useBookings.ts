@@ -75,15 +75,17 @@ export function useIngestBooking() {
   return useMutation({
     mutationFn: async (params: { tripId: string; type: BookingType; rawText: string }) => {
       const res = await client.ingestBooking(create(IngestBookingRequestSchema, params));
-      return {
-        booking: res.booking,
-        wasUpdated: res.wasUpdated,
+      // One for each booking the text confirms.
+      const ingested = [res, ...res.alsoIngested].map((one) => ({
+        booking: one.booking,
+        wasUpdated: one.wasUpdated,
         // Set without wasUpdated when the text matched a booking the server would not overwrite.
-        matchedExisting: !!res.previousBookingId,
-        conflicts: res.conflicts,
-      };
+        matchedExisting: !!one.previousBookingId,
+      }));
+      return { ingested, conflicts: res.conflicts };
     },
-    onSuccess: (_result, variables) => refreshTripOfBooking(queryClient, variables.tripId),
+    // Of several bookings some may be stored although the call failed.
+    onSettled: (_result, _error, variables) => refreshTripOfBooking(queryClient, variables.tripId),
   });
 }
 

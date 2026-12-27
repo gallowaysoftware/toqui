@@ -35,11 +35,14 @@ const answer = (
     conflicts?: { message: string }[];
   } = {},
 ) => ({
-  booking,
-  wasUpdated: false,
-  matchedExisting: false,
-  conflicts: [],
-  ...extra,
+  ingested: [
+    {
+      booking,
+      wasUpdated: extra.wasUpdated ?? false,
+      matchedExisting: extra.matchedExisting ?? false,
+    },
+  ],
+  conflicts: extra.conflicts ?? [],
 });
 
 beforeEach(() => {
@@ -72,6 +75,25 @@ describe("AddBookingForm", () => {
       "Added: Hyatt Regency.",
     );
     expect(screen.getByTestId("booking-text")).toHaveValue("");
+  });
+
+  it("names every booking of a text that confirms several", async () => {
+    ingest.mutateAsync.mockResolvedValueOnce({
+      ingested: [
+        ...answer({ title: "Flight YOW → CUN" }).ingested,
+        ...answer({ title: "Hacienda" }, { matchedExisting: true }).ingested,
+      ],
+      conflicts: [],
+    });
+    render(form());
+    paste("Your package");
+    await press();
+    expect(
+      screen.getAllByTestId("booking-added").map((n) => n.textContent),
+    ).toEqual([
+      "Added: Flight YOW → CUN.",
+      "You already have this booking: Hacienda. It was left as it is.",
+    ]);
   });
 
   it("says so when the text matched a booking already there", async () => {

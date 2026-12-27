@@ -64,6 +64,7 @@ vi.mock("@connectrpc/connect", () => ({
             if (method === "ingestBooking") {
               return Promise.resolve({
                 booking: { id: "new-booking" },
+                alsoIngested: [],
               });
             }
             if (method === "deleteBooking") {

@@ -245,6 +245,14 @@ message IngestBookingRequest {
   string raw_text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 50000}];
 }
 
+// AlsoIngested is one more booking of a text. Its fields are as those of the same
+// name in IngestBookingResponse, whose conflicts and gap are of the whole trip.
+message AlsoIngested {
+  Booking booking = 1;
+  bool was_updated = 2;
+  string previous_booking_id = 3;
+}
+
 message IngestBookingResponse {
   Booking booking = 1;
   // Field 2 was briefly used during PR #441 development for an early
@@ -268,6 +276,9 @@ message IngestBookingResponse {
   // should surface as a proactive suggestion. Null when nothing's missing
   // or when the booking was unattached.
   CoverageGap coverage_gap = 6;
+  // The further bookings of a text that confirms several, such as the hotel of
+  // a package whose flight is booking.
+  repeated AlsoIngested also_ingested = 7;
 }
 
 // BookingConflict describes a scheduling problem detected between two or
