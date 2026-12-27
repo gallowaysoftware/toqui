@@ -124,6 +124,7 @@ type ParsedBooking struct {
 	Timezone          string          `json:"timezone"`
 	EndTimezone       string          `json:"end_timezone"`
 	guessed           bool            // Timezone is a guess (zoned)
+	text              string          // the mail itself
 	Details           json.RawMessage `json:"details"`
 	MailKind          string          `json:"mail_kind"`
 	IssuedAt          string          `json:"issued_at"`
@@ -221,7 +222,7 @@ func (p *ParsedBooking) keepProvider(b dbgen.Booking) {
 // mergeOther is what a mail about anything but a flight does to the booking it
 // is about.
 func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
-	m := flightMerge{mail: p, key: key, older: p.issuedBefore(b)}
+	m := flightMerge{mail: p, key: key, older: p.olderThan(b)}
 	if p.MailKind == mailNotice {
 		m.mail.Title = ""
 		m.mail.keepProvider(b)
@@ -235,32 +236,12 @@ func mergeOther(b dbgen.Booking, p ParsedBooking, key string) flightMerge {
 	if b.Type == "transfer" {
 		return m.mergeTransfer(b, p)
 	}
-	if p.MailKind == mailNotice {
-		m.mail.Details = overlay(b.DetailsJson, p.Details)
-	}
-	return m
-}
-
-// ofOneRide is what details say that is only of the one train they name.
-var ofOneRide = []string{"seat", "car_number", "platform"}
-
-// mergeInto is mergeOther by what the mail's booking is to the one booked. News
-// of one train of a journey is not news of the journey: it changes neither when
-// that starts nor from where.
-func (p ParsedBooking) mergeInto(b dbgen.Booking, rel relation, key string) flightMerge {
-	starts := p.StartTime != ""
-	p, b = p.onClockOf(b, rel)
-	p.endZoneOf(b)
-	m := mergeOther(b, p, key)
-	if !starts && p.MailKind != mailCancellation {
-		m.mail.IssuedAt = ""
-	}
-	switch start, ok := parseBookingTime(p.StartTime, p.Timezone); {
-	case rel == partOf && (p.MailKind != mailItinerary || !ok || !start.Before(b.StartTime.Time)):
-		m.mail = p.withoutWhatIsBooked(b).withoutWhoIsBooked(b)
-		m.mail.IssuedAt = ""
-	case rel == otherRide && !m.older && p.MailKind == mailNotice:
-		m.mail.Details = overlay(overlay(b.DetailsJson, nil, ofOneRide...), p.Details)
+	if p.MailKind == mailNotice || p.MailKind == mailCancellation {
+		var stale []string
+		if start := bookingTimestamptz(p.StartTime, p.Timezone); start.Valid && b.StartTime.Valid && !start.Time.Equal(b.StartTime.Time) {
+			stale = ofOneTime
+		}
+		m.mail.Details = overlay(overlay(b.DetailsJson, nil, stale...), p.Details)
 	}
 	return m
 }
@@ -295,6 +276,7 @@ func (s *Service) ingest(ctx context.Context, userID uuid.UUID, tripID string, t
 		// be older.
 		parsed.IssuedAt = ""
 	}
+	parsed.text = rawText
 	parsed.zoned(tripRow)
 	end := parsed.EndTime
 	timesFromLegs(parsed)
@@ -460,10 +442,11 @@ func (s *Service) storeOnce(ctx context.Context, userID uuid.UUID, tripUUID pgty
 				return s.fill(ctx, userID, tripUUID, others[0], parsed)
 			}
 			for _, b := range others {
-				if (b.Type == "other" && b.ApartKey == key) || (b.Type != parsed.Type && sameByAnotherType(*parsed, b)) {
+				if (b.Type == "other" && b.ApartKey == key) || (b.Type != parsed.Type && (sameByAnotherType(*parsed, b) || parsed.retyped(b))) {
 					return &IngestResult{Booking: &b, PreviousID: b.ID.String(), previous: &b}, nil
 				}
 			}
+			key = freeKey(key, others)
 		}
 	}
 
@@ -511,7 +494,7 @@ var midnight = regexp.MustCompile(`^[T ]00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$`)
 
 // saysWhat reports whether a mail names what is booked, or when or where it is.
 func (p ParsedBooking) saysWhat() bool {
-	return strings.TrimSpace(p.Title+p.StartTime+p.EndTime+p.Address+p.DepartureLocation+p.ArrivalLocation) != ""
+	return strings.TrimSpace(p.Title+p.StartTime+p.EndTime+p.Address+p.DepartureLocation+p.ArrivalLocation+nameOf(p.Type, p.Details)) != ""
 }
 
 // sameOther reports whether two bookings that are of no type of their own, a
@@ -545,6 +528,12 @@ func sameByAnotherType(p ParsedBooking, b dbgen.Booking) bool {
 
 // sameName compares a mail's title, which has no confirmation code in it, with
 // a booking's, which had one if it was stored before that was so.
+// retyped reports whether a booking is what this very mail made, whose type a
+// person has changed since.
+func (p ParsedBooking) retyped(b dbgen.Booking) bool {
+	return likeType(p.Type) == likeType(b.Type) && p.isOf(b) && p.relationTo(b) >= unclear
+}
+
 func sameName(p ParsedBooking, b dbgen.Booking) bool {
 	return strings.EqualFold(strings.TrimSpace(p.Title), strings.TrimSpace(withoutCode(b.Title, b.ConfirmationCode.String)))
 }

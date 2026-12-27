@@ -204,7 +204,8 @@ func TestIngestBooking_WhatIsNoLongerCancelledLosesItsMark(t *testing.T) {
 		steps []func(*testing.T, uuid.UUID)
 		want  string
 	}{
-		{"a hotel booked again", []func(*testing.T, uuid.UUID){mail(room), mail(off), mail(room)}, "Noma / Noma"},
+		{"a hotel booked again", []func(*testing.T, uuid.UUID){mail(room), mail(off), mail(room + " ")}, "Noma / Noma"},
+		{"its first mail sent again", []func(*testing.T, uuid.UUID){mail(room), mail(off), mail(room)}, "Cancelled: Noma / Cancelled: Noma"},
 		{"a hotel the traveler says goes", []func(*testing.T, uuid.UUID){mail(room), mail(off), edit("Noma")}, "Noma / Noma"},
 		{"the traveler's own mark", []func(*testing.T, uuid.UUID){mail(itinerary), rename, mail(itinerary)}, thereAndBackTitle + " / Cancelled: we take the train; " + wayOut},
 		{"a title sent back as it was read", []func(*testing.T, uuid.UUID){mail(itinerary), mail(cancellation(thereAndBack, `["M1"]`)), edit("Part cancelled: " + thereAndBackTitle)},

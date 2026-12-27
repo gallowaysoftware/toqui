@@ -25,6 +25,9 @@ func sameThing(a, b dbgen.Booking) bool {
 	if !oneReservation(a, b) {
 		return false
 	}
+	if isStay(a) && compareNames(nameOf(a.Type, a.DetailsJson), nameOf(b.Type, b.DetailsJson)) == unlike {
+		return false
+	}
 	if a.Type == "flight" || (isStay(a) && a.StartTime.Valid) {
 		return true
 	}

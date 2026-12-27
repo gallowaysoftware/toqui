@@ -4,6 +4,8 @@ package integration
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,10 +120,22 @@ func pasteBooking(t *testing.T, env *TestEnv, userID, tripID uuid.UUID, parsedJS
 	return pasteBookingOn(t, env, today, userID, tripID, parsedJSON)
 }
 
+// textOf is a mail's text, its own for each answer of the parser. It has no
+// digits, which could be a year.
+func textOf(parsedJSON string) string {
+	sum := sha256.Sum256([]byte(parsedJSON))
+	return "confirmation " + strings.Map(func(r rune) rune {
+		if r <= '9' {
+			return r + 'g' - '0'
+		}
+		return r
+	}, hex.EncodeToString(sum[:6]))
+}
+
 func pasteBookingOn(t *testing.T, env *TestEnv, now time.Time, userID, tripID uuid.UUID, parsedJSON string) *toquiv1.IngestBookingResponse {
 	t.Helper()
 	resp, err := bookingHandlerOn(env, now, parsedJSON).IngestBooking(auth.ContextWithUserID(context.Background(), userID),
-		connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: "confirmation"}))
+		connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: textOf(parsedJSON)}))
 	if err != nil {
 		t.Fatalf("IngestBooking: %v", err)
 	}
@@ -1293,7 +1307,7 @@ func TestIngestBooking_AMovedStartKeepsThePlanOnItsDates(t *testing.T) {
 		wantTripDates(t, env, tripID, "2027-03-13", "2027-03-22")
 		wantDays(t, env, tripID, map[string]int32{hotel: 2, "Pack": 1, "Beach": 2})
 
-		remerge(cancunResort)
+		remerge(cancunResort + " ") // in a mail of its own
 		wantTripDates(t, env, tripID, "2027-03-13", "2027-03-21")
 		wantDays(t, env, tripID, map[string]int32{hotel: 1, "Pack": 1, "Beach": 2})
 	})

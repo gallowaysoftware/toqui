@@ -35,6 +35,8 @@ func planItems(tr dbgen.Trip, b dbgen.Booking) []planItem {
 	whole := ""
 	if Cancelled(b) {
 		whole = cancelledMark
+	} else if strings.HasPrefix(b.Title, partCancelledMark) {
+		whole = partCancelledMark
 	}
 	first := planItem{
 		title: b.Title,

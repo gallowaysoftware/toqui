@@ -121,7 +121,7 @@ func (p ParsedBooking) onClockOf(b dbgen.Booking, rel relation) (ParsedBooking, 
 	}
 	start, end := booked(b.StartTime), booked(b.EndTime)
 	keepKnownTimes(b, &p)
-	if p.issuedBefore(b) && start != "" {
+	if p.olderThan(b) && start != "" {
 		if end != "" || (p.StartTime != "" && wallClock(p.StartTime) != start) {
 			p.EndTime = ""
 		}
