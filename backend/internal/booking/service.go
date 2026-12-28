@@ -1493,14 +1493,20 @@ var (
 		`\b(?:confirm|accept|approuv|valid|réserv)ée?s?(?:\PL|$)|\best [àa] vous`,
 		`\b(?:confirmad|aceptad|aprobad|reservad|aceit|aprovad)[oa]s?\b|\bse ha (?:confirm|acept|aprob|reserv)ado`,
 		`\b(?:confermat|accettat|approvat|prenotat|riservat)[oaie]\b`,
-		`予約(?:が|は)?確定|予約完了|承認され|预订成功|已确认`,
+		`予約(?:が|は)?確定|予約完了|承認され|承りました|预订成功|已确认`,
+		// "Please confirm" is of an offer.
+		`\b(?:we|i) (?:\pL+ )?confirm\b|\b(?:pleased|happy|delighted|glad|pleasure) to confirm\b|\b(?:booking|reservation) confirmation\b`,
+		`bestätigen wir|(?:wir|ich) bestätige|(?:buchungs|reservierungs)bestätigung`,
+		`\bconfirmons\b|plaisir de (?:vous )?confirmer|confirmation de (?:votre )?réservation`,
+		`\bconfirmamos\b|\bconfirmación de (?:su |tu |la )?(?:reserva|solicitud)|\bconfirmação d[ae]`,
+		`\bconfermiamo\b|\bconferma (?:della|di) prenotazione|bevestigen wij|wij bevestigen|(?:boekings|reserverings)bevestiging`,
 	}, "|"))
 	denials = regexp.MustCompile(`(?i)` + denied + `|` + strings.Join([]string{
-		`\brights reserved|\bfully booked`,
+		`\brights reserved|\b(?:is|are|was|were) fully booked`,
 		`\b(?:once|until|when|if|after|before|unless|awaiting)\s+(?:(?:it|this|that|they|we|(?:your|the|our) \pL+)\s+)?(?:(?:is|are|has|have|been|gets?)\s+){0,2}(?:confirmed|accepted|approved|booked|reserved)\b`,
-		`\b(?:be|being|get|instantly)(?: \pL+)? (?:confirmed|accepted|approved|booked|reserved)\b`,
+		`\b(?:be|being|get)(?: \pL+)? (?:confirmed|accepted|approved|booked|reserved)\b`,
 		`\b(?:sobald|wenn|falls|bis|erst)\s+(?:(?:sie|es|diese|(?:ihre|die|der) \pL+)\s+)?(?:bestätigt|angenommen|akzeptiert|reserviert|gebucht)`,
-		`\b(?:une fois|dès que|lorsque|quand|si|sera)\s+(?:(?:elle|il|votre \pL+|la \pL+)\s+)?(?:(?:est|sera|a été)\s+)?(?:confirm|accept|valid|réserv)ée?s?`,
+		`\b(?:une fois|dès que|lorsque|quand|si)\s+(?:(?:elle|il|votre \pL+|la \pL+)\s+)?(?:(?:est|sera|a été)\s+)?(?:confirm|accept|valid|réserv)ée?s?`,
 		`\b(?:una vez|cuando|quando|hasta que|até que|si|será|sarà|assim que|appena)\s+(?:(?:su|la|il|a|sua) \pL+\s+)?(?:(?:esté|está|sea|sia|è|for|estiver)\s+)?(?:confirmad|aceptad|reservad|aceit|confermat|accettat|prenotat)[oaie]s?`,
 	}, "|"))
 )

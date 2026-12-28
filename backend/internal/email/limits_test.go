@@ -49,7 +49,8 @@ func TestNamesHour(t *testing.T) {
 		"on 14.03.2027":           false,
 		"Tel. +39 06.12.34":       false,
 		"Date: Mon, 1 Mar, 09:15": false,
-		"On Fri, 14 Mar 2027 at 10:05 AM Sam wrote:": false,
+		"On Fri, 14 Mar 2027 at 10:05 AM Sam wrote:":                  false,
+		"On Fri, 14 Mar 2027 at 10:05 AM Sam <s@example.com>\nwrote:": false,
 	} {
 		if got := namesHour(text); got != want {
 			t.Errorf("%s: %v", text, got)
