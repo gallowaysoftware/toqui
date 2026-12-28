@@ -42,8 +42,10 @@ type emailIngester interface {
 }
 
 // maxRawMessageBytes skips absurdly large messages before they reach the
-// parser / AI. Matches the IngestEmail proto's raw_email ceiling.
-const maxRawMessageBytes = 500_000
+// parser. A mail with a ticket or two attached as PDFs runs to a few MB. The
+// IngestEmail RPC takes less (raw_email in booking.proto), which is checked
+// before its handler and so not for a message imported here.
+const maxRawMessageBytes = 10 << 20
 
 // imapOpTimeout bounds each individual IMAP network command so a server that
 // completes the handshake but then stops answering can't wedge PollOnce

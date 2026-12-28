@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -142,11 +143,14 @@ type ParsedBooking struct {
 
 // mailItinerary is the MailKind of a confirmation or an itinerary, and
 // mailNotice of a mail whose title is not what is booked. A cancellation's
-// title says so, which nothing else in a booking does.
+// title says so, which nothing else in a booking does. mailOffer is only the
+// parser's word for a mail about what is not booked: one that is stored all the
+// same is a notice.
 const (
 	mailItinerary    = "itinerary"
 	mailNotice       = "notice"
 	mailCancellation = "cancellation"
+	mailOffer        = "offer"
 )
 
 // issued is when a mail was issued, at the earliest and at the latest: a date
@@ -1346,7 +1350,7 @@ Return a JSON object with these fields:
 - price_is: "total" if price is what the whole booking costs, or now costs after a change; "part" if it is for something of it or beside it, such as a seat, a bag, an upgrade, a fee, a refund, a deposit, a difference to pay or the rest after a deposit. Where a text has both, price is the total, save as also_booked says for several bookings.
 - currency: ISO 4217 currency code (e.g. "USD", "EUR", "CAD", "GBP"). Infer from currency symbols: $=USD, €=EUR, £=GBP, C$=CAD, A$=AUD, ¥=JPY. If ambiguous, use "USD".
 - For flights, start_time and end_time are only ever those of the flight itself: never the day a ticket, seat or bag was bought, or a receipt or cancellation was issued.
-- mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
+- mail_kind: "itinerary" if the text is a booking confirmation, an e-ticket or an itinerary of all that is booked; "notice" for anything else, such as a check-in or trip reminder, a seat, gate or schedule change, a boarding pass or a receipt; "cancellation" if it says that the booking or a flight of it is cancelled and gives nothing in its place; "offer" if nothing is booked yet: a basket, a price alert, a quote, an unconfirmed request. A mail that cancels a flight and gives another in its place is a "notice", and start_time, end_time and details are those of the new flight.
 - cancelled_flights: only if the text says that a flight is cancelled, or that another takes its place: the numbers of the flights that no longer go, such as ["AC1373"], without those the text only lists or says still go, and without the new ones; or ["all"] if the whole booking is cancelled.
 - issued_at: ISO 8601 date and time, with its UTC offset if stated, at which the mail was first sent, from a Date or Sent line in the text: that of the forwarded message if it was forwarded, never when it was forwarded. Omit it if the text has no such line or that has no year. Never take today's date for it.
 - also_booked: only for a text that itself confirms several bookings of different types, such as a package with a flight, a hotel and a transfer, or with confirmation codes of their own, or several journeys by train, bus or ferry, such as there and back or on two days (a change of trains on the way is one journey): an array with one object for each booking but the first, which is the one given at the top level. Each has all the fields above and below that apply to it, with its own type, title, times, timezone, places and details, and the top level has those of the first alone, its timezone too. Give each the price the text has for it, the top level the one of the first alone; only a price for all of them together goes to the top level. Never add prices up. Never list there a further flight of a flight booking (that is a leg), a further property or transfer trip (their details have arrays), a seat, bag, meal or insurance of a booking, or anything offered, suggested or not yet booked.
@@ -1410,7 +1414,7 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 		return nil, fmt.Errorf("unmarshal AI response: %w", err)
 	}
 
-	if parsed.booksNothing() {
+	if parsed.booksNothing() || parsed.onlyOffers(rawText) {
 		return nil, ErrNotABooking
 	}
 	parsed.tidy()
@@ -1422,7 +1426,15 @@ func (p *ParsedBooking) tidy() {
 	// Validate booking type against known values. The AI may hallucinate
 	// unknown types; normalize them to "other" for safe storage.
 	p.Type = normalizeBookingType(p.Type)
+	if p.MailKind == mailOffer {
+		p.MailKind = mailNotice
+	}
 	p.priced()
+	for _, said := range []*string{&p.Title, &p.Provider, &p.Address, &p.DepartureLocation, &p.ArrivalLocation} {
+		// Two cells of a table (email.Parse).
+		*said = strings.ReplaceAll(*said, " | ", ", ")
+	}
+	p.Details = bytes.ReplaceAll(p.Details, []byte(" | "), []byte(", "))
 	p.Title = withoutCode(p.Title, p.ConfirmationCode)
 	if p.Type == "flight" {
 		p.Details = dropEmptyLegs(p.Details)
@@ -1441,6 +1453,95 @@ func (p ParsedBooking) booksNothing() bool {
 		p.ConfirmationCode+p.StartTime+p.EndTime == "" && p.MailKind != mailCancellation &&
 		(details == "" || details == "null" || details[0] == '{' && len(saidIn(p.Details)) == 0)
 }
+
+// onlyOffers reports whether a mail is about something that is not booked yet: a
+// basket left behind, a price alert, a quote or a request. The parser says the
+// same of an upgrade offered for a booked flight, of a booking still to be paid
+// and of a room kept on option. So the mail is refused only if its own words say
+// so too, and kept if it has a booking's code or says that something is held or
+// confirmed: a booking lost is worse than an offer saved.
+func (p ParsedBooking) onlyOffers(text string) bool {
+	return p.MailKind == mailOffer && len(p.AlsoBooked)+len(p.CancelledFlights) == 0 &&
+		unbooked.MatchString(text) && !held.MatchString(text) &&
+		!settled.MatchString(denials.ReplaceAllString(text, " ")) && !codesABooking(text, p.ConfirmationCode)
+}
+
+var (
+	unbooked = regexp.MustCompile(`(?i)` + strings.Join([]string{
+		`\b(?:your|the|shopping|abandoned) (?:basket|cart)\b|\b(?:basket|cart) (?:is|will)\b`,
+		`\b(?:quot(?:e|ation)|estimate|proposal|enquiry|inquiry|wait(?:ing )?list|(?:price|fare) (?:alert|drop|watch))`,
+		`\b(?:your|the|this|a|booking|reservation|availability) request\b|\brequest (?:sent|received|pending|to book)`,
+		denied,
+		`\b(?:complete|finish|continue|resume) (?:your |the )?(?:book|reserv|purchase|order)`,
+		`\bwould you like (?:me|us) to (?:book|reserve)`,
+		`warenkorb|angebot|anfrage|preisalarm|warteliste`,
+		`\b(?:panier|devis|demande|alerte|proposition)|liste d.attente`,
+		`\b(?:carrito|cesta|presupuesto|solicitud|alerta|propuesta)|lista de espera`,
+		`\b(?:carrello|preventiv|richiesta|proposta)|lista d.attesa`,
+		`\b(?:carrinho|orçamento|solicitação|pedido de (?:reserva|orçamento))`,
+		`\b(?:offerte|aanvraag|winkelwagen)`,
+		`リクエスト|カート|見積|キャンセル待ち|购物车|报价`,
+	}, "|"))
+	held = regexp.MustCompile(`(?i)\b(?:(?:provisional|tentative|provisoire|provvisori|vorläufig)\pL*\s+(?:book|reserv|réserv|buchung|prenota)|(?:book|reserv|réserv|prenota)\pL*\s+(?:provisional|tentative|provisoire|provvisori)|(?:holding|held|keeping|kept|reserved|booked)\b.{0,60}\bfor you\b)`)
+
+	// settled is of a text that says of anything that it is booked, once what it
+	// says is not, or not yet, is taken out.
+	settled = regexp.MustCompile(`(?i)` + strings.Join([]string{
+		`\b(?:confirmed|accepted|approved|booked|reserved)\b`,
+		`bestätigt|angenommen|akzeptiert|genehmigt|reserviert|gebucht`,
+		`bevestigd|geaccepteerd|goedgekeurd|gereserveerd|geboekt`,
+		`\b(?:confirm|accept|approuv|valid|réserv)ée?s?(?:\PL|$)|\best [àa] vous`,
+		`\b(?:confirmad|aceptad|aprobad|reservad|aceit|aprovad)[oa]s?\b|\bse ha (?:confirm|acept|aprob|reserv)ado`,
+		`\b(?:confermat|accettat|approvat|prenotat|riservat)[oaie]\b`,
+		`予約(?:が|は)?確定|予約完了|承認され|承りました|预订成功|已确认`,
+		// "Please confirm" is of an offer.
+		`\b(?:we|i) (?:\pL+ )?confirm\b|\b(?:pleased|happy|delighted|glad|pleasure) to confirm\b|\b(?:booking|reservation) confirmation\b`,
+		`bestätigen wir|(?:wir|ich) bestätige|(?:buchungs|reservierungs)bestätigung`,
+		`\bconfirmons\b|plaisir de (?:vous )?confirmer|confirmation de (?:votre )?réservation`,
+		`\bconfirmamos\b|\bconfirmación de (?:su |tu |la )?(?:reserva|solicitud)|\bconfirmação d[ae]`,
+		`\bconfermiamo\b|\bconferma (?:della|di) prenotazione|bevestigen wij|wij bevestigen|(?:boekings|reserverings)bevestiging`,
+	}, "|"))
+	denials = regexp.MustCompile(`(?i)` + denied + `|` + strings.Join([]string{
+		`\brights reserved|\b(?:is|are|was|were) fully booked`,
+		`\b(?:once|until|when|if|after|before|unless|awaiting)\s+(?:(?:it|this|that|they|we|(?:your|the|our) \pL+)\s+)?(?:(?:is|are|has|have|been|gets?)\s+){0,2}(?:confirmed|accepted|approved|booked|reserved)\b`,
+		`\b(?:be|being|get)(?: \pL+)? (?:confirmed|accepted|approved|booked|reserved)\b`,
+		`\b(?:sobald|wenn|falls|bis|erst)\s+(?:(?:sie|es|diese|(?:ihre|die|der) \pL+)\s+)?(?:bestätigt|angenommen|akzeptiert|reserviert|gebucht)`,
+		`\b(?:une fois|dès que|lorsque|quand|si)\s+(?:(?:elle|il|votre \pL+|la \pL+)\s+)?(?:(?:est|sera|a été)\s+)?(?:confirm|accept|valid|réserv)ée?s?`,
+		`\b(?:una vez|cuando|quando|hasta que|até que|si|será|sarà|assim que|appena)\s+(?:(?:su|la|il|a|sua) \pL+\s+)?(?:(?:esté|está|sea|sia|è|for|estiver)\s+)?(?:confirmad|aceptad|reservad|aceit|confermat|accettat|prenotat)[oaie]s?`,
+	}, "|"))
+)
+
+// denied is what says in so many words that something is not booked.
+const denied = `(?:\bnot|n't|\bnothing)\b[^.;:,|\n]{0,20}\b(?:booked|reserved|confirmed|accepted|completed?|finished|finali[sz]ed)\b` +
+	`|\bnot (?:yet )?an? (?:confirmed )?(?:book|reserv|confirm)|\bcould not (?:book|reserve)` +
+	`|noch nicht[^.;:,!?|\n]{0,40}|nicht (?:abgeschlossen|bestätigt|gebucht|reserviert)` +
+	`|pas encore[^.;:,!?|\n]{0,40}|pas (?:finalis|termin|confirm)\pL*` +
+	`|(?:aún|todavía) no[^.;:,!?|\n]{0,40}|no (?:has|está) (?:termin|complet|finaliz|confirm)\pL*` +
+	`|non (?:è |hai )?(?:ancora|complet|termin|confermat)[^.;:,!?|\n]{0,40}` +
+	`|ainda não[^.;:,!?|\n]{0,40}|nog niet[^.;:,!?|\n]{0,40}` +
+	`|確定していません|未確定|尚未确认`
+
+var numberOfAnOffer = regexp.MustCompile(`(?i)\b(?:quot|request|enquir|inquir|propos|offer|devis|demande|angebot|anfrage|presupuesto|solicitud|preventiv|richiesta)`)
+
+// codesABooking is false of no code, and of one that a text only ever calls that
+// of a quote or a request.
+func codesABooking(text, code string) bool {
+	if code = strings.TrimSpace(code); code == "" {
+		return false
+	}
+	named := false
+	for line := range strings.Lines(text) {
+		if strings.Contains(line, code) {
+			if !numberOfAnOffer.MatchString(line) || aBooking.MatchString(line) {
+				return true
+			}
+			named = true
+		}
+	}
+	return !named
+}
+
+var aBooking = regexp.MustCompile(`(?i)book|reserv|réserv|buchung|prenota|boeking|confirmation|confirmaci|conferma|bestätig|bevestig|予約`)
 
 // validBookingTypes is the set of booking types supported by the system.
 var validBookingTypes = map[string]bool{

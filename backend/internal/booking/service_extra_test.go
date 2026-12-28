@@ -256,6 +256,15 @@ func TestIngest_RefusesOnlyTextWithNoBooking(t *testing.T) {
 		{`{}`, true},
 		{`{"type":"other"}`, true},
 		{`{"type":"visa","title":"Tourist visa"}`, true},
+
+		{`{"type":"hotel","mail_kind":"offer","start_time":"2027-05-20","details":{"hotel_name":"Plaza"}}`, false},
+		{`{"type":"car_rental","mail_kind":"offer","confirmation_code":"Q-558201"}`, false},
+		{`{"type":"hotel","mail_kind":"offer","confirmation_code":"DEM-1182"}`, false},
+		{`{"type":"flight","mail_kind":"offer","confirmation_code":"K7PL2M"}`, true},
+		{`{"type":"hotel","mail_kind":"offer","confirmation_code":"BR-4410"}`, true},
+		{`{"type":"hotel","mail_kind":"offer","confirmation_code":"not in the text"}`, true},
+		{`{"type":"flight","mail_kind":"offer","cancelled_flights":["AC1373"]}`, true},
+		{`{"type":"flight","mail_kind":"offer","also_booked":[{"type":"hotel","title":"Plaza","start_time":"2027-05-20"}]}`, true},
 	} {
 		created := false
 		svc := newTestService(&stubQueries{tb: t,
@@ -264,10 +273,102 @@ func TestIngest_RefusesOnlyTextWithNoBooking(t *testing.T) {
 				return dbgen.Booking{ID: uuid.New(), Type: "other"}, nil
 			},
 		}, &stubAIProvider{tb: t, chatStream: streamingResponse(tc.answer)})
-		_, err := svc.IngestText(context.Background(), uuid.New(), "", "", "text")
+		_, err := svc.IngestText(context.Background(), uuid.New(), "", "", `Quote reference | Q-558201
+Référence de la demande | DEM-1182
+Your booking request BR-4410
+Bid for an upgrade of K7PL2M`)
 		if created != tc.stored || errors.Is(err, ErrNotABooking) == tc.stored {
 			t.Errorf("%s: stored %v, want %v (%v)", tc.answer, created, tc.stored, err)
 		}
+	}
+}
+
+func TestOnlyOffers(t *testing.T) {
+	p := ParsedBooking{Type: "car_rental", MailKind: mailOffer, StartTime: "2027-07-01T10:00"}
+	for text, only := range map[string]bool{
+		"Your request has not been confirmed yet":             true,
+		"We could not book a table.\nNothing for you yet":     true,
+		"Finish your booking":                                 true,
+		"Finish booking your stay":                            true,
+		"Sie haben Ihre Buchung noch nicht abgeschlossen":     true,
+		"No has terminado tu reserva":                         true,
+		"まだ予約は確定していません":                                       true,
+		"We have put 3 rooms on option until 1 March":         false,
+		"Provisional reservation, as you requested":           false,
+		"Ihre vorläufige Buchung zu Ihrer Anfrage":            false,
+		"Votre réservation provisoire, suite à votre demande": false,
+		"Your request: we are holding a compact car for you":  false,
+
+		"Your reservation at Hotel Sol for 14-17 March. Special requests: high floor":      false,
+		"Your booking request has been accepted! Hotel Sol, 14-17 March":                   false,
+		"Ihre Anfrage wurde bestätigt: Hotel Sol, 14. bis 17. März":                        false,
+		"Ihre Anfrage: gerne haben wir das Zimmer für Sie reserviert":                      false,
+		"Votre demande : c'est d'accord, le gîte est à vous du 7 au 14 août":               false,
+		"Votre demande a été acceptée":                                                     false,
+		"La sua richiesta è stata accettata":                                               false,
+		"Dinner for 2, 14 March 19:30. You have not been charged; reservation fee none":    false,
+		"A fruit basket in the room. Golf cart included. Breakfast is not in your booking": false,
+		"Thank you for your enquiry. Your room is booked, 14-17 March 2027":                false,
+		"We received your enquiry and have reserved a table for two":                       false,
+		"Your request for a table on 14 March after 7 pm has been accepted":                false,
+		"Your request for a room if possible with sea view is confirmed":                   false,
+		"Your request | Check-in after 3 pm | Status | Confirmed":                          false,
+		"Votre demande, si possible en terrasse, est confirmée":                            false,
+		"Votre demande est validée":                                                        false,
+		"Su solicitud se ha aceptado":                                                      false,
+		"Su solicitud ha sido aprobada":                                                    false,
+		"Ihre Anfrage wurde akzeptiert":                                                    false,
+		"La tua richiesta è stata approvata":                                               false,
+		"Uw aanvraag is goedgekeurd":                                                       false,
+		"予約リクエストが承認されました":                                                                  false,
+		"Your quote. Prices hold until booked. All rights reserved":                        true,
+		"Su solicitud está pendiente. Una vez confirmada, le escribiremos":                 true,
+		"We are pleased to confirm your request for a double room, 14-17 March 2027":       false,
+		"We confirm your booking request: Hotel Sol, 14-17 March":                          false,
+		"Booking confirmation. Hotel Sol, 14-17 March. Your request: high floor":           false,
+		"Gerne bestätigen wir Ihre Anfrage: Hotel Sol":                                     false,
+		"Buchungsbestätigung zu Ihrer Anfrage":                                             false,
+		"Nous confirmons votre demande":                                                    false,
+		"Nous avons le plaisir de confirmer votre demande":                                 false,
+		"Confirmamos su solicitud de reserva: Hotel Sol":                                   false,
+		"Confirmación de su solicitud de reserva: Hotel Sol":                               false,
+		"Confermiamo la sua richiesta: Hotel Sol":                                          false,
+		"Hierbij bevestigen wij uw aanvraag":                                               false,
+		"ご予約リクエストを承りました":                                                                   false,
+		"Your request to book was instantly confirmed":                                     false,
+		"You're fully booked! Your request for the tour on 14 March":                       false,
+		"Votre demande: la table sera réservée à votre nom le 14 mars":                     false,
+		"Please confirm your booking request by email":                                     true,
+		"Your request: sorry, we are fully booked":                                         true,
+		"You asked for a quote. It is not confirmed yet":                                   true,
+		"Your booking request was sent. It will be confirmed within 24 hours":              true,
+		"Ihre Anfrage ist eingegangen. Sobald sie bestätigt ist, schreiben wir Ihnen":      true,
+		"Votre demande a été envoyée. Une fois confirmée, vous recevrez un mail":           true,
+		"Recebemos o seu pedido de reserva. Vamos responder em 24 horas":                   true,
+	} {
+		if got := p.onlyOffers(text); got != only {
+			t.Errorf("%s: %v, want %v", text, got, only)
+		}
+	}
+	p.ConfirmationCode = "HX1234"
+	for _, text := range []string{"Request accepted - confirmation number HX1234", "Prenotazione HX1234, sua richiesta"} {
+		if p.onlyOffers(text) {
+			t.Errorf("%s: the booking's code was not seen", text)
+		}
+	}
+	p.ConfirmationCode = ""
+	p.MailKind = mailNotice
+	if p.onlyOffers("Finish your booking") {
+		t.Error("a notice was taken for an offer")
+	}
+}
+
+func TestTidy(t *testing.T) {
+	p := ParsedBooking{Type: "hotel", MailKind: mailOffer, ConfirmationCode: "QS-55820", Title: "Quinta | Sintra", Address: "Estrada 4 | Sintra", Details: []byte(`{"hotel_name":"Quinta | Sintra"}`)}
+	p.tidy()
+	if p.MailKind != mailNotice || p.Title != "Quinta, Sintra" || p.Address != "Estrada 4, Sintra" ||
+		string(p.Details) != `{"hotel_name":"Quinta, Sintra"}` {
+		t.Errorf("got %+v", p)
 	}
 }
 

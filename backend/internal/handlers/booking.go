@@ -122,6 +122,9 @@ func (h *BookingHandler) IngestEmail(ctx context.Context, req *connect.Request[t
 	}
 
 	parsed := email.Parse(req.Msg.RawEmail)
+	if parsed.Busy {
+		return nil, connect.NewError(connect.CodeUnavailable, fmt.Errorf("a PDF attached to the email could not be read just now, try again in a minute"))
+	}
 	if strings.TrimSpace(parsed.Body) == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("no readable text found in the email"))
 	}
@@ -131,7 +134,7 @@ func (h *BookingHandler) IngestEmail(ctx context.Context, req *connect.Request[t
 		tripID = emailimport.ResolveTrip(ctx, h.queries, userID, parsed.Subject)
 	}
 
-	result, err := h.bookingSvc.IngestEmail(ctx, userID, tripID, "", parsed.Body)
+	result, err := h.bookingSvc.IngestEmail(ctx, userID, tripID, "", parsed.Text())
 	if err != nil {
 		if errors.Is(err, trip.ErrNotOwnerOrEditor) {
 			return nil, connect.NewError(connect.CodePermissionDenied, fmt.Errorf("editor access required to add bookings to this trip"))
