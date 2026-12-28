@@ -269,14 +269,18 @@ func TestIngest_AnAdvertIsNoBooking(t *testing.T) {
 	queries := dbgen.New(env.Pool)
 	user := datesTestUser(t, queries, "advert").ID
 	tripID := newTrip(t, env, user)
-	h := handlers.NewBookingHandler(booking.NewService(env.Pool, &cannedAIProvider{json: `{"type":"none","title":"Seat sale"}`}), queries)
 	ctx := auth.ContextWithUserID(context.Background(), user)
-
-	_, pasted := h.IngestBooking(ctx, connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: "30% off"}))
-	_, mailed := h.IngestEmail(ctx, connect.NewRequest(&toquiv1.IngestEmailRequest{RawEmail: "From: a@b.com\r\nSubject: Sale\r\n\r\n30% off\r\n"}))
-	for how, err := range map[string]error{"pasted": pasted, "mailed": mailed} {
-		if connect.CodeOf(err) != connect.CodeInvalidArgument {
-			t.Errorf("%s: %v, want invalid argument", how, err)
+	for text, parsed := range map[string]string{
+		"30% off":             `{"type":"none","title":"Seat sale"}`,
+		"Finish your booking": `{"type":"hotel","mail_kind":"offer","title":"Hotel Sol","start_time":"2027-03-14"}`,
+	} {
+		h := handlers.NewBookingHandler(booking.NewService(env.Pool, &cannedAIProvider{json: parsed}), queries)
+		_, pasted := h.IngestBooking(ctx, connect.NewRequest(&toquiv1.IngestBookingRequest{TripId: tripID.String(), RawText: text}))
+		_, mailed := h.IngestEmail(ctx, connect.NewRequest(&toquiv1.IngestEmailRequest{RawEmail: "From: a@b.com\r\nSubject: Sale\r\n\r\n" + text + "\r\n"}))
+		for how, err := range map[string]error{"pasted": pasted, "mailed": mailed} {
+			if connect.CodeOf(err) != connect.CodeInvalidArgument {
+				t.Errorf("%q %s: %v, want invalid argument", text, how, err)
+			}
 		}
 	}
 	var rows int
