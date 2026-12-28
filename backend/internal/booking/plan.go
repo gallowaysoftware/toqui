@@ -184,8 +184,11 @@ func itemTimezone(hasTime bool, tz string) pgtype.Text {
 // planBefore is what a booking stood for on the plan before a change to it; its
 // zero value is a booking that was not there.
 type planBefore struct {
+	// of is the booking as it was.
+	of    *dbgen.Booking
 	parts int
-	// titles are the parts', where the change can be to another flight.
+	// titles are the parts', where the change can be to another flight or by a
+	// person.
 	titles []string
 	// marks are what the parts' titles had ahead of them.
 	marks []string
@@ -259,6 +262,15 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 	linked, err := q.ListBookingItems(ctx, dbgen.ListBookingItemsParams{BookingID: bookingID, TripID: tr.ID})
 	if err != nil {
 		return fmt.Errorf("list plan items: %w", err)
+	}
+	if had.of != nil {
+		if was, now := itemDescription(*had.of), itemDescription(b); was != now {
+			if err := q.DescribeBookingItems(ctx, dbgen.DescribeBookingItemsParams{
+				BookingID: bookingID, TripID: tr.ID, Was: was.String, Description: now,
+			}); err != nil {
+				return fmt.Errorf("describe plan items: %w", err)
+			}
+		}
 	}
 	items := planItems(tr, b)
 	known := make([]bool, len(items))
@@ -335,15 +347,12 @@ func syncPlanItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, userID,
 		// who can no longer edit the trip adds nothing to its plan; the items
 		// their booking already has still follow it.
 		_, err := q.CreateItineraryItemFromBookingForOwnerOrEditor(ctx, dbgen.CreateItineraryItemFromBookingForOwnerOrEditorParams{
-			TripID:     tr.ID,
-			DayNumber:  pgtype.Int4{Int32: day, Valid: true},
-			OrderInDay: pgtype.Int4{Int32: 0, Valid: true},
-			Type:       pgtype.Text{String: ItineraryItemType(b.Type), Valid: true},
-			Title:      pgtype.Text{String: it.title, Valid: true},
-			Description: pgtype.Text{
-				String: fmt.Sprintf("Booking: %s (confirmation: %s)", b.Provider.String, b.ConfirmationCode.String),
-				Valid:  b.Provider.Valid || b.ConfirmationCode.Valid,
-			},
+			TripID:      tr.ID,
+			DayNumber:   pgtype.Int4{Int32: day, Valid: true},
+			OrderInDay:  pgtype.Int4{Int32: 0, Valid: true},
+			Type:        pgtype.Text{String: ItineraryItemType(b.Type), Valid: true},
+			Title:       pgtype.Text{String: it.title, Valid: true},
+			Description: itemDescription(b),
 			StartTime:   it.start,
 			EndTime:     it.end,
 			BookingID:   bookingID,

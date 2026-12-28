@@ -390,7 +390,7 @@ func (s *Service) ingestOne(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			var had planBefore
 			if result.previous != nil {
 				was := planItems(tr, *result.previous)
-				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced}
+				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced, of: result.previous}
 				for _, it := range was {
 					had.marks = append(had.marks, it.mark)
 				}
@@ -1490,32 +1490,46 @@ func stripCodeFences(s string) string {
 
 // Update edits a booking of userID's. On a trip, its plan items take its new
 // times and the trip's dates follow, with the edit or not at all.
-func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, params dbgen.UpdateBookingParams) (*dbgen.Booking, error) {
-	params.ID = bookingID
-	params.UserID = userID
+func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit Edit) (*dbgen.Booking, error) {
+	edit.ID = bookingID
+	edit.UserID = userID
 	existing, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
 	if err != nil {
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
-	if title, ok := params.Title.(string); ok && len(cancelledFlights(existing)) > 0 {
-		// The caller read the title with the mark on it.
-		params.Title = withoutMark(title)
-	}
 	if !existing.TripID.Valid {
-		booking, err := s.queries.UpdateBooking(ctx, params)
+		if err := edit.of(dbgen.Trip{}, existing); err != nil {
+			return nil, fmt.Errorf("update booking: %w", err)
+		}
+		booking, err := s.queries.UpdateBooking(ctx, edit.UpdateBookingParams)
 		if err != nil {
 			return nil, fmt.Errorf("update booking: %w", err)
 		}
 		return &booking, nil
 	}
 	var booking dbgen.Booking
-	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID, byPerson: true}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		// A mail may have changed it since.
 		var err error
-		if booking, err = q.UpdateBooking(ctx, params); err != nil {
+		if existing, err = q.LockBooking(ctx, dbgen.LockBookingParams{ID: bookingID, UserID: userID}); err != nil {
 			return err
 		}
-		had := planBefore{parts: planParts(tr, existing)}
+		if err := edit.of(tr, existing); err != nil {
+			return err
+		}
+		if edit.ApartKey, err = keyUnderCode(ctx, q, existing, edit); err != nil {
+			return err
+		}
+		if booking, err = q.UpdateBooking(ctx, edit.UpdateBookingParams); err != nil {
+			return err
+		}
+		had := planBefore{parts: planParts(tr, existing), of: &existing}
+		// A name for flights there and back says less of the first than its own.
+		renames := len(LaterJourneys(existing)) == 0
 		for _, it := range planItems(tr, existing) {
+			if renames {
+				had.titles = append(had.titles, it.title)
+			}
 			had.marks = append(had.marks, it.mark)
 		}
 		return syncPlanItems(ctx, q, tr, userID, bookingID, had)
@@ -1524,6 +1538,21 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, param
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
 	return &booking, nil
+}
+
+// keyUnderCode is the apart_key b is to have where a person gives it a code that
+// another of their bookings on the trip has.
+func keyUnderCode(ctx context.Context, q *dbgen.Queries, b dbgen.Booking, edit Edit) (pgtype.Text, error) {
+	code, _ := edit.ConfirmationCode.(string)
+	if code == "" || code == b.ConfirmationCode.String {
+		return pgtype.Text{}, nil
+	}
+	others, err := q.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: b.TripID, UserID: b.UserID})
+	if err != nil {
+		return pgtype.Text{}, fmt.Errorf("list bookings: %w", err)
+	}
+	others = slices.DeleteFunc(others, func(o dbgen.Booking) bool { return o.ID == b.ID || o.ConfirmationCode.String != code })
+	return pgtype.Text{String: freeKey(b.ApartKey, others), Valid: true}, nil
 }
 
 type CostSummary struct {

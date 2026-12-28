@@ -168,7 +168,7 @@ func (h *BookingHandler) UpdateBooking(ctx context.Context, req *connect.Request
 		bookingType = bookingTypeToString(req.Msg.Type)
 	}
 
-	params := dbgen.UpdateBookingParams{
+	params := booking.Edit{LocalStart: req.Msg.LocalStart, LocalEnd: req.Msg.LocalEnd, UpdateBookingParams: dbgen.UpdateBookingParams{
 		Title:             req.Msg.Title,
 		Type:              bookingType,
 		ConfirmationCode:  req.Msg.ConfirmationCode,
@@ -178,7 +178,8 @@ func (h *BookingHandler) UpdateBooking(ctx context.Context, req *connect.Request
 		ArrivalLocation:   req.Msg.ArrivalLocation,
 		Currency:          req.Msg.Currency,
 		Timezone:          req.Msg.Timezone,
-	}
+		Cleared:           req.Msg.Clear,
+	}}
 
 	if req.Msg.StartTime != nil {
 		params.StartTime = pgtype.Timestamptz{Time: req.Msg.StartTime.AsTime(), Valid: true}
@@ -197,6 +198,11 @@ func (h *BookingHandler) UpdateBooking(ctx context.Context, req *connect.Request
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, connect.NewError(connect.CodeNotFound, fmt.Errorf("booking not found"))
+		}
+		for _, refused := range []error{booking.ErrTimesNotEditable, booking.ErrUnreadableTime, booking.ErrEndsBeforeStart} {
+			if errors.Is(err, refused) {
+				return nil, connect.NewError(connect.CodeInvalidArgument, refused)
+			}
 		}
 		return nil, internalError(ctx, "booking update", err)
 	}
@@ -435,7 +441,11 @@ func bookingToProto(b *dbgen.Booking) *toquiv1.Booking {
 		Type:      bookingTypeMap[b.Type],
 		Source:    bookingSourceMap[b.Source],
 		CreatedAt: timestamppb.New(b.CreatedAt),
+
+		TimesEditable: booking.TimesEditable(*b),
+		ClosedToMails: b.EditedByPerson,
 	}
+	proto.LocalStart, proto.LocalEnd = booking.LocalTimes(*b)
 
 	if b.TripID.Valid {
 		tripUUID := uuid.UUID(b.TripID.Bytes)

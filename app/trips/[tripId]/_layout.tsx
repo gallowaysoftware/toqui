@@ -30,6 +30,10 @@ export default function TripDetailLayout() {
       />
       <Stack.Screen name="chat" options={{ title: "Chat" }} />
       <Stack.Screen name="bookings" options={{ title: t("bookings.title") }} />
+      <Stack.Screen
+        name="booking/[bookingId]"
+        options={{ title: t("bookings.detailTitle") }}
+      />
       <Stack.Screen name="members" options={{ title: t("collaborators.title") }} />
       <Stack.Screen name="settings" options={{ title: t("tripSettings.title") }} />
     </Stack>

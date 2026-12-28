@@ -53,12 +53,14 @@ const state = {
   readingSession: false,
 };
 const refetch = vi.fn();
+const router = { push: vi.fn() };
 const remove = { mutate: vi.fn(), isPending: false };
 const mockConfirm = vi.fn();
 const mockForm = vi.fn();
 
 vi.mock("expo-router", () => ({
   useLocalSearchParams: () => state.params,
+  useRouter: () => router,
 }));
 vi.mock("lucide-react-native", () => {
   const Icon = () => null;
@@ -70,6 +72,11 @@ vi.mock("lucide-react-native", () => {
       "Hotel",
       "MoreHorizontal",
       "Plane",
+      "Bus",
+      "CarTaxiFront",
+      "House",
+      "Ship",
+      "ChevronRight",
       "RefreshCw",
       "Ticket",
       "Train",
@@ -146,6 +153,15 @@ beforeEach(() => {
 });
 
 describe("BookingsScreen", () => {
+  it("opens a booking, and its bin does not", () => {
+    state.bookings = [hotel];
+    render(createElement(BookingsScreen));
+    fireEvent.click(screen.getByTestId("booking-delete-b-1"));
+    expect(router.push).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("link", { name: /Hyatt Regency/ }));
+    expect(router.push).toHaveBeenCalledWith("/trips/trip-1/booking/b-1");
+  });
+
   it("offers the form and says there is nothing yet on a trip with no bookings", () => {
     render(createElement(BookingsScreen));
     expect(mockForm).toHaveBeenLastCalledWith({
@@ -213,7 +229,7 @@ describe("BookingsScreen", () => {
       fireEvent.click(button);
     });
     expect(mockConfirm.mock.calls[0]![0].message).toBe(
-      'Delete "Hyatt Regency"? Anything it put on your plan stays there. This cannot be undone.',
+      'Delete "Hyatt Regency"? It comes off your plan too. This cannot be undone.',
     );
     expect(remove.mutate).not.toHaveBeenCalled();
 
@@ -356,11 +372,11 @@ describe("BookingsScreen", () => {
       state.bundle = { bookings: [savedHotel] };
       render(createElement(BookingsScreen));
       expect(screen.getByTestId("bookings-offline-notice")).toHaveTextContent(
-        "You're offline. Adding and deleting bookings need a connection.",
+        "You're offline. Adding, changing and deleting bookings need a connection.",
       );
       expect(titles()).toEqual(["Hyatt RegencyHotel40023B"]);
       expect(
-        screen.getByText("As last saved on this device, without their days."),
+        screen.getByText("As last saved on this device."),
       ).toBeInTheDocument();
       expect(mockForm.mock.lastCall![0].disabled).toBe(true);
       expect(screen.getByTestId("booking-delete-b-1")).toBeDisabled();
@@ -382,7 +398,7 @@ describe("BookingsScreen", () => {
       expect(screen.queryByText("40023B")).toBeNull();
       expect(screen.queryByText("Hyatt Regency")).toBeNull();
       expect(
-        screen.queryByText("As last saved on this device, without their days."),
+        screen.queryByText("As last saved on this device."),
       ).toBeNull();
     });
 
@@ -406,7 +422,7 @@ describe("BookingsScreen", () => {
       render(createElement(BookingsScreen));
       expect(titles()).toEqual(["Air CanadaFlight"]);
       expect(
-        screen.queryByText("As last saved on this device, without their days."),
+        screen.queryByText("As last saved on this device."),
       ).toBeNull();
     });
 

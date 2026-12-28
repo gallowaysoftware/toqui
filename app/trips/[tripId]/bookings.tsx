@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
-import { useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { RefreshCw, Trash2 } from "lucide-react-native";
 import { AddBookingForm } from "@/components/bookings/AddBookingForm";
@@ -25,6 +25,7 @@ export default function BookingsScreen() {
     add?: string;
   }>();
   const { t } = useTranslation();
+  const router = useRouter();
   const { colors } = useTheme();
   const {
     bookings: fromServer,
@@ -36,7 +37,11 @@ export default function BookingsScreen() {
   const [removeFailed, setRemoveFailed] = useState<string | null>(null);
   // A second press while the phone's confirmation is still up would stack another.
   const asking = useRef(false);
-  const { isOffline, saved: savedTrip, isLoadingCache } = useOfflineTrip(tripId);
+  const {
+    isOffline,
+    saved: savedTrip,
+    isLoadingCache,
+  } = useOfflineTrip(tripId);
   const { accessToken, isLoading: readingSession } = useAuth();
   const signedOut = !readingSession && !accessToken;
 
@@ -160,6 +165,9 @@ export default function BookingsScreen() {
           {bookings && bookings.length > 0 ? (
             <BookingList
               bookings={bookings}
+              onOpen={(booking) =>
+                router.push(`/trips/${tripId}/booking/${booking.id}` as never)
+              }
               action={(booking) =>
                 booking.addedByOther ? null : (
                   <IconButton

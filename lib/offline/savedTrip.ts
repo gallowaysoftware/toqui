@@ -68,6 +68,7 @@ function savedItem(item: Row) {
     localEndTime: text(item.local_end_time) || undefined,
     estimatedCostCents: cents(item.estimated_cost_cents),
     costCurrency: text(item.cost_currency),
+    bookingId: text(item.booking_id),
   };
 }
 

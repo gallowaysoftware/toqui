@@ -42,7 +42,7 @@ const backFrom = (name: string) => {
 };
 
 describe("the trip's screens' way back", () => {
-  it.each(["chat", "bookings", "members", "settings"])(
+  it.each(["chat", "bookings", "booking/[bookingId]", "members", "settings"])(
     "is the trip page from %s",
     (name) => {
       expect(backFrom(name)).toBe("/trips/t1");

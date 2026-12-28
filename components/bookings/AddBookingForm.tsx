@@ -16,7 +16,7 @@ const MAX_TEXT = 50000;
 type Outcome =
   | {
       kind: "read";
-      bookings: { said: "added" | "updated" | "kept"; title: string }[];
+      bookings: { said: keyof typeof SAID; title: string }[];
       conflicts: string[];
     }
   | { kind: "error"; message: string };
@@ -25,6 +25,7 @@ const SAID = {
   added: "bookings.added",
   updated: "bookings.updated",
   kept: "bookings.alreadyThere",
+  closed: "bookings.closedAlready",
 } as const;
 
 type Props = {
@@ -69,9 +70,11 @@ export function AddBookingForm({ tripId, autoFocus, disabled }: Props) {
         bookings: result.ingested.map((one) => ({
           said: one.wasUpdated
             ? "updated"
-            : one.matchedExisting
-              ? "kept"
-              : "added",
+            : !one.matchedExisting
+              ? "added"
+              : one.booking?.closedToMails
+                ? "closed"
+                : "kept",
           title:
             one.booking?.title ||
             one.booking?.provider ||

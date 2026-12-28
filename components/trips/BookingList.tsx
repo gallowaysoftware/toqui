@@ -2,23 +2,16 @@ import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { Booking } from "@gen/toqui/v1/booking_pb";
+import type { ShownBooking } from "@/lib/bookingFacts";
+import { splitLocal } from "@/lib/bookingFacts";
 import { bookingKind } from "@/components/bookings/bookingKind";
+import { MaybeLink } from "@/components/ui/MaybeLink";
 import { Text } from "@/components/ui/Text";
 import { fonts, radius, space } from "@/lib/design";
 import { useTheme } from "@/lib/theme";
 import { formatTripDay } from "@/lib/tripDates";
 
-export type ListedBooking = Pick<
-  Booking,
-  | "id"
-  | "type"
-  | "title"
-  | "provider"
-  | "confirmationCode"
-  | "startTime"
-  | "timezone"
-> &
-  Partial<Pick<Booking, "bookingDetails" | "addedByOther">>;
+export type ListedBooking = ShownBooking;
 
 /** The date of a flight's first leg, which is all there is of when it leaves if its mail gave no time. */
 function legDate(booking: Partial<Pick<Booking, "bookingDetails">>) {
@@ -30,6 +23,10 @@ function legDate(booking: Partial<Pick<Booking, "bookingDetails">>) {
 
 function startSeconds(booking: ListedBooking): number {
   if (booking.startTime) return Number(booking.startTime.seconds);
+  // A saved copy has the clock of the place alone: right to within a day's zones.
+  const { date, time } = splitLocal(booking.localStart);
+  const local = Date.parse(`${date}T${time || "00:00"}Z`);
+  if (!Number.isNaN(local)) return local / 1000;
   // Noon UTC is within the date nearly everywhere, so the day before sorts before it.
   const noon = Date.parse(`${legDate(booking)}T12:00Z`);
   return Number.isNaN(noon) ? Number.POSITIVE_INFINITY : noon / 1000;
@@ -38,9 +35,11 @@ function startSeconds(booking: ListedBooking): number {
 /** The calendar day a booking starts on, where it happens; the viewer's own day when its zone is unusable. */
 export function bookingDay(
   booking: Pick<Booking, "startTime" | "timezone"> &
-    Partial<Pick<Booking, "bookingDetails">>,
+    Partial<Pick<Booking, "bookingDetails" | "localStart">>,
   locale: string | undefined,
 ): string | null {
+  const { date: there } = splitLocal(booking.localStart);
+  if (there) return formatTripDay(there, locale, { weekday: true }) || null;
   if (!booking.startTime) {
     const date = legDate(booking);
     return date && (formatTripDay(date, locale, { weekday: true }) || null);
@@ -67,16 +66,19 @@ export function bookingDay(
 
 /**
  * Bookings in the order they happen, undated ones last. `limit` shows only the
- * first few; `action` puts a control at the end of each row.
+ * first few; `action` puts a control at the end of each row, and `onOpen` makes
+ * the rest of it a link.
  */
 export function BookingList({
   bookings,
   limit,
   action,
+  onOpen,
 }: {
   bookings: ListedBooking[];
   limit?: number;
   action?: (booking: ListedBooking) => ReactNode;
+  onOpen?: (booking: ListedBooking) => void;
 }) {
   const { t, i18n } = useTranslation();
   const { colors } = useTheme();
@@ -99,45 +101,52 @@ export function BookingList({
             ]}
             testID="booking-row"
           >
-            <Icon color={colors.teal} size={18} />
-            <View style={styles.text}>
-              <Text
-                style={[styles.title, { color: colors.textPrimary }]}
-                numberOfLines={2}
-              >
-                {booking.title || booking.provider || t("bookings.untitled")}
-              </Text>
-              <Text style={[styles.detail, { color: colors.textSecondary }]}>
-                {[
-                  t(labelKey),
-                  day,
-                  booking.addedByOther && t("bookings.addedByOther"),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </Text>
-              {/* Beside a row's control the code would squeeze the title on a phone, so it goes under it. */}
-              {code && action ? (
+            <MaybeLink
+              onOpen={onOpen && (() => onOpen(booking))}
+              style={styles.open}
+              testID={`booking-open-${booking.id}`}
+            >
+              <Icon color={colors.teal} size={18} />
+              <View style={styles.text}>
                 <Text
-                  style={[styles.code, { color: colors.textSecondary }]}
+                  style={[styles.title, { color: colors.textPrimary }]}
+                  numberOfLines={2}
+                >
+                  {booking.title || booking.provider || t("bookings.untitled")}
+                </Text>
+                <Text style={[styles.detail, { color: colors.textSecondary }]}>
+                  {[
+                    t(labelKey),
+                    day,
+                    splitLocal(booking.localStart).time,
+                    booking.addedByOther && t("bookings.addedByOther"),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+                {/* Beside a row's control the code would squeeze the title on a phone, so it goes under it. */}
+                {code && action ? (
+                  <Text
+                    style={[styles.code, { color: colors.textSecondary }]}
+                    selectable
+                  >
+                    {code}
+                  </Text>
+                ) : null}
+              </View>
+              {code && !action ? (
+                <Text
+                  style={[
+                    styles.code,
+                    styles.codeAside,
+                    { color: colors.textSecondary },
+                  ]}
                   selectable
                 >
                   {code}
                 </Text>
               ) : null}
-            </View>
-            {code && !action ? (
-              <Text
-                style={[
-                  styles.code,
-                  styles.codeAside,
-                  { color: colors.textSecondary },
-                ]}
-                selectable
-              >
-                {code}
-              </Text>
-            ) : null}
+            </MaybeLink>
             {action?.(booking)}
           </View>
         );
@@ -155,6 +164,13 @@ const styles = StyleSheet.create({
     padding: space.md,
     borderWidth: 1,
     borderRadius: radius.row,
+  },
+  open: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: space.md,
   },
   text: { flex: 1, minWidth: 0, gap: 2 },
   title: { fontFamily: fonts.bodySemibold, fontSize: 15, lineHeight: 20 },

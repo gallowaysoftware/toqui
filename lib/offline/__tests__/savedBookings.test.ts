@@ -44,6 +44,10 @@ describe("savedBookings", () => {
         confirmationCode: "40023B",
         startTime: undefined,
         timezone: "",
+        localStart: "",
+        localEnd: "",
+        address: "",
+        bookingDetails: { case: undefined },
         addedByOther: false,
       },
       {
@@ -54,6 +58,10 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        localStart: "",
+        localEnd: "",
+        address: "",
+        bookingDetails: { case: undefined },
         addedByOther: true,
       },
       {
@@ -64,6 +72,10 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        localStart: "",
+        localEnd: "",
+        address: "",
+        bookingDetails: { case: undefined },
         addedByOther: false,
       },
     ]);
@@ -83,8 +95,39 @@ describe("savedBookings", () => {
         confirmationCode: "",
         startTime: undefined,
         timezone: "",
+        localStart: "",
+        localEnd: "",
+        address: "",
+        bookingDetails: { case: undefined },
         addedByOther: false,
       },
     ]);
+  });
+
+  it("keeps what of the details it can read, and passes over what it cannot", () => {
+    const [flight, broken] = savedBookings({
+      bookings: [
+        {
+          id: "f",
+          type: "flight",
+          local_start: "2026-06-03T17:30",
+          details_json: JSON.stringify({
+            seat: "12A",
+            passengers: [{ name: "Eleni" }],
+            legs: [{ flight_number: "A3 354", departure_airport: "ATH" }],
+            made_up: 1,
+          }),
+        },
+        { id: "x", type: "train", details_json: "{" },
+      ],
+    })!;
+    expect(flight).toMatchObject({
+      localStart: "2026-06-03T17:30",
+      bookingDetails: {
+        case: "flightDetails",
+        value: { seat: "12A", passengers: [], legs: [{ flightNumber: "A3 354", departureAirport: "ATH" }] },
+      },
+    });
+    expect(broken!.bookingDetails).toEqual({ case: undefined });
   });
 });
