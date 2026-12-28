@@ -57,6 +57,7 @@ var boundary = regexp.MustCompile(`(?i)boundary="?([^";\s]+)`)
 func (r *mimeReader) read(h header, body io.Reader, depth int) content {
 	r.parts++
 	if r.parts > maxParts || depth > maxDepth {
+		slog.Warn("email: more parts than are read", "part", r.parts, "depth", depth)
 		return content{}
 	}
 	kind, params, err := mime.ParseMediaType(h.Get("Content-Type"))
@@ -96,6 +97,7 @@ func (r *mimeReader) read(h header, body io.Reader, depth int) content {
 		}
 		return c
 	}
+	r.parts--
 	return content{}
 }
 
@@ -105,7 +107,7 @@ func (r *mimeReader) multipart(kind string, body io.Reader, between string, dept
 	}
 	var parts []content
 	var attached []string
-	for mr := multipart.NewReader(body, between); r.parts < maxParts; {
+	for mr := multipart.NewReader(body, between); r.parts <= maxParts; {
 		part, err := mr.NextPart()
 		if err != nil {
 			break

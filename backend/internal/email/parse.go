@@ -58,7 +58,7 @@ const (
 	maxDepth = 12
 
 	// maxParts is how many parts of a mail are read, those within others counted
-	// too, as each is compared with the ones beside it.
+	// too, but not pictures and the like. Each is compared with the ones beside it.
 	maxParts = 100
 
 	// maxPDFs is how many attached PDFs are read, and maxPDFText how much of
@@ -80,8 +80,8 @@ func Parse(raw string) ParsedEmail {
 	}
 	r := &mimeReader{pdfs: map[string]bool{}, events: map[string]bool{}}
 	c := r.read(msg.Header, msg.Body, 0)
-	if len(c.attached) > 0 {
-		c.text = cut(c.text, maxBodyBytes/2)
+	if attached := len(strings.Join(c.attached, "")); attached > 0 {
+		c.text = cut(c.text, max(maxBodyBytes/2, maxBodyBytes*4/5-attached))
 	}
 	body := cut(c.all(), maxBodyBytes*9/10)
 	if !namesHour(body) {

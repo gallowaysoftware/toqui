@@ -49,6 +49,7 @@ func TestNamesHour(t *testing.T) {
 		"on 14.03.2027":           false,
 		"Tel. +39 06.12.34":       false,
 		"Date: Mon, 1 Mar, 09:15": false,
+		"On Fri, 14 Mar 2027 at 10:05 AM Sam wrote:": false,
 	} {
 		if got := namesHour(text); got != want {
 			t.Errorf("%s: %v", text, got)
@@ -61,5 +62,14 @@ func TestStripHTML_Height(t *testing.T) {
 		`<p style="max-height:0px;overflow:hidden">Just for you</p>`)
 	if got != "Hotel Sol\nLisbon" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestParse_PicturesAreNoParts(t *testing.T) {
+	body := Parse("From: a@example.com\nContent-Type: multipart/mixed; boundary=b\n\n" +
+		strings.Repeat("--b\nContent-Type: image/png\n\nx\n", 2*maxParts) +
+		"--b\nContent-Type: message/rfc822\n\nSubject: Your booking\n\nCode K7PL2M\n--b--\n").Body
+	if !strings.Contains(body, "K7PL2M") {
+		t.Errorf("got %q", body)
 	}
 }

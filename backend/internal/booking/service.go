@@ -1487,31 +1487,32 @@ var (
 	// settled is of a text that says of anything that it is booked, once what it
 	// says is not, or not yet, is taken out.
 	settled = regexp.MustCompile(`(?i)` + strings.Join([]string{
-		`\b(?:confirmed|accepted|approved)\b`,
-		`bestätigt|angenommen|reserviert|gebucht|bevestigd|geaccepteerd|gereserveerd|geboekt`,
-		`\b(?:réservée?s?|est à|est a|sont à) (?:pour )?(?:vous|votre nom)|\breservad[oa]s? (?:para|a su)|\briservat[oaie] (?:per|a suo)`,
-		`\b(?:confirmée?s?|acceptée?s?)(?:\PL|$)`,
-		`\b(?:confirmad[oa]s?|aceptad[oa]s?|aceit[oa]s?)\b`,
-		`\b(?:confermat[oaie]|accettat[oaie])\b`,
-		`予約(?:が|は)?確定|予約完了|预订成功|已确认`,
+		`\b(?:confirmed|accepted|approved|booked|reserved)\b`,
+		`bestätigt|angenommen|akzeptiert|genehmigt|reserviert|gebucht`,
+		`bevestigd|geaccepteerd|goedgekeurd|gereserveerd|geboekt`,
+		`\b(?:confirm|accept|approuv|valid|réserv)ée?s?(?:\PL|$)|\best [àa] vous`,
+		`\b(?:confirmad|aceptad|aprobad|reservad|aceit|aprovad)[oa]s?\b|\bse ha (?:confirm|acept|aprob|reserv)ado`,
+		`\b(?:confermat|accettat|approvat|prenotat|riservat)[oaie]\b`,
+		`予約(?:が|は)?確定|予約完了|承認され|预订成功|已确认`,
 	}, "|"))
 	denials = regexp.MustCompile(`(?i)` + denied + `|` + strings.Join([]string{
-		`\b(?:once|until|when|if|after|before|unless|awaiting)\b[^.;:!?\n]{0,40}\b(?:confirmed|accepted|approved)\b`,
-		`\b(?:be|being|get|instantly)(?: \pL+)? (?:confirmed|accepted|approved)\b`,
-		`\b(?:sobald|wenn|falls|bis|erst)\b[^.;:!?\n]{0,60}(?:bestätigt|angenommen|reserviert|gebucht)`,
-		`\b(?:une fois|dès|lorsque|quand|si|sera)\b[^.;:!?\n]{0,60}(?:confirm|accept)ée?s?`,
-		`\b(?:una vez|cuando|quando|hasta|até|si|se|será|sarà|assim que|appena)\b[^.;:!?\n]{0,60}(?:confirmad|aceptad|aceit|confermat|accettat)[oaie]s?`,
+		`\brights reserved|\bfully booked`,
+		`\b(?:once|until|when|if|after|before|unless|awaiting)\s+(?:(?:it|this|that|they|we|(?:your|the|our) \pL+)\s+)?(?:(?:is|are|has|have|been|gets?)\s+){0,2}(?:confirmed|accepted|approved|booked|reserved)\b`,
+		`\b(?:be|being|get|instantly)(?: \pL+)? (?:confirmed|accepted|approved|booked|reserved)\b`,
+		`\b(?:sobald|wenn|falls|bis|erst)\s+(?:(?:sie|es|diese|(?:ihre|die|der) \pL+)\s+)?(?:bestätigt|angenommen|akzeptiert|reserviert|gebucht)`,
+		`\b(?:une fois|dès que|lorsque|quand|si|sera)\s+(?:(?:elle|il|votre \pL+|la \pL+)\s+)?(?:(?:est|sera|a été)\s+)?(?:confirm|accept|valid|réserv)ée?s?`,
+		`\b(?:una vez|cuando|quando|hasta que|até que|si|será|sarà|assim que|appena)\s+(?:(?:su|la|il|a|sua) \pL+\s+)?(?:(?:esté|está|sea|sia|è|for|estiver)\s+)?(?:confirmad|aceptad|reservad|aceit|confermat|accettat|prenotat)[oaie]s?`,
 	}, "|"))
 )
 
 // denied is what says in so many words that something is not booked.
-const denied = `(?:\bnot|n't|\bnothing)\b[^.;:,\n]{0,20}\b(?:booked|reserved|confirmed|accepted|completed?|finished|finali[sz]ed)\b` +
+const denied = `(?:\bnot|n't|\bnothing)\b[^.;:,|\n]{0,20}\b(?:booked|reserved|confirmed|accepted|completed?|finished|finali[sz]ed)\b` +
 	`|\bnot (?:yet )?an? (?:confirmed )?(?:book|reserv|confirm)|\bcould not (?:book|reserve)` +
-	`|noch nicht[^.;:!?\n]{0,40}|nicht (?:abgeschlossen|bestätigt|gebucht|reserviert)` +
-	`|pas encore[^.;:!?\n]{0,40}|pas (?:finalis|termin|confirm)\pL*` +
-	`|(?:aún|todavía) no[^.;:!?\n]{0,40}|no (?:has|está) (?:termin|complet|finaliz|confirm)\pL*` +
-	`|non (?:è |hai )?(?:ancora|complet|termin|confermat)[^.;:!?\n]{0,40}` +
-	`|ainda não[^.;:!?\n]{0,40}|nog niet[^.;:!?\n]{0,40}` +
+	`|noch nicht[^.;:,!?|\n]{0,40}|nicht (?:abgeschlossen|bestätigt|gebucht|reserviert)` +
+	`|pas encore[^.;:,!?|\n]{0,40}|pas (?:finalis|termin|confirm)\pL*` +
+	`|(?:aún|todavía) no[^.;:,!?|\n]{0,40}|no (?:has|está) (?:termin|complet|finaliz|confirm)\pL*` +
+	`|non (?:è |hai )?(?:ancora|complet|termin|confermat)[^.;:,!?|\n]{0,40}` +
+	`|ainda não[^.;:,!?|\n]{0,40}|nog niet[^.;:,!?|\n]{0,40}` +
 	`|確定していません|未確定|尚未确认`
 
 var numberOfAnOffer = regexp.MustCompile(`(?i)\b(?:quot|request|enquir|inquir|propos|offer|devis|demande|angebot|anfrage|presupuesto|solicitud|preventiv|richiesta)`)

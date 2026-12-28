@@ -12,7 +12,7 @@ var (
 	// With a dot an hour looks like a price or a date, and is one only by a word.
 	hour = regexp.MustCompile(`(?i)\b(?:[01]?\d|2[0-3])(?:\s?[:：]\s?|h)[0-5]\d\b|\b\d{1,2}(?:\.[0-5]\d)?\s?(?:[ap]\.?m\b|uhr\b)` +
 		`|(?:\b(?:at|um|ore|alle|kl|klo|om)\.?\s|às\s|à\s)(?:[01]?\d|2[0-3])\.[0-5]\d(?:[^.\d]|$)`)
-	sent = regexp.MustCompile(`(?im)^[>*\s]*(?:date|sent|datum|gesendet|envoyé|fecha|enviado|data|inviato|verzonden|日期|日時|送信日時)\s*:.*$`)
+	sent = regexp.MustCompile(`(?im)^[>*\s]*(?:date|sent|datum|gesendet|envoyé|fecha|enviado|data|inviato|verzonden|日期|日時|送信日時)\s*:.*$|^[>*\s]*(?:on|am|le|el|il|op)\s.*(?:wrote|schrieb.*|écrit|escribió|scritto|schreef.*)\s*:\s*$`)
 )
 
 // namesHour reports whether a mail says what time anything is, but for when it
