@@ -616,7 +616,8 @@ func TestBundleResponseMatchesAppFixture(t *testing.T) {
 			{
 				ID:        uuid.MustParse("00000000-0000-4000-8000-000000000012"),
 				DayNumber: pgtype.Int4{Int32: 3, Valid: true},
-				Title:     pgtype.Text{String: "Ferry to Santorini", Valid: true},
+				Title:     pgtype.Text{String: "Flight to Santorini", Valid: true},
+				BookingID: pgtype.UUID{Bytes: uuid.MustParse("00000000-0000-4000-8000-000000000021"), Valid: true},
 			},
 			{
 				ID:             uuid.MustParse("00000000-0000-4000-8000-000000000013"),
@@ -639,7 +640,8 @@ func TestBundleResponseMatchesAppFixture(t *testing.T) {
 				StartTime:        pgtype.Timestamptz{Time: time.Date(2026, 6, 3, 14, 30, 0, 0, time.UTC), Valid: true},
 				EndTime:          pgtype.Timestamptz{Time: time.Date(2026, 6, 3, 15, 20, 0, 0, time.UTC), Valid: true},
 				Address:          pgtype.Text{String: "Athens International Airport", Valid: true},
-				DetailsJson:      []byte(`{"flight_number":"A3 354"}`),
+				Timezone:         pgtype.Text{String: "Europe/Athens", Valid: true},
+				DetailsJson:      []byte(`{"flight_number":"A3 354","arrival_timezone":"Europe/Athens","passengers":[{"name":"Eleni"}],"seat":"12A"}`),
 			},
 			{
 				ID:    uuid.MustParse("00000000-0000-4000-8000-000000000022"),

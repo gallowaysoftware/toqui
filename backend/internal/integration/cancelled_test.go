@@ -186,7 +186,7 @@ func TestIngestBooking_WhatIsNoLongerCancelledLosesItsMark(t *testing.T) {
 			if err := env.Pool.QueryRow(context.Background(), "SELECT id FROM bookings WHERE trip_id = $1", tripID).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := svc.Update(context.Background(), user, id, dbgen.UpdateBookingParams{Title: title}); err != nil {
+			if _, err := svc.Update(context.Background(), user, id, booking.Edit{UpdateBookingParams: dbgen.UpdateBookingParams{Title: title}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -269,7 +269,7 @@ func TestIngestBooking_ACancellationReachesAnEditedBooking(t *testing.T) {
 	for name, tc := range map[string]struct{ first, cancel, want string }{
 		"a flight": {flightMail("PNR1", "Trip", readLegs(thereAndBack), true), cancellation(thereAndBack, `["all"]`),
 			"Cancelled: Mine / Cancelled: " + wayHome + "; Cancelled: " + wayOut},
-		"a hotel": {room, strings.Replace(stay("H1", "Cancelled: Noma", "2027-03-13", "2027-03-15"), "{", `{"mail_kind":"cancellation",`, 1), "Cancelled: Mine / Cancelled: Noma"},
+		"a hotel": {room, strings.Replace(stay("H1", "Cancelled: Noma", "2027-03-13", "2027-03-15"), "{", `{"mail_kind":"cancellation",`, 1), "Cancelled: Mine / Cancelled: Mine"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tripID := newTrip(t, env, user)
@@ -278,7 +278,7 @@ func TestIngestBooking_ACancellationReachesAnEditedBooking(t *testing.T) {
 			if err := env.Pool.QueryRow(context.Background(), "SELECT id FROM bookings WHERE trip_id = $1", tripID).Scan(&id); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := booking.NewService(env.Pool, nil).Update(context.Background(), user, id, dbgen.UpdateBookingParams{Title: "Mine"}); err != nil {
+			if _, err := booking.NewService(env.Pool, nil).Update(context.Background(), user, id, booking.Edit{UpdateBookingParams: dbgen.UpdateBookingParams{Title: "Mine"}}); err != nil {
 				t.Fatal(err)
 			}
 			pasteBooking(t, env, user, tripID, tc.cancel)

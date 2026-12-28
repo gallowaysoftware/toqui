@@ -65,7 +65,8 @@ app/                          Expo Router pages (file-based routing)
       _layout.tsx             Trip detail stack navigator
       index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px; Share for the owner
       chat.tsx                AI chat for trip planning
-      bookings.tsx            A trip's bookings: add one by pasting its confirmation, delete one
+      bookings.tsx            A trip's bookings: add one by pasting its confirmation, open or delete one
+      booking/[bookingId].tsx One booking: its times, code, address and details, its email; correct or delete it
       members.tsx             People on the trip: the list (owner and editors only), and for the owner inviting and removing
       settings.tsx            Trip settings: details, the public link and deletion for the owner, a link to the people; read-only for others
   auth/
@@ -88,6 +89,7 @@ components/                   Shared UI components
     SessionReturn.tsx         Takes a signed-out person from a page that needs a sign-in to `/`, and back afterwards
     OIDCSignInButton.tsx      "Sign in with {provider}" SSO button (mounted only when OIDC enabled)
   bookings/
+    BookingEditForm.tsx       Corrects a booking; sends only what was changed, as later mails leave that alone
     bookingKind.ts            The name and icon for a kind of booking
     AddBookingForm.tsx        Paste a confirmation for the server to read; says what was added, merged, left as it was or clashes
   chat/
@@ -122,7 +124,7 @@ components/                   Shared UI components
     SideRail.tsx              Navigation rail shown in place of the bottom tabs on wide screens
   trips/
     AskCard.tsx               Trip page, beside the plan: questions worth asking next and the way into the chat
-    BookingList.tsx           A trip's bookings in the order they happen: kind, day and confirmation code; optional control per row
+    BookingList.tsx           A trip's bookings in the order they happen: kind, day, time and confirmation code; a row can open its booking and have a control
     DayTimeline.tsx           Trip page and shared page: the plan day by day, with one slot per run of open days
     NextTripCard.tsx          Trips home: the trip under way or next up, with route, bookings and open days
     RouteCard.tsx             Trip page: the stops in a row, with nights at each and the flight between
@@ -141,10 +143,12 @@ components/                   Shared UI components
     Field.tsx                 A labelled text input; the label is the input's accessible name
     IconButton.tsx            A 44px icon-only button; its label is what a screen reader says
     Eyebrow.tsx               Small mono capitals above a title
+    MaybeLink.tsx             A row that opens something, or a plain one without `onOpen`
     Notice.tsx                The outcome of an action (success, error, warning); its message is a live region
     Pill.tsx                  Status label
     SectionTabs.tsx           Tabs that swap what one part of a screen shows
     Text.tsx                  Text and TextInput that resolve a font weight to the right font file
+  TimeField.tsx               A time of day: the browser's own control on the web, typed on a phone
   weather/
     WeatherCard.tsx           Current weather for trip destination (Open-Meteo)
 lib/                          Shared utilities
@@ -155,6 +159,8 @@ lib/                          Shared utilities
   design.ts                   Font families, spacing, radii, the wide-screen breakpoint, content width and reading width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
+  bookingFacts.ts             What a booking's page says of it: its times' names, its flights, its details by kind
+  money.ts                    Prices as stored (whole yen, cents of the rest), shown and read back as typed
   itineraryTime.ts            itemClock() and formatItemTime() — when an item is: a planned one's clock times as given, a booked one's start on the clock of its place
   tripDays.ts                 tripDays() and dayBlocks() — every day of a trip, planned or not, and runs of open days
   sharedTrip.ts               The public answer for a shared trip, fetched and turned into the trip page's shapes
@@ -192,7 +198,7 @@ lib/                          Shared utilities
     useOfflineSync.ts         Fetches a trip's bundle while online and saves it with who saved it, in one write
     useOfflineTrip.ts         A trip's saved copy for the person signed in (none if someone else saved it), and whether the device is offline
     savedTrip.ts              readSavedTrip(): the one reader of a saved copy. Turns the server's bundle (snake_case) into the app's trip, plan, bookings and messages, and reads another person's copy as none
-    savedBookings.ts          The bookings part of that reader (kind as a word, no time zones)
+    savedBookings.ts          The bookings part of that reader (kind as a word, details as JSON, no price)
   export/
     pdf-export.ts             HTML itinerary → PDF (expo-print native, window.print web)
     calendar-export.ts        Downloads the server's ICS export, and whether a plan has anything dated to export
@@ -362,7 +368,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 |------|-----------|---------|
 | `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService. An update writes the saved trip to the cache at once: trip settings shows a date the person has not edited from it, and sends the dates only once the person has edited one (then both, as shown), since a date a save changes is the person's and the server stops setting that trip's dates from its bookings |
 | `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches. Sends the device's IANA time zone with each message (`deviceTimeZone`), which the server uses only to tell the assistant the traveler's date. Refreshes the trip, its plan and the trip list when the chat changes the trip (`update_trip`, `tripUpdated`) |
-| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text, delete. Adding and deleting also refresh the trip, the trip list and the plan: the server sets a trip's dates from its bookings and puts each on the plan |
+| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text, correct, delete. Adding, correcting and deleting also refresh the trip, the trip list and the plan: the server sets a trip's dates from its bookings and puts each on the plan |
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |

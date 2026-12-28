@@ -17,6 +17,11 @@ vi.mock("lucide-react-native", () => {
       "Hotel",
       "MoreHorizontal",
       "Plane",
+      "Bus",
+      "CarTaxiFront",
+      "House",
+      "Ship",
+      "ChevronRight",
       "Ticket",
       "Train",
       "Utensils",
@@ -52,6 +57,26 @@ const rows = () =>
   screen.getAllByTestId("booking-row").map((row) => row.textContent);
 
 describe("BookingList", () => {
+  it("goes by the clock of the place where the server gives it, with the time of day it has", () => {
+    const local = (id: string, type: BookingType, localStart: string) =>
+      booking({ id, type, title: id, localStart });
+    render(
+      createElement(BookingList, {
+        bookings: [
+          local("ferry", BookingType.FERRY, "2027-03-21T07:45"),
+          local("cabin", BookingType.VACATION_RENTAL, "2027-03-20"),
+        ],
+      }),
+    );
+    expect(rows()).toEqual([
+      "cabinVacation rental · Sat, Mar 20",
+      "ferryFerry · Sun, Mar 21 · 07:45",
+    ]);
+    expect(screen.queryByRole("link")).toBeNull();
+    // Read out as unavailable otherwise.
+    expect(document.querySelector("[aria-disabled]")).toBeNull();
+  });
+
   it("lists bookings in the order they happen, undated ones last, with kind, day and code", () => {
     render(createElement(BookingList, { bookings: [someday, hotel, flight] }));
     expect(screen.getAllByRole("listitem")).toHaveLength(3);

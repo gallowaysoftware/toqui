@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { createClient } from "@connectrpc/connect";
-import { create } from "@bufbuild/protobuf";
+import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { useTransport } from "@/lib/transport";
 import { useAuth } from "@/lib/auth";
 import {
@@ -10,9 +10,10 @@ import {
   IngestBookingRequestSchema,
   ListBookingsRequestSchema,
   GetBookingRequestSchema,
+  UpdateBookingRequestSchema,
   DeleteBookingRequestSchema,
 } from "@gen/toqui/v1/booking_pb";
-import type { BookingType } from "@gen/toqui/v1/booking_pb";
+import type { Booking, BookingType } from "@gen/toqui/v1/booking_pb";
 
 // The server sets a trip's dates from its bookings and puts each booking on
 // the plan, so a booking written or removed leaves all of these stale.
@@ -86,6 +87,30 @@ export function useIngestBooking() {
     },
     // Of several bookings some may be stored although the call failed.
     onSettled: (_result, _error, variables) => refreshTripOfBooking(queryClient, variables.tripId),
+  });
+}
+
+/** Correct a booking. A field left empty is not changed; `clear` empties one. */
+export function useUpdateBooking() {
+  const transport = useTransport();
+  const queryClient = useQueryClient();
+  const client = useMemo(() => createClient(BookingService, transport), [transport]);
+
+  return useMutation({
+    mutationFn: async ({
+      tripId: _tripId,
+      ...fields
+    }: MessageInitShape<typeof UpdateBookingRequestSchema> & { tripId: string }) => {
+      const res = await client.updateBooking(create(UpdateBookingRequestSchema, fields));
+      return res.booking;
+    },
+    onSuccess: (saved, { tripId }) => {
+      // The page reads the list, and must not show the old booking until that is fetched again.
+      queryClient.setQueryData<Booking[]>(["bookings", tripId], (listed) =>
+        saved ? listed?.map((one) => (one.id === saved.id ? saved : one)) : listed,
+      );
+      refreshTripOfBooking(queryClient, tripId);
+    },
   });
 }
 

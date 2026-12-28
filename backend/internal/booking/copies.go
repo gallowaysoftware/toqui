@@ -156,6 +156,8 @@ type bookingChange struct {
 	was     *dbgen.Booking
 	// imported is set for a booking just made from a mail.
 	imported bool
+	// byPerson is set for a person's own edit of it.
+	byPerson bool
 	// moved and replaced are planBefore's, of a mail merged into it.
 	moved    []int
 	replaced bool
@@ -209,14 +211,14 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 	}
 
 	now, there := byID[c.booking]
-	if was, had := before[c.booking]; there && had && says(was, now) {
+	if was, had := before[c.booking]; there && had && says(was, now, c.byPerson) {
 		// A person's edit, or a code given to one, may tell two apart, and so may
 		// a cancellation where no code says that they are one ticket.
-		byMail := !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || now.Type != "flight" || sameCancelled(was, now))
+		byMail := !c.byPerson && !now.EditedByPerson && codeOf(was) == codeOf(now) && (codeOf(now) != "" || now.Type != "flight" || sameCancelled(was, now))
 		if of, isCopy := copies[now.ID]; isCopy {
 			shown := byID[of.shown]
 			switch {
-			case byMail && !of.outdated && !shown.EditedByPerson && sameReservation(was, shown) &&
+			case byMail && !of.outdated && !shown.EditedByPerson && len(shown.EditedFields) == 0 && sameReservation(was, shown) &&
 				(!now.MailIssuedAt.Valid || !shown.MailIssuedAt.Valid || !now.MailIssuedAt.Time.Before(shown.MailIssuedAt.Time)):
 				for _, b := range group(shown.ID) {
 					copies[b.ID] = copyOf{now.ID, true}
@@ -292,8 +294,8 @@ func copiesOf(bookings []dbgen.Booking, before map[uuid.UUID]dbgen.Booking, c bo
 // says reports whether a booking says anything else than it did that every
 // copy has to: its code, its flights and times, and what of it is cancelled.
 // The rest is worded anew by each mail, but a person may make it another thing.
-func says(was, now dbgen.Booking) bool {
-	return (now.EditedByPerson && !sameThing(was, now)) || codeOf(was) != codeOf(now) || !sameCancelled(was, now) || !sameWhen(was, now)
+func says(was, now dbgen.Booking, byPerson bool) bool {
+	return ((byPerson || now.EditedByPerson) && !sameThing(was, now)) || codeOf(was) != codeOf(now) || !sameCancelled(was, now) || !sameWhen(was, now)
 }
 
 // settleCopies marks the copies among a trip's bookings after a change to
@@ -357,7 +359,7 @@ func settleItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, shown dbg
 		if err := q.MoveBookingItems(ctx, dbgen.MoveBookingItemsParams{FromBooking: owner.ID, ToBooking: shown.ID, TripID: tr.ID}); err != nil {
 			return fmt.Errorf("move plan items: %w", err)
 		}
-		had := planBefore{parts: planParts(tr, *owner)}
+		had := planBefore{parts: planParts(tr, *owner), of: owner}
 		for _, it := range planItems(tr, *owner) {
 			had.titles, had.marks = append(had.titles, it.title), append(had.marks, it.mark)
 		}
@@ -377,7 +379,7 @@ func settleItems(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip, shown dbg
 // oncePerReservation leaves of each reservation one booking for a reader:
 // their own, which has their mail and their seat and which they can change,
 // unless it is outdated, or else the one shown. A price only another copy
-// of it has is given to it.
+// of it has is given to it, unless the person took it off.
 func oncePerReservation(bookings []dbgen.Booking, readerID uuid.UUID) []dbgen.Booking {
 	of := func(b dbgen.Booking) uuid.UUID {
 		if b.SameAs.Valid {
@@ -398,7 +400,7 @@ func oncePerReservation(bookings []dbgen.Booking, readerID uuid.UUID) []dbgen.Bo
 		}
 	}
 	for _, b := range bookings {
-		if p := pick[of(b)]; !p.PriceCents.Valid && b.PriceCents.Valid {
+		if p := pick[of(b)]; !p.PriceCents.Valid && b.PriceCents.Valid && !slices.Contains(p.EditedFields, "price") {
 			p.PriceCents, p.Currency = b.PriceCents, b.Currency
 			pick[of(b)] = p
 		}

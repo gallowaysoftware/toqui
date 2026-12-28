@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-pdf/fpdf"
 )
@@ -143,5 +144,26 @@ func TestLegible(t *testing.T) {
 		if got := legible(text); got != want {
 			t.Errorf("%q: got %v, want %v", text, got, want)
 		}
+	}
+}
+
+func TestExtract_WaitsItsTurn(t *testing.T) {
+	doc := document(t, func(doc *fpdf.Fpdf) {
+		doc.AddPage()
+		doc.Cell(40, 6, "Hotel")
+	})
+	for range cap(readers) {
+		readers <- struct{}{}
+	}
+	defer func(was time.Duration) { waitLimit = was }(waitLimit)
+	waitLimit = 10 * time.Millisecond
+	if _, err := Extract(doc, 1000); !errors.Is(err, ErrBusy) {
+		t.Errorf("got %v, want ErrBusy", err)
+	}
+	for range cap(readers) {
+		<-readers
+	}
+	if got, err := Extract(doc, 1000); got != "Hotel" || err != nil {
+		t.Errorf("got %q (%v)", got, err)
 	}
 }

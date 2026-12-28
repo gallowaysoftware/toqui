@@ -9,8 +9,10 @@ import (
 var (
 	folded  = regexp.MustCompile(`\r?\n[ \t]`)
 	escaped = strings.NewReplacer(`\n`, "\n", `\N`, "\n", `\,`, ",", `\;`, ";", `\\`, `\`)
-	hour    = regexp.MustCompile(`(?i)\d\s?[:.h]\s?[0-5]\d\b|\d\s?[ap]\.?m\b`)
-	sent    = regexp.MustCompile(`(?im)^[>*\s]*(?:date|sent|datum|gesendet|envoyé|fecha|enviado|data|inviato|verzonden|日期|日時|送信日時)\s*:.*$`)
+	// With a dot an hour looks like a price or a date, and is one only by a word.
+	hour = regexp.MustCompile(`(?i)\b(?:[01]?\d|2[0-3])(?:\s?[:：]\s?|h)[0-5]\d\b|\b\d{1,2}(?:\.[0-5]\d)?\s?(?:[ap]\.?m\b|uhr\b)` +
+		`|(?:\b(?:at|um|ore|alle|kl|klo|om)\.?\s|às\s|à\s)(?:[01]?\d|2[0-3])\.[0-5]\d(?:[^.\d]|$)`)
+	sent = regexp.MustCompile(`(?im)^[>*\s]*(?:date|sent|datum|gesendet|envoyé|fecha|enviado|data|inviato|verzonden|日期|日時|送信日時)\s*:.*$`)
 )
 
 // namesHour reports whether a mail says what time anything is, but for when it

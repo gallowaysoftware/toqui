@@ -206,6 +206,9 @@ Notes:
 - A common setup is a plus-address or alias (e.g. `bookings+you@example.com`)
   that users forward to, filtered into a dedicated folder — set
   `IMAP_MAILBOX` to that folder.
+- A mail of up to 10 MB is read, with the PDFs attached to it. PDFs are read in
+  processes of their own, two at most at a time with up to 512 MB each, so
+  leave the backend about 1 GB beyond what it takes itself.
 
 ### Receiving by webhook (Resend inbound)
 
@@ -249,6 +252,7 @@ Toqui answers each delivery at once and imports it in the background. It
 retries transient failures (Resend or AI provider down) a few times, then
 logs and drops the message. Imports still queued when the backend stops are
 lost. Replay any dropped event from Resend's dashboard.
+The limits on size and on PDFs are those of the mailbox above.
 
 ---
 

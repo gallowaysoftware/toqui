@@ -298,11 +298,33 @@ func TestOnlyOffers(t *testing.T) {
 		"Ihre vorläufige Buchung zu Ihrer Anfrage":            false,
 		"Votre réservation provisoire, suite à votre demande": false,
 		"Your request: we are holding a compact car for you":  false,
+
+		"Your reservation at Hotel Sol for 14-17 March. Special requests: high floor":      false,
+		"Your booking request has been accepted! Hotel Sol, 14-17 March":                   false,
+		"Ihre Anfrage wurde bestätigt: Hotel Sol, 14. bis 17. März":                        false,
+		"Ihre Anfrage: gerne haben wir das Zimmer für Sie reserviert":                      false,
+		"Votre demande : c'est d'accord, le gîte est à vous du 7 au 14 août":               false,
+		"Votre demande a été acceptée":                                                     false,
+		"La sua richiesta è stata accettata":                                               false,
+		"Dinner for 2, 14 March 19:30. You have not been charged; reservation fee none":    false,
+		"A fruit basket in the room. Golf cart included. Breakfast is not in your booking": false,
+		"You asked for a quote. It is not confirmed yet":                                   true,
+		"Your booking request was sent. It will be confirmed within 24 hours":              true,
+		"Ihre Anfrage ist eingegangen. Sobald sie bestätigt ist, schreiben wir Ihnen":      true,
+		"Votre demande a été envoyée. Une fois confirmée, vous recevrez un mail":           true,
+		"Recebemos o seu pedido de reserva. Vamos responder em 24 horas":                   true,
 	} {
 		if got := p.onlyOffers(text); got != only {
 			t.Errorf("%s: %v, want %v", text, got, only)
 		}
 	}
+	p.ConfirmationCode = "HX1234"
+	for _, text := range []string{"Request accepted - confirmation number HX1234", "Prenotazione HX1234, sua richiesta"} {
+		if p.onlyOffers(text) {
+			t.Errorf("%s: the booking's code was not seen", text)
+		}
+	}
+	p.ConfirmationCode = ""
 	p.MailKind = mailNotice
 	if p.onlyOffers("Finish your booking") {
 		t.Error("a notice was taken for an offer")
@@ -310,9 +332,10 @@ func TestOnlyOffers(t *testing.T) {
 }
 
 func TestTidy(t *testing.T) {
-	p := ParsedBooking{Type: "hotel", MailKind: mailOffer, ConfirmationCode: "QS-55820", Title: "Quinta | Sintra", Address: "Estrada 4 | Sintra"}
+	p := ParsedBooking{Type: "hotel", MailKind: mailOffer, ConfirmationCode: "QS-55820", Title: "Quinta | Sintra", Address: "Estrada 4 | Sintra", Details: []byte(`{"hotel_name":"Quinta | Sintra"}`)}
 	p.tidy()
-	if p.MailKind != mailNotice || p.Title != "Quinta, Sintra" || p.Address != "Estrada 4, Sintra" {
+	if p.MailKind != mailNotice || p.Title != "Quinta, Sintra" || p.Address != "Estrada 4, Sintra" ||
+		string(p.Details) != `{"hotel_name":"Quinta, Sintra"}` {
 		t.Errorf("got %+v", p)
 	}
 }
@@ -953,7 +976,7 @@ func TestUpdate_HappyPath(t *testing.T) {
 	}
 	svc := newTestService(q, &stubAIProvider{tb: t})
 
-	got, err := svc.Update(context.Background(), userID, bookingID, dbgen.UpdateBookingParams{})
+	got, err := svc.Update(context.Background(), userID, bookingID, Edit{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -974,7 +997,7 @@ func TestUpdate_ErrorWrapped(t *testing.T) {
 	}
 	svc := newTestService(q, &stubAIProvider{tb: t})
 
-	_, err := svc.Update(context.Background(), uuid.New(), uuid.New(), dbgen.UpdateBookingParams{})
+	_, err := svc.Update(context.Background(), uuid.New(), uuid.New(), Edit{})
 	if !errors.Is(err, wantErr) {
 		t.Errorf("expected wantErr to wrap, got %v", err)
 	}

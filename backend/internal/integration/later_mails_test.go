@@ -303,7 +303,8 @@ func TestIngestBooking_ChangesAtOnce(t *testing.T) {
 }
 
 // What a person said of a booking stays, however long after it was made and
-// whatever mails came before; a name they gave an item outlives every change.
+// whatever mails came before. A name they gave it does not keep out its times,
+// and one they gave an item outlives every change.
 func TestIngestBooking_APersonsEditIsKept(t *testing.T) {
 	env := NewTestEnv(t)
 	env.CleanDB(t)
@@ -319,17 +320,14 @@ func TestIngestBooking_APersonsEditIsKept(t *testing.T) {
 	})); err != nil {
 		t.Fatal(err)
 	}
-	want := planLines(t, env, tripID)
-	for _, mail := range []string{change(15), first, change(16)} {
+	for _, day := range []int{15, 16} {
 		aDayLater(t, env, tripID)
-		if pasteBooking(t, env, user, tripID, mail).WasUpdated {
-			t.Error("a mail changed a booking a person had edited")
+		if !pasteBooking(t, env, user, tripID, change(day)).WasUpdated {
+			t.Error("naming a booking closed it to its changes")
 		}
-		if got := planLines(t, env, tripID); !slices.Equal(got, want) {
-			t.Errorf("planned %q, want %q", got, want)
-		}
-		if got := bookedFlights(t, env, user, tripID); len(got) != 1 || got[0] != "Off to the sun: M1 YOW-CUN 14T08:00, M2 CUN-YOW 20T12:00" {
-			t.Errorf("booked %q, want what it was at the edit", got)
+		want := fmt.Sprintf("Off to the sun: M1 YOW-CUN %dT08:00, M2 CUN-YOW 20T12:00", day)
+		if got := bookedFlights(t, env, user, tripID); len(got) != 1 || got[0] != want {
+			t.Errorf("booked %q, want %q", got, want)
 		}
 	}
 
@@ -607,7 +605,7 @@ func TestMigration_BookingLaterMails(t *testing.T) {
 	}
 	rows := func() (all []string) {
 		t.Helper()
-		if err := env.Pool.QueryRow(ctx, "SELECT array_agg((to_jsonb(b) - 'edited_by_person' - 'mail_issued_at' - 'same_as' - 'outdated' - 'cancelled_flights' - 'zone_guessed')::text ORDER BY id) FROM bookings b").Scan(&all); err != nil {
+		if err := env.Pool.QueryRow(ctx, "SELECT array_agg((to_jsonb(b) - 'edited_by_person' - 'mail_issued_at' - 'same_as' - 'outdated' - 'cancelled_flights' - 'zone_guessed' - 'edited_fields')::text ORDER BY id) FROM bookings b").Scan(&all); err != nil {
 			t.Fatal(err)
 		}
 		return all

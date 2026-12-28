@@ -1,9 +1,10 @@
 import { StyleSheet, View, useWindowDimensions } from "react-native";
-import { Sparkles } from "lucide-react-native";
+import { ChevronRight, Sparkles } from "lucide-react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Button } from "@/components/ui/Button";
 import { Eyebrow } from "@/components/ui/Eyebrow";
+import { MaybeLink } from "@/components/ui/MaybeLink";
 import { Text } from "@/components/ui/Text";
 import { itemIcon } from "@/components/itinerary/itemIcon";
 import { fonts, radius, space } from "@/lib/design";
@@ -21,6 +22,8 @@ type Props = {
   blocks: DayBlock[];
   /** Asked of one open slot: the days it covers. Left out where the reader cannot plan, and the slots then only say they are open. */
   onAskIdeas?: (days: TripDay[]) => void;
+  /** What opening an item does, for one that stands for a booking the reader can see. */
+  openItem?: (item: ItineraryItem) => (() => void) | undefined;
 };
 
 /** "Sat 20 Mar", "Wed 24 Mar to Sat 27 Mar", or the day numbers when the trip has no dates. */
@@ -52,16 +55,20 @@ function dayNumbers(days: TripDay[], t: TFunction): string {
 export function ItineraryItemRow({
   item,
   showClock = true,
+  onOpen,
 }: {
   item: ItineraryItem;
   showClock?: boolean;
+  onOpen?: () => void;
 }) {
   const { colors } = useTheme();
   const { fontScale } = useWindowDimensions();
   const Icon = itemIcon(item.type);
   const clock = itemClock(item);
   return (
-    <View
+    <MaybeLink
+      onOpen={onOpen}
+      testID="plan-item-open"
       style={[
         styles.item,
         { backgroundColor: colors.surface, borderColor: colors.border },
@@ -100,7 +107,8 @@ export function ItineraryItemRow({
           </Text>
         ) : null}
       </View>
-    </View>
+      {onOpen ? <ChevronRight color={colors.textTertiary} size={18} /> : null}
+    </MaybeLink>
   );
 }
 
@@ -140,7 +148,7 @@ function OpenSlot({
 }
 
 /** The trip day by day: what happens when, and a slot wherever nothing is planned yet. */
-export function DayTimeline({ blocks, onAskIdeas }: Props) {
+export function DayTimeline({ blocks, onAskIdeas, openItem }: Props) {
   const { t, i18n } = useTranslation();
   const { colors } = useTheme();
   const isWide = useIsWide();
@@ -182,6 +190,7 @@ export function DayTimeline({ blocks, onAskIdeas }: Props) {
                     key={item.id}
                     item={item}
                     showClock={timed}
+                    onOpen={openItem?.(item)}
                   />
                 ))
               ) : (

@@ -2,4 +2,4 @@
 
 package pdftext
 
-func limitMemory() {}
+func limitSelf() {}

@@ -17,7 +17,7 @@ import (
 const createBooking = `-- name: CreateBooking :one
 INSERT INTO bookings (user_id, trip_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, departure_location, arrival_location, num_guests, price_cents, currency, timezone)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type CreateBookingParams struct {
@@ -95,6 +95,7 @@ func (q *Queries) CreateBooking(ctx context.Context, arg CreateBookingParams) (B
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -117,7 +118,7 @@ WHERE $2::uuid IS NULL
          )
        )
    )
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type CreateBookingForOwnerOrEditorParams struct {
@@ -216,6 +217,7 @@ func (q *Queries) CreateBookingForOwnerOrEditor(ctx context.Context, arg CreateB
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -241,12 +243,13 @@ const fillBooking = `-- name: FillBooking :one
 UPDATE bookings SET
   provider     = COALESCE(NULLIF(provider, ''), NULLIF($1, '')),
   num_guests   = COALESCE(num_guests, $2),
-  currency     = CASE WHEN price_cents IS NULL AND $3::bigint > 0 THEN COALESCE(NULLIF($4, ''), currency) ELSE currency END,
-  price_cents  = COALESCE(price_cents, NULLIF($3::bigint, 0)),
-  details_json = $5::jsonb || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
+  currency     = CASE WHEN price_cents IS NULL AND NOT 'price' = ANY (edited_fields) AND $3::bigint > 0 THEN COALESCE(NULLIF($4, ''), currency) ELSE currency END,
+  price_cents  = CASE WHEN 'price' = ANY (edited_fields) THEN price_cents ELSE COALESCE(price_cents, NULLIF($3::bigint, 0)) END,
+  details_json = CASE WHEN 'address' = ANY (edited_fields) THEN $5::jsonb - 'address' ELSE $5::jsonb END
+                 || CASE WHEN jsonb_typeof(details_json) = 'object' THEN details_json ELSE '{}' END,
   updated_at   = NOW()
 WHERE id = $6 AND user_id = $7 AND trip_id = $8
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type FillBookingParams struct {
@@ -306,12 +309,13 @@ func (q *Queries) FillBooking(ctx context.Context, arg FillBookingParams) (Booki
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
 
 const findBookingByConfirmationCode = `-- name: FindBookingByConfirmationCode :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings
 WHERE user_id = $1 AND trip_id = $2
   AND confirmation_code = $3
   AND confirmation_code != ''
@@ -372,6 +376,7 @@ func (q *Queries) FindBookingByConfirmationCode(ctx context.Context, arg FindBoo
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -384,7 +389,7 @@ func (q *Queries) FindBookingByConfirmationCode(ctx context.Context, arg FindBoo
 }
 
 const findBookingFuzzy = `-- name: FindBookingFuzzy :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings
 WHERE user_id = $1
   AND trip_id = $2
   AND type = $3
@@ -447,6 +452,7 @@ func (q *Queries) FindBookingFuzzy(ctx context.Context, arg FindBookingFuzzyPara
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -459,7 +465,7 @@ func (q *Queries) FindBookingFuzzy(ctx context.Context, arg FindBookingFuzzyPara
 }
 
 const getBookingByID = `-- name: GetBookingByID :one
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings WHERE id = $1 AND user_id = $2
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings WHERE id = $1 AND user_id = $2
 `
 
 type GetBookingByIDParams struct {
@@ -500,6 +506,7 @@ func (q *Queries) GetBookingByID(ctx context.Context, arg GetBookingByIDParams) 
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -507,7 +514,7 @@ func (q *Queries) GetBookingByID(ctx context.Context, arg GetBookingByIDParams) 
 const linkBookingToTrip = `-- name: LinkBookingToTrip :one
 UPDATE bookings SET trip_id = $2
 WHERE id = $1 AND user_id = $3
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type LinkBookingToTripParams struct {
@@ -549,6 +556,7 @@ func (q *Queries) LinkBookingToTrip(ctx context.Context, arg LinkBookingToTripPa
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -571,7 +579,7 @@ WHERE b.id = $1
         )
       )
   )
-RETURNING b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed
+RETURNING b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed, b.edited_fields
 `
 
 type LinkBookingToTripForOwnerOrEditorParams struct {
@@ -619,6 +627,7 @@ func (q *Queries) LinkBookingToTripForOwnerOrEditor(ctx context.Context, arg Lin
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -693,7 +702,7 @@ func (q *Queries) ListBookingTimesOfTrip(ctx context.Context, tripID pgtype.UUID
 }
 
 const listBookingsByTrip = `-- name: ListBookingsByTrip :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings
 WHERE trip_id = $1 AND user_id = $2
 ORDER BY start_time
 `
@@ -743,6 +752,7 @@ func (q *Queries) ListBookingsByTrip(ctx context.Context, arg ListBookingsByTrip
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -755,7 +765,7 @@ func (q *Queries) ListBookingsByTrip(ctx context.Context, arg ListBookingsByTrip
 }
 
 const listBookingsByUser = `-- name: ListBookingsByUser :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings
 WHERE user_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -806,6 +816,7 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUser
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -818,7 +829,7 @@ func (q *Queries) ListBookingsByUser(ctx context.Context, arg ListBookingsByUser
 }
 
 const listBookingsForMember = `-- name: ListBookingsForMember :many
-SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed FROM bookings b
+SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed, b.edited_fields FROM bookings b
 JOIN trips t ON t.id = b.trip_id
 WHERE b.trip_id = $1
   AND (
@@ -886,6 +897,7 @@ func (q *Queries) ListBookingsForMember(ctx context.Context, arg ListBookingsFor
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -898,7 +910,7 @@ func (q *Queries) ListBookingsForMember(ctx context.Context, arg ListBookingsFor
 }
 
 const listBookingsOfMembers = `-- name: ListBookingsOfMembers :many
-SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed FROM bookings b
+SELECT b.id, b.trip_id, b.user_id, b.type, b.confirmation_code, b.provider, b.title, b.start_time, b.end_time, b.location, b.address, b.details_json, b.raw_source, b.source, b.created_at, b.departure_location, b.arrival_location, b.num_guests, b.price_cents, b.currency, b.timezone, b.updated_at, b.apart_key, b.edited_by_person, b.mail_issued_at, b.same_as, b.outdated, b.cancelled_flights, b.zone_guessed, b.edited_fields FROM bookings b
 JOIN trips t ON t.id = b.trip_id
 WHERE b.trip_id = $1
   AND (
@@ -952,6 +964,7 @@ func (q *Queries) ListBookingsOfMembers(ctx context.Context, tripID pgtype.UUID)
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -989,24 +1002,76 @@ func (q *Queries) ListConfirmationCodesByTrip(ctx context.Context, tripID pgtype
 	return items, nil
 }
 
+const lockBooking = `-- name: LockBooking :one
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings WHERE id = $1 AND user_id = $2 FOR UPDATE
+`
+
+type LockBookingParams struct {
+	ID     uuid.UUID `json:"id"`
+	UserID uuid.UUID `json:"user_id"`
+}
+
+// A mail is merged without the lock on the trip, so a person's edit takes the
+// booking's own: the merge comes before it, or finds updated_at moved.
+func (q *Queries) LockBooking(ctx context.Context, arg LockBookingParams) (Booking, error) {
+	row := q.db.QueryRow(ctx, lockBooking, arg.ID, arg.UserID)
+	var i Booking
+	err := row.Scan(
+		&i.ID,
+		&i.TripID,
+		&i.UserID,
+		&i.Type,
+		&i.ConfirmationCode,
+		&i.Provider,
+		&i.Title,
+		&i.StartTime,
+		&i.EndTime,
+		&i.Location,
+		&i.Address,
+		&i.DetailsJson,
+		&i.RawSource,
+		&i.Source,
+		&i.CreatedAt,
+		&i.DepartureLocation,
+		&i.ArrivalLocation,
+		&i.NumGuests,
+		&i.PriceCents,
+		&i.Currency,
+		&i.Timezone,
+		&i.UpdatedAt,
+		&i.ApartKey,
+		&i.EditedByPerson,
+		&i.MailIssuedAt,
+		&i.SameAs,
+		&i.Outdated,
+		&i.CancelledFlights,
+		&i.ZoneGuessed,
+		&i.EditedFields,
+	)
+	return i, err
+}
+
 const mergeBooking = `-- name: MergeBooking :one
 UPDATE bookings SET
-  confirmation_code = COALESCE(NULLIF($1, ''), confirmation_code),
-  provider          = COALESCE(NULLIF($2, ''), provider),
-  title             = COALESCE(NULLIF($3, ''), title),
+  confirmation_code = CASE WHEN 'confirmation_code' = ANY (edited_fields) THEN confirmation_code ELSE COALESCE(NULLIF($1, ''), confirmation_code) END,
+  provider          = CASE WHEN 'provider' = ANY (edited_fields) THEN provider ELSE COALESCE(NULLIF($2, ''), provider) END,
+  title             = CASE WHEN 'title' = ANY (edited_fields) THEN title ELSE COALESCE(NULLIF($3, ''), title) END,
   start_time        = CASE WHEN $4::boolean THEN $5 ELSE COALESCE($5, start_time) END,
   end_time          = CASE WHEN $4::boolean THEN $6 ELSE COALESCE($6, end_time) END,
-  address           = COALESCE(NULLIF($7, ''), address),
+  address           = CASE WHEN 'address' = ANY (edited_fields) THEN address ELSE COALESCE(NULLIF($7, ''), address) END,
   departure_location = COALESCE(NULLIF($8, ''), departure_location),
   arrival_location  = COALESCE(NULLIF($9, ''), arrival_location),
-  num_guests        = COALESCE($10, num_guests),
-  price_cents       = COALESCE($11, price_cents),
-  currency          = COALESCE(NULLIF($12, ''), currency),
+  num_guests        = CASE WHEN 'num_guests' = ANY (edited_fields) THEN num_guests ELSE COALESCE($10, num_guests) END,
+  price_cents       = CASE WHEN 'price' = ANY (edited_fields) THEN price_cents ELSE COALESCE($11, price_cents) END,
+  currency          = CASE WHEN 'price' = ANY (edited_fields) THEN currency ELSE COALESCE(NULLIF($12, ''), currency) END,
   timezone          = COALESCE(NULLIF($13, ''), timezone),
   zone_guessed      = CASE WHEN $13 = '' THEN zone_guessed ELSE $14 END,
-  details_json      = COALESCE($15, details_json),
+  -- An address a person gave or emptied is the column's alone.
+  details_json      = CASE WHEN 'address' = ANY (edited_fields) AND jsonb_typeof(COALESCE($15::jsonb, details_json)) = 'object'
+                           THEN COALESCE($15::jsonb, details_json) - 'address'
+                           ELSE COALESCE($15::jsonb, details_json) END,
   raw_source        = COALESCE(NULLIF($16, ''), raw_source),
-  apart_key         = CASE WHEN COALESCE(confirmation_code, '') = COALESCE(NULLIF($1, ''), confirmation_code, '') THEN apart_key ELSE $17 END,
+  apart_key         = CASE WHEN 'confirmation_code' = ANY (edited_fields) OR COALESCE(confirmation_code, '') = COALESCE(NULLIF($1, ''), confirmation_code, '') THEN apart_key ELSE $17 END,
   mail_issued_at    = GREATEST(mail_issued_at, $18),
   updated_at        = NOW()
 WHERE id = $19
@@ -1014,7 +1079,7 @@ WHERE id = $19
   AND trip_id = $21
   AND NOT edited_by_person
   AND updated_at = $22
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type MergeBookingParams struct {
@@ -1056,10 +1121,11 @@ type MergeBookingParams struct {
 //	trip_id       — defense-in-depth so a future caller cannot merge a
 //	                booking from one trip into a booking on another even
 //	                if the SELECT phase is bypassed;
-//	NOT edited_by_person — a person's edit (UpdateBooking) is never
+//	NOT edited_by_person — times a person set (UpdateBooking) are never
 //	                overwritten: the merge no-ops and the service returns
 //	                the existing record unchanged. Mails may merge any
-//	                number of times until then;
+//	                number of times until then, around what edited_fields
+//	                names;
 //	updated_at = seen  — the import was compared with the booking as it
 //	                was then; one changed since is compared again.
 //
@@ -1128,12 +1194,13 @@ func (q *Queries) MergeBooking(ctx context.Context, arg MergeBookingParams) (Boo
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
 
 const searchBookings = `-- name: SearchBookings :many
-SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed FROM bookings
+SELECT id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields FROM bookings
 WHERE user_id = $1
   AND (title ILIKE '%' || $2 || '%' OR provider ILIKE '%' || $2 || '%' OR confirmation_code ILIKE '%' || $2 || '%')
 ORDER BY created_at DESC
@@ -1185,6 +1252,7 @@ func (q *Queries) SearchBookings(ctx context.Context, arg SearchBookingsParams) 
 			&i.Outdated,
 			&i.CancelledFlights,
 			&i.ZoneGuessed,
+			&i.EditedFields,
 		); err != nil {
 			return nil, err
 		}
@@ -1202,7 +1270,7 @@ UPDATE bookings SET
   cancelled_flights = $2,
   updated_at        = NOW()
 WHERE id = $3 AND user_id = $4 AND updated_at = $5
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type SetBookingCancelledParams struct {
@@ -1255,6 +1323,7 @@ func (q *Queries) SetBookingCancelled(ctx context.Context, arg SetBookingCancell
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }
@@ -1309,28 +1378,33 @@ const updateBooking = `-- name: UpdateBooking :one
 UPDATE bookings SET
   title = COALESCE(NULLIF($1, ''), title),
   type = COALESCE(NULLIF($2, ''), type),
-  confirmation_code = COALESCE(NULLIF($3, ''), confirmation_code),
-  provider = COALESCE(NULLIF($4, ''), provider),
-  start_time = COALESCE($5, start_time),
-  end_time = COALESCE($6, end_time),
-  address = COALESCE(NULLIF($7, ''), address),
-  departure_location = COALESCE(NULLIF($8, ''), departure_location),
-  arrival_location = COALESCE(NULLIF($9, ''), arrival_location),
-  num_guests = COALESCE($10, num_guests),
-  price_cents = COALESCE($11, price_cents),
-  currency = COALESCE(NULLIF($12, ''), currency),
-  timezone = COALESCE(NULLIF($13, ''), timezone),
-  zone_guessed = zone_guessed AND COALESCE(NULLIF($13, ''), timezone) = timezone,
-  edited_by_person = TRUE,
+  confirmation_code = CASE WHEN 'confirmation_code' = ANY ($3::text[]) THEN NULL ELSE COALESCE(NULLIF($4, ''), confirmation_code) END,
+  apart_key = COALESCE($5, apart_key),
+  provider = COALESCE(NULLIF($6, ''), provider),
+  start_time = COALESCE($7, start_time),
+  end_time = CASE WHEN 'end_time' = ANY ($3::text[]) THEN NULL ELSE COALESCE($8, end_time) END,
+  address = CASE WHEN 'address' = ANY ($3::text[]) THEN NULL ELSE COALESCE(NULLIF($9, ''), address) END,
+  departure_location = COALESCE(NULLIF($10, ''), departure_location),
+  arrival_location = COALESCE(NULLIF($11, ''), arrival_location),
+  num_guests = COALESCE($12, num_guests),
+  price_cents = CASE WHEN 'price' = ANY ($3::text[]) THEN NULL ELSE COALESCE($13, price_cents) END,
+  currency = COALESCE(NULLIF($14, ''), currency),
+  timezone = COALESCE(NULLIF($15, ''), timezone),
+  zone_guessed = zone_guessed AND COALESCE(NULLIF($15, ''), timezone) = timezone,
+  details_json = COALESCE($16::jsonb, details_json),
+  edited_fields = ARRAY(SELECT DISTINCT unnest(edited_fields || $17::text[]) ORDER BY 1),
+  edited_by_person = edited_by_person OR $18::boolean,
   updated_at = NOW()
-WHERE id = $14 AND user_id = $15
-RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed
+WHERE id = $19 AND user_id = $20
+RETURNING id, trip_id, user_id, type, confirmation_code, provider, title, start_time, end_time, location, address, details_json, raw_source, source, created_at, departure_location, arrival_location, num_guests, price_cents, currency, timezone, updated_at, apart_key, edited_by_person, mail_issued_at, same_as, outdated, cancelled_flights, zone_guessed, edited_fields
 `
 
 type UpdateBookingParams struct {
 	Title             interface{}        `json:"title"`
 	Type              interface{}        `json:"type"`
+	Cleared           []string           `json:"cleared"`
 	ConfirmationCode  interface{}        `json:"confirmation_code"`
+	ApartKey          pgtype.Text        `json:"apart_key"`
 	Provider          interface{}        `json:"provider"`
 	StartTime         pgtype.Timestamptz `json:"start_time"`
 	EndTime           pgtype.Timestamptz `json:"end_time"`
@@ -1341,16 +1415,23 @@ type UpdateBookingParams struct {
 	PriceCents        pgtype.Int8        `json:"price_cents"`
 	Currency          interface{}        `json:"currency"`
 	Timezone          interface{}        `json:"timezone"`
+	DetailsJson       []byte             `json:"details_json"`
+	Edited            []string           `json:"edited"`
+	Closes            bool               `json:"closes"`
 	ID                uuid.UUID          `json:"id"`
 	UserID            uuid.UUID          `json:"user_id"`
 }
 
-// Only for a person's own edit: it closes the booking to later mails.
+// Only for a person's own edit. cleared are the fields they emptied, edited
+// those that later mails leave alone from now on, and closes is set where
+// those mails are to change nothing at all. apart_key goes with a new code.
 func (q *Queries) UpdateBooking(ctx context.Context, arg UpdateBookingParams) (Booking, error) {
 	row := q.db.QueryRow(ctx, updateBooking,
 		arg.Title,
 		arg.Type,
+		arg.Cleared,
 		arg.ConfirmationCode,
+		arg.ApartKey,
 		arg.Provider,
 		arg.StartTime,
 		arg.EndTime,
@@ -1361,6 +1442,9 @@ func (q *Queries) UpdateBooking(ctx context.Context, arg UpdateBookingParams) (B
 		arg.PriceCents,
 		arg.Currency,
 		arg.Timezone,
+		arg.DetailsJson,
+		arg.Edited,
+		arg.Closes,
 		arg.ID,
 		arg.UserID,
 	)
@@ -1395,6 +1479,7 @@ func (q *Queries) UpdateBooking(ctx context.Context, arg UpdateBookingParams) (B
 		&i.Outdated,
 		&i.CancelledFlights,
 		&i.ZoneGuessed,
+		&i.EditedFields,
 	)
 	return i, err
 }

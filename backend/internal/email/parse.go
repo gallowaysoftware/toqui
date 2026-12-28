@@ -25,6 +25,7 @@ type ParsedEmail struct {
 	FromAddress string
 	Subject     string
 	Body        string // plain text: the message, then what is attached to it
+	Busy        bool   // a PDF was not read, and may be if the mail is parsed again
 }
 
 // Text is what a booking is read from: the body, under the subject if it does
@@ -51,15 +52,18 @@ const (
 	// some 300 KB of HTML.
 	maxPartBytes = 2 << 20
 
-	// maxMultipartDepth bounds nested multipart recursion. A hand-crafted
-	// message can nest multiparts thousands deep, and an unbounded walk burns
-	// seconds of CPU per request. Real mail is 1–2 levels, and as many more for
-	// each mail attached to it.
-	maxMultipartDepth = 12
+	// maxDepth is how far in a part is read. A hand-crafted message can nest
+	// thousands of multiparts, or of mails attached to mails. Real mail is 1–2
+	// levels, and as many more for each mail attached to it.
+	maxDepth = 12
+
+	// maxParts is how many parts of a mail are read, those within others counted
+	// too, as each is compared with the ones beside it.
+	maxParts = 100
 
 	// maxPDFs is how many attached PDFs are read, and maxPDFText how much of
 	// each: beside a ticket there may be pages of terms.
-	maxPDFs    = 4
+	maxPDFs    = 8
 	maxPDFText = 15_000
 )
 
@@ -74,8 +78,12 @@ func Parse(raw string) ParsedEmail {
 		// Not a structured email — treat the whole thing as the body.
 		return ParsedEmail{Body: tidy(raw)}
 	}
-	r := mimeReader{pdfs: map[string]bool{}, events: map[string]bool{}}
-	body := r.read(msg.Header, msg.Body, 0).all()
+	r := &mimeReader{pdfs: map[string]bool{}, events: map[string]bool{}}
+	c := r.read(msg.Header, msg.Body, 0)
+	if len(c.attached) > 0 {
+		c.text = cut(c.text, maxBodyBytes/2)
+	}
+	body := cut(c.all(), maxBodyBytes*9/10)
 	if !namesHour(body) {
 		// Its times are often in UTC, and beside those of the mail would be
 		// taken for a change or for another booking.
@@ -87,6 +95,7 @@ func Parse(raw string) ParsedEmail {
 		FromAddress: parseFromAddress(msg.Header.Get("From")),
 		Subject:     decodeHeader(msg.Header.Get("Subject")),
 		Body:        tidy(body),
+		Busy:        r.busy,
 	}
 }
 
@@ -205,11 +214,14 @@ func collapseBlankLines(s string) string {
 
 // tidy makes the text of a mail what is kept of it.
 func tidy(s string) string {
-	s = collapseBlankLines(printable(s))
-	if len(s) > maxBodyBytes {
-		s = strings.ToValidUTF8(s[:maxBodyBytes], "")
+	return cut(collapseBlankLines(printable(s)), maxBodyBytes)
+}
+
+func cut(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
-	return s
+	return strings.ToValidUTF8(s[:limit], "")
 }
 
 // printable makes any space a plain one and leaves out what cannot be seen:

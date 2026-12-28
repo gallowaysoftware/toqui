@@ -49,7 +49,8 @@
         {
           "id": "00000000-0000-4000-8000-000000000012",
           "order_in_day": 0,
-          "title": "Ferry to Santorini"
+          "title": "Flight to Santorini",
+          "booking_id": "00000000-0000-4000-8000-000000000021"
         },
         {
           "id": "00000000-0000-4000-8000-000000000013",
@@ -70,8 +71,10 @@
       "confirmation_code": "ABC123",
       "start_time": "2026-06-03T14:30:00Z",
       "end_time": "2026-06-03T15:20:00Z",
+      "local_start": "2026-06-03T17:30",
+      "local_end": "2026-06-03T18:20",
       "address": "Athens International Airport",
-      "details_json": "{\"flight_number\":\"A3 354\"}"
+      "details_json": "{\"flight_number\":\"A3 354\",\"arrival_timezone\":\"Europe/Athens\",\"passengers\":[{\"name\":\"Eleni\"}],\"seat\":\"12A\"}"
     },
     {
       "id": "00000000-0000-4000-8000-000000000022",

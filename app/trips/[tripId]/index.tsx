@@ -68,7 +68,7 @@ import { dayBlocks, tripDays } from "@/lib/tripDays";
 import type { TripDay } from "@/lib/tripDays";
 import { routeTimeline } from "@/lib/tripRoute";
 import { tripStats } from "@/lib/tripStats";
-import { TripStatus } from "@gen/toqui/v1/trip_pb";
+import { TripStatus, type ItineraryItem } from "@gen/toqui/v1/trip_pb";
 
 const SUGGESTION_CHIPS = [
   { key: "buildItinerary", labelKey: "tripDetail.emptyState.buildItinerary" },
@@ -112,6 +112,9 @@ export default function TripDetailScreen() {
   const trip = networkTrip ?? offlineCopy?.trip;
   const isLoading = isNetworkLoading && !offlineCopy;
   const itinerary = networkItinerary ?? offlineCopy?.itinerary;
+  const listedBookings = bookingsQuery.hasData
+    ? bookingsQuery.bookings
+    : offlineCopy?.bookings;
   const isItineraryLoading = isNetworkItineraryLoading && !offlineCopy;
 
   const updateTrip = useUpdateTrip();
@@ -180,6 +183,13 @@ export default function TripDetailScreen() {
     );
   }
 
+  const openBooking = ({ id }: { id: string }) =>
+    router.push(`/trips/${tripId}/booking/${id}` as never);
+  // A member may see another copy of the reservation than the one on the plan.
+  const openItem = ({ bookingId: id }: ItineraryItem) =>
+    listedBookings?.some((booking) => booking.id === id)
+      ? () => openBooking({ id })
+      : undefined;
   const openChat = (suggestedPrompt?: string) =>
     router.push(
       suggestedPrompt
@@ -458,6 +468,7 @@ export default function TripDetailScreen() {
                   {planPending ??
                     (hasPlan ? (
                       <DayTimeline
+                        openItem={openItem}
                         blocks={blocks}
                         onAskIdeas={(run) => openChat(ideasPrompt(run))}
                       />
@@ -528,6 +539,7 @@ export default function TripDetailScreen() {
                     <ItineraryItemRow
                       key={item.id}
                       item={item}
+                      onOpen={openItem(item)}
                       showClock={unscheduled.some(hasTime)}
                     />
                   ))}
@@ -537,9 +549,12 @@ export default function TripDetailScreen() {
           )}
           {section === "bookings" && (
             <View style={styles.section}>
-              {bookingsQuery.hasData ? (
-                bookingsQuery.bookings.length > 0 ? (
-                  <BookingList bookings={bookingsQuery.bookings} />
+              {listedBookings ? (
+                listedBookings.length > 0 ? (
+                  <BookingList
+                    bookings={listedBookings}
+                    onOpen={openBooking}
+                  />
                 ) : (
                   <View style={[styles.notice, { borderColor: colors.border }]}>
                     <Text
@@ -648,6 +663,7 @@ export default function TripDetailScreen() {
                 <BookingList
                   bookings={bookingsQuery.bookings}
                   limit={ASIDE_BOOKINGS}
+                  onOpen={openBooking}
                 />
                 {bookingsQuery.bookings.length > ASIDE_BOOKINGS && (
                   <Button

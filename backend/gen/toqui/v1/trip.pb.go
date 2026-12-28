@@ -433,8 +433,10 @@ type ItineraryItem struct {
 	// know them does not take them away; an empty local_start_time does.
 	LocalStartTime *string `protobuf:"bytes,13,opt,name=local_start_time,json=localStartTime,proto3,oneof" json:"local_start_time,omitempty"`
 	LocalEndTime   *string `protobuf:"bytes,14,opt,name=local_end_time,json=localEndTime,proto3,oneof" json:"local_end_time,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The booking the item stands for, if any. Ignored in UpdateItinerary.
+	BookingId     string `protobuf:"bytes,15,opt,name=booking_id,json=bookingId,proto3" json:"booking_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ItineraryItem) Reset() {
@@ -561,6 +563,13 @@ func (x *ItineraryItem) GetLocalStartTime() string {
 func (x *ItineraryItem) GetLocalEndTime() string {
 	if x != nil && x.LocalEndTime != nil {
 		return *x.LocalEndTime
+	}
+	return ""
+}
+
+func (x *ItineraryItem) GetBookingId() string {
+	if x != nil {
+		return x.BookingId
 	}
 	return ""
 }
@@ -1699,7 +1708,7 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"day_number\x18\x02 \x01(\x05R\tdayNumber\x12\x12\n" +
 	"\x04date\x18\x03 \x01(\tR\x04date\x12\x18\n" +
 	"\asummary\x18\x04 \x01(\tR\asummary\x12-\n" +
-	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xd2\x05\n" +
+	"\x05items\x18\x05 \x03(\v2\x17.toqui.v1.ItineraryItemR\x05items\"\xf1\x05\n" +
 	"\rItineraryItem\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12 \n" +
 	"\forder_in_day\x18\x02 \x01(\x05R\n" +
@@ -1717,7 +1726,9 @@ const file_toqui_v1_trip_proto_rawDesc = "" +
 	"\rcost_currency\x18\v \x01(\tR\fcostCurrency\x12\x1a\n" +
 	"\btimezone\x18\f \x01(\tR\btimezone\x126\n" +
 	"\x10local_start_time\x18\r \x01(\tB\a\xbaH\x04r\x02\x18\x10H\x01R\x0elocalStartTime\x88\x01\x01\x122\n" +
-	"\x0elocal_end_time\x18\x0e \x01(\tB\a\xbaH\x04r\x02\x18\x10H\x02R\flocalEndTime\x88\x01\x01\x1a;\n" +
+	"\x0elocal_end_time\x18\x0e \x01(\tB\a\xbaH\x04r\x02\x18\x10H\x02R\flocalEndTime\x88\x01\x01\x12\x1d\n" +
+	"\n" +
+	"booking_id\x18\x0f \x01(\tR\tbookingId\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x17\n" +

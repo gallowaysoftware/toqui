@@ -1,6 +1,7 @@
 package email
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -107,11 +108,13 @@ func (h htmlText) write(w *lines, n *html.Node, pre bool) {
 	}
 }
 
+var noHeight = regexp.MustCompile(`max-height:0(?:[^.\d]|$)`)
+
 // notShown reports whether an element is hidden by its own style. A font-size
 // of 0 does not say so: it is put on the cells around a layout's columns.
 func notShown(n *html.Node, style string) bool {
 	return strings.Contains(style, "display:none") || strings.Contains(style, "visibility:hidden") ||
-		strings.Contains(style, "max-height:0") && strings.Contains(style, "overflow:hidden") ||
+		noHeight.MatchString(style) && strings.Contains(style, "overflow:hidden") ||
 		slices.ContainsFunc(n.Attr, func(a html.Attribute) bool { return a.Key == "hidden" })
 }
 
@@ -178,8 +181,8 @@ func (h htmlText) table(w *lines, table *html.Node) {
 	}
 }
 
-// maxColspan is more columns than any mail's table has.
-const maxColspan = 40
+// maxColumns is more than any mail's table has.
+const maxColumns = 40
 
 func (h htmlText) row(tr *html.Node) []string {
 	var cells []string
@@ -192,7 +195,7 @@ func (h htmlText) row(tr *html.Node) []string {
 		}
 		cells = append(cells, h.text(c))
 		if span, err := strconv.Atoi(attr(c, "colspan")); err == nil {
-			for range min(span, maxColspan) - 1 {
+			for range min(span, maxColumns-len(cells)+1) - 1 {
 				cells = append(cells, "")
 			}
 		}

@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -393,7 +394,7 @@ func (s *Service) ingestOne(ctx context.Context, userID uuid.UUID, tripUUID pgty
 			var had planBefore
 			if result.previous != nil {
 				was := planItems(tr, *result.previous)
-				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced}
+				had = planBefore{parts: planParts(tr, *result.previous), moved: result.merge.became, replaced: result.merge.replaced, of: result.previous}
 				for _, it := range was {
 					had.marks = append(had.marks, it.mark)
 				}
@@ -1433,6 +1434,7 @@ func (p *ParsedBooking) tidy() {
 		// Two cells of a table (email.Parse).
 		*said = strings.ReplaceAll(*said, " | ", ", ")
 	}
+	p.Details = bytes.ReplaceAll(p.Details, []byte(" | "), []byte(", "))
 	p.Title = withoutCode(p.Title, p.ConfirmationCode)
 	if p.Type == "flight" {
 		p.Details = dropEmptyLegs(p.Details)
@@ -1456,29 +1458,61 @@ func (p ParsedBooking) booksNothing() bool {
 // basket left behind, a price alert, a quote or a request. The parser says the
 // same of an upgrade offered for a booked flight, of a booking still to be paid
 // and of a room kept on option. So the mail is refused only if its own words say
-// so too, and kept if it has a booking's code or says that something is held: a
-// booking lost is worse than an offer saved.
+// so too, and kept if it has a booking's code or says that something is held or
+// confirmed: a booking lost is worse than an offer saved.
 func (p ParsedBooking) onlyOffers(text string) bool {
 	return p.MailKind == mailOffer && len(p.AlsoBooked)+len(p.CancelledFlights) == 0 &&
-		unbooked.MatchString(text) && !held.MatchString(text) && !codesABooking(text, p.ConfirmationCode)
+		unbooked.MatchString(text) && !held.MatchString(text) &&
+		!settled.MatchString(denials.ReplaceAllString(text, " ")) && !codesABooking(text, p.ConfirmationCode)
 }
 
 var (
 	unbooked = regexp.MustCompile(`(?i)` + strings.Join([]string{
-		`\b(?:basket|cart|quot(?:e|ation)|estimate|proposal|request|enquiry|inquiry|wait(?:ing )?list|(?:price|fare) (?:alert|drop|watch))`,
-		`(?:\bnot|n't|\bnothing)\b.{0,30}\b(?:book|reserv|confirm|complet|finish|finali)`,
+		`\b(?:your|the|shopping|abandoned) (?:basket|cart)\b|\b(?:basket|cart) (?:is|will)\b`,
+		`\b(?:quot(?:e|ation)|estimate|proposal|enquiry|inquiry|wait(?:ing )?list|(?:price|fare) (?:alert|drop|watch))`,
+		`\b(?:your|the|this|a|booking|reservation|availability) request\b|\brequest (?:sent|received|pending|to book)`,
+		denied,
 		`\b(?:complete|finish|continue|resume) (?:your |the )?(?:book|reserv|purchase|order)`,
 		`\bwould you like (?:me|us) to (?:book|reserve)`,
-		`warenkorb|angebot|anfrage|preisalarm|warteliste|noch nicht|nicht abgeschlossen`,
-		`\b(?:panier|devis|demande|alerte|proposition)|liste d.attente|pas encore|pas (?:finalis|termin)`,
-		`\b(?:carrito|cesta|presupuesto|solicitud|alerta|propuesta)|lista de espera|(?:aún|todavía) no|no has (?:termin|complet|finaliz)`,
-		`\b(?:carrello|preventiv|richiesta|proposta)|lista d.attesa|non (?:è |hai )?(?:ancora|complet|termin)`,
-		`\b(?:carrinho|orçamento|pedido)|ainda não`,
-		`\b(?:offerte|aanvraag|winkelwagen)|nog niet`,
-		`リクエスト|カート|見積|キャンセル待ち|確定していません|未確定|购物车|报价|尚未确认`,
+		`warenkorb|angebot|anfrage|preisalarm|warteliste`,
+		`\b(?:panier|devis|demande|alerte|proposition)|liste d.attente`,
+		`\b(?:carrito|cesta|presupuesto|solicitud|alerta|propuesta)|lista de espera`,
+		`\b(?:carrello|preventiv|richiesta|proposta)|lista d.attesa`,
+		`\b(?:carrinho|orçamento|solicitação|pedido de (?:reserva|orçamento))`,
+		`\b(?:offerte|aanvraag|winkelwagen)`,
+		`リクエスト|カート|見積|キャンセル待ち|购物车|报价`,
 	}, "|"))
 	held = regexp.MustCompile(`(?i)\b(?:(?:provisional|tentative|provisoire|provvisori|vorläufig)\pL*\s+(?:book|reserv|réserv|buchung|prenota)|(?:book|reserv|réserv|prenota)\pL*\s+(?:provisional|tentative|provisoire|provvisori)|(?:holding|held|keeping|kept|reserved|booked)\b.{0,60}\bfor you\b)`)
+
+	// settled is of a text that says of anything that it is booked, once what it
+	// says is not, or not yet, is taken out.
+	settled = regexp.MustCompile(`(?i)` + strings.Join([]string{
+		`\b(?:confirmed|accepted|approved)\b`,
+		`bestätigt|angenommen|reserviert|gebucht|bevestigd|geaccepteerd|gereserveerd|geboekt`,
+		`\b(?:réservée?s?|est à|est a|sont à) (?:pour )?(?:vous|votre nom)|\breservad[oa]s? (?:para|a su)|\briservat[oaie] (?:per|a suo)`,
+		`\b(?:confirmée?s?|acceptée?s?)(?:\PL|$)`,
+		`\b(?:confirmad[oa]s?|aceptad[oa]s?|aceit[oa]s?)\b`,
+		`\b(?:confermat[oaie]|accettat[oaie])\b`,
+		`予約(?:が|は)?確定|予約完了|预订成功|已确认`,
+	}, "|"))
+	denials = regexp.MustCompile(`(?i)` + denied + `|` + strings.Join([]string{
+		`\b(?:once|until|when|if|after|before|unless|awaiting)\b[^.;:!?\n]{0,40}\b(?:confirmed|accepted|approved)\b`,
+		`\b(?:be|being|get|instantly)(?: \pL+)? (?:confirmed|accepted|approved)\b`,
+		`\b(?:sobald|wenn|falls|bis|erst)\b[^.;:!?\n]{0,60}(?:bestätigt|angenommen|reserviert|gebucht)`,
+		`\b(?:une fois|dès|lorsque|quand|si|sera)\b[^.;:!?\n]{0,60}(?:confirm|accept)ée?s?`,
+		`\b(?:una vez|cuando|quando|hasta|até|si|se|será|sarà|assim que|appena)\b[^.;:!?\n]{0,60}(?:confirmad|aceptad|aceit|confermat|accettat)[oaie]s?`,
+	}, "|"))
 )
+
+// denied is what says in so many words that something is not booked.
+const denied = `(?:\bnot|n't|\bnothing)\b[^.;:,\n]{0,20}\b(?:booked|reserved|confirmed|accepted|completed?|finished|finali[sz]ed)\b` +
+	`|\bnot (?:yet )?an? (?:confirmed )?(?:book|reserv|confirm)|\bcould not (?:book|reserve)` +
+	`|noch nicht[^.;:!?\n]{0,40}|nicht (?:abgeschlossen|bestätigt|gebucht|reserviert)` +
+	`|pas encore[^.;:!?\n]{0,40}|pas (?:finalis|termin|confirm)\pL*` +
+	`|(?:aún|todavía) no[^.;:!?\n]{0,40}|no (?:has|está) (?:termin|complet|finaliz|confirm)\pL*` +
+	`|non (?:è |hai )?(?:ancora|complet|termin|confermat)[^.;:!?\n]{0,40}` +
+	`|ainda não[^.;:!?\n]{0,40}|nog niet[^.;:!?\n]{0,40}` +
+	`|確定していません|未確定|尚未确认`
 
 var numberOfAnOffer = regexp.MustCompile(`(?i)\b(?:quot|request|enquir|inquir|propos|offer|devis|demande|angebot|anfrage|presupuesto|solicitud|preventiv|richiesta)`)
 
@@ -1500,7 +1534,7 @@ func codesABooking(text, code string) bool {
 	return !named
 }
 
-var aBooking = regexp.MustCompile(`(?i)book|reserv|réserv|buchung`)
+var aBooking = regexp.MustCompile(`(?i)book|reserv|réserv|buchung|prenota|boeking|confirmation|confirmaci|conferma|bestätig|bevestig|予約`)
 
 // validBookingTypes is the set of booking types supported by the system.
 var validBookingTypes = map[string]bool{
@@ -1550,32 +1584,46 @@ func stripCodeFences(s string) string {
 
 // Update edits a booking of userID's. On a trip, its plan items take its new
 // times and the trip's dates follow, with the edit or not at all.
-func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, params dbgen.UpdateBookingParams) (*dbgen.Booking, error) {
-	params.ID = bookingID
-	params.UserID = userID
+func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, edit Edit) (*dbgen.Booking, error) {
+	edit.ID = bookingID
+	edit.UserID = userID
 	existing, err := s.queries.GetBookingByID(ctx, dbgen.GetBookingByIDParams{ID: bookingID, UserID: userID})
 	if err != nil {
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
-	if title, ok := params.Title.(string); ok && len(cancelledFlights(existing)) > 0 {
-		// The caller read the title with the mark on it.
-		params.Title = withoutMark(title)
-	}
 	if !existing.TripID.Valid {
-		booking, err := s.queries.UpdateBooking(ctx, params)
+		if err := edit.of(dbgen.Trip{}, existing); err != nil {
+			return nil, fmt.Errorf("update booking: %w", err)
+		}
+		booking, err := s.queries.UpdateBooking(ctx, edit.UpdateBookingParams)
 		if err != nil {
 			return nil, fmt.Errorf("update booking: %w", err)
 		}
 		return &booking, nil
 	}
 	var booking dbgen.Booking
-	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+	err = s.onTrip(ctx, existing.TripID.Bytes, bookingChange{booking: bookingID, byPerson: true}, func(ctx context.Context, q *dbgen.Queries, tr dbgen.Trip) error {
+		// A mail may have changed it since.
 		var err error
-		if booking, err = q.UpdateBooking(ctx, params); err != nil {
+		if existing, err = q.LockBooking(ctx, dbgen.LockBookingParams{ID: bookingID, UserID: userID}); err != nil {
 			return err
 		}
-		had := planBefore{parts: planParts(tr, existing)}
+		if err := edit.of(tr, existing); err != nil {
+			return err
+		}
+		if edit.ApartKey, err = keyUnderCode(ctx, q, existing, edit); err != nil {
+			return err
+		}
+		if booking, err = q.UpdateBooking(ctx, edit.UpdateBookingParams); err != nil {
+			return err
+		}
+		had := planBefore{parts: planParts(tr, existing), of: &existing}
+		// A name for flights there and back says less of the first than its own.
+		renames := len(LaterJourneys(existing)) == 0
 		for _, it := range planItems(tr, existing) {
+			if renames {
+				had.titles = append(had.titles, it.title)
+			}
 			had.marks = append(had.marks, it.mark)
 		}
 		return syncPlanItems(ctx, q, tr, userID, bookingID, had)
@@ -1584,6 +1632,21 @@ func (s *Service) Update(ctx context.Context, userID, bookingID uuid.UUID, param
 		return nil, fmt.Errorf("update booking: %w", err)
 	}
 	return &booking, nil
+}
+
+// keyUnderCode is the apart_key b is to have where a person gives it a code that
+// another of their bookings on the trip has.
+func keyUnderCode(ctx context.Context, q *dbgen.Queries, b dbgen.Booking, edit Edit) (pgtype.Text, error) {
+	code, _ := edit.ConfirmationCode.(string)
+	if code == "" || code == b.ConfirmationCode.String {
+		return pgtype.Text{}, nil
+	}
+	others, err := q.ListBookingsByTrip(ctx, dbgen.ListBookingsByTripParams{TripID: b.TripID, UserID: b.UserID})
+	if err != nil {
+		return pgtype.Text{}, fmt.Errorf("list bookings: %w", err)
+	}
+	others = slices.DeleteFunc(others, func(o dbgen.Booking) bool { return o.ID == b.ID || o.ConfirmationCode.String != code })
+	return pgtype.Text{String: freeKey(b.ApartKey, others), Valid: true}, nil
 }
 
 type CostSummary struct {

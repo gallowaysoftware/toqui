@@ -189,6 +189,16 @@ type Booking struct {
 	// Set by ListBookings on a booking someone else on the trip added: the
 	// caller can read it and not change it, and it comes without raw_source.
 	AddedByOther bool `protobuf:"varint,32,opt,name=added_by_other,json=addedByOther,proto3" json:"added_by_other,omitempty"`
+	// When it starts and ends on the clock of the place it does, as
+	// YYYY-MM-DDTHH:MM, or YYYY-MM-DD where the time of day is not known. Empty
+	// where that clock is not known; a flight's end is that of its first journey.
+	LocalStart string `protobuf:"bytes,33,opt,name=local_start,json=localStart,proto3" json:"local_start,omitempty"`
+	LocalEnd   string `protobuf:"bytes,34,opt,name=local_end,json=localEnd,proto3" json:"local_end,omitempty"`
+	// False for flights, and for what has several trips or stays: their times are
+	// in their details, one for each, and only a newer mail changes them.
+	TimesEditable bool `protobuf:"varint,35,opt,name=times_editable,json=timesEditable,proto3" json:"times_editable,omitempty"`
+	// The person set its times, and later mails change nothing of it.
+	ClosedToMails bool `protobuf:"varint,36,opt,name=closed_to_mails,json=closedToMails,proto3" json:"closed_to_mails,omitempty"`
 	// Types that are valid to be assigned to BookingDetails:
 	//
 	//	*Booking_FlightDetails
@@ -381,6 +391,34 @@ func (x *Booking) GetTimezone() string {
 func (x *Booking) GetAddedByOther() bool {
 	if x != nil {
 		return x.AddedByOther
+	}
+	return false
+}
+
+func (x *Booking) GetLocalStart() string {
+	if x != nil {
+		return x.LocalStart
+	}
+	return ""
+}
+
+func (x *Booking) GetLocalEnd() string {
+	if x != nil {
+		return x.LocalEnd
+	}
+	return ""
+}
+
+func (x *Booking) GetTimesEditable() bool {
+	if x != nil {
+		return x.TimesEditable
+	}
+	return false
+}
+
+func (x *Booking) GetClosedToMails() bool {
+	if x != nil {
+		return x.ClosedToMails
 	}
 	return false
 }
@@ -2318,8 +2356,14 @@ type UpdateBookingRequest struct {
 	PriceCents        int64                  `protobuf:"varint,12,opt,name=price_cents,json=priceCents,proto3" json:"price_cents,omitempty"`
 	Currency          string                 `protobuf:"bytes,13,opt,name=currency,proto3" json:"currency,omitempty"`
 	Timezone          string                 `protobuf:"bytes,14,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// As Booking.local_start and local_end. They take the place of start_time and
+	// end_time, and are refused where times_editable is false.
+	LocalStart string `protobuf:"bytes,15,opt,name=local_start,json=localStart,proto3" json:"local_start,omitempty"`
+	LocalEnd   string `protobuf:"bytes,16,opt,name=local_end,json=localEnd,proto3" json:"local_end,omitempty"`
+	// Fields to empty, as an empty value above means no change.
+	Clear         []string `protobuf:"bytes,17,rep,name=clear,proto3" json:"clear,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UpdateBookingRequest) Reset() {
@@ -2448,6 +2492,27 @@ func (x *UpdateBookingRequest) GetTimezone() string {
 		return x.Timezone
 	}
 	return ""
+}
+
+func (x *UpdateBookingRequest) GetLocalStart() string {
+	if x != nil {
+		return x.LocalStart
+	}
+	return ""
+}
+
+func (x *UpdateBookingRequest) GetLocalEnd() string {
+	if x != nil {
+		return x.LocalEnd
+	}
+	return ""
+}
+
+func (x *UpdateBookingRequest) GetClear() []string {
+	if x != nil {
+		return x.Clear
+	}
+	return nil
 }
 
 type UpdateBookingResponse struct {
@@ -3127,7 +3192,7 @@ var File_toqui_v1_booking_proto protoreflect.FileDescriptor
 
 const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\n" +
-	"\x16toqui/v1/booking.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\"\x93\f\n" +
+	"\x16toqui/v1/booking.proto\x12\btoqui.v1\x1a\x1bbuf/validate/validate.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15toqui/v1/common.proto\"\xa0\r\n" +
 	"\aBooking\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\atrip_id\x18\x02 \x01(\tR\x06tripId\x12)\n" +
@@ -3155,7 +3220,12 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"priceCents\x12\x1a\n" +
 	"\bcurrency\x18\x13 \x01(\tR\bcurrency\x12\x1a\n" +
 	"\btimezone\x18\x1b \x01(\tR\btimezone\x12$\n" +
-	"\x0eadded_by_other\x18  \x01(\bR\faddedByOther\x12@\n" +
+	"\x0eadded_by_other\x18  \x01(\bR\faddedByOther\x12\x1f\n" +
+	"\vlocal_start\x18! \x01(\tR\n" +
+	"localStart\x12\x1b\n" +
+	"\tlocal_end\x18\" \x01(\tR\blocalEnd\x12%\n" +
+	"\x0etimes_editable\x18# \x01(\bR\rtimesEditable\x12&\n" +
+	"\x0fclosed_to_mails\x18$ \x01(\bR\rclosedToMails\x12@\n" +
 	"\x0eflight_details\x18\x14 \x01(\v2\x17.toqui.v1.FlightDetailsH\x00R\rflightDetails\x12=\n" +
 	"\rhotel_details\x18\x15 \x01(\v2\x16.toqui.v1.HotelDetailsH\x00R\fhotelDetails\x12J\n" +
 	"\x12car_rental_details\x18\x16 \x01(\v2\x1a.toqui.v1.CarRentalDetailsH\x00R\x10carRentalDetails\x12=\n" +
@@ -3339,7 +3409,7 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\x12IngestEmailRequest\x12(\n" +
 	"\traw_email\x18\x01 \x01(\tB\v\xbaH\br\x06\x10\x01\x18\xa0\xc2\x1eR\brawEmail\"D\n" +
 	"\x13IngestEmailResponse\x12-\n" +
-	"\bbookings\x18\x01 \x03(\v2\x11.toqui.v1.BookingR\bbookings\"\x98\x04\n" +
+	"\bbookings\x18\x01 \x03(\v2\x11.toqui.v1.BookingR\bbookings\"\xbb\x05\n" +
 	"\x14UpdateBookingRequest\x12\x18\n" +
 	"\x02id\x18\x01 \x01(\tB\b\xbaH\x05r\x03\xb0\x01\x01R\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12)\n" +
@@ -3358,7 +3428,11 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\vprice_cents\x18\f \x01(\x03R\n" +
 	"priceCents\x12\x1a\n" +
 	"\bcurrency\x18\r \x01(\tR\bcurrency\x12\x1a\n" +
-	"\btimezone\x18\x0e \x01(\tR\btimezone\"D\n" +
+	"\btimezone\x18\x0e \x01(\tR\btimezone\x12(\n" +
+	"\vlocal_start\x18\x0f \x01(\tB\a\xbaH\x04r\x02\x18\x10R\n" +
+	"localStart\x12$\n" +
+	"\tlocal_end\x18\x10 \x01(\tB\a\xbaH\x04r\x02\x18\x10R\blocalEnd\x12Q\n" +
+	"\x05clear\x18\x11 \x03(\tB;\xbaH8\x92\x015\x10\x04\x18\x01\"/r-R\x11confirmation_codeR\aaddressR\bend_timeR\x05priceR\x05clear\"D\n" +
 	"\x15UpdateBookingResponse\x12+\n" +
 	"\abooking\x18\x01 \x01(\v2\x11.toqui.v1.BookingR\abooking\"u\n" +
 	"\x13ListBookingsRequest\x12!\n" +

@@ -710,6 +710,9 @@ func itineraryToProto(t *dbgen.Trip, items []dbgen.ItineraryItem, coordsMap map[
 		protoItem := &toquiv1.ItineraryItem{
 			Id: item.ID.String(),
 		}
+		if item.BookingID.Valid {
+			protoItem.BookingId = uuid.UUID(item.BookingID.Bytes).String()
+		}
 		if item.Title.Valid {
 			protoItem.Title = item.Title.String
 		}

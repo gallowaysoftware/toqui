@@ -425,6 +425,32 @@ func (q *Queries) DeleteLeaverBookingItems(ctx context.Context, arg DeleteLeaver
 	return err
 }
 
+const describeBookingItems = `-- name: DescribeBookingItems :exec
+UPDATE itinerary_items SET description = $1::text
+WHERE booking_id = $2 AND trip_id = $3 AND (COALESCE(description, '') = $4::text
+    -- Until 2026-12-27 a mail that changed the code or company left the item as it was made.
+    OR description ~ '^Booking(: [^(\n]*)? \(confirmation: [^()\n]*\)$')
+`
+
+type DescribeBookingItemsParams struct {
+	Description pgtype.Text `json:"description"`
+	BookingID   pgtype.UUID `json:"booking_id"`
+	TripID      uuid.UUID   `json:"trip_id"`
+	Was         string      `json:"was"`
+}
+
+// For a new code or company; a description the traveler wrote stays.
+// No access check of its own: for the booking's writer, under a lock on the trip.
+func (q *Queries) DescribeBookingItems(ctx context.Context, arg DescribeBookingItemsParams) error {
+	_, err := q.db.Exec(ctx, describeBookingItems,
+		arg.Description,
+		arg.BookingID,
+		arg.TripID,
+		arg.Was,
+	)
+	return err
+}
+
 const dropLostBookingItems = `-- name: DropLostBookingItems :exec
 DELETE FROM itinerary_items
 WHERE booking_id = $1

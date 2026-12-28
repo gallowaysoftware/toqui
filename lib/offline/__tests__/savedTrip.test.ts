@@ -54,9 +54,10 @@ describe("readSavedTrip", () => {
     });
     expect(itemClock(acropolis)?.time).toBe("09:00");
     expect(Number(acropolis.endTime?.seconds)).toBe(Date.UTC(2026, 5, 1, 9) / 1000);
-    expect(days[2].items.map((item) => item.title)).toEqual(["Ferry to Santorini", "Sunset drinks in Oia"]);
+    expect(days[2].items.map((item) => item.title)).toEqual(["Flight to Santorini", "Sunset drinks in Oia"]);
     expect(days[2].items[1]).toMatchObject({ localStartTime: "20:00", localEndTime: "00:30" });
     expect(days[2].items[0].localStartTime).toBeUndefined();
+    expect(days[2].items[0].bookingId).toBe("00000000-0000-4000-8000-000000000021");
     const [ferry] = days[2].items;
     expect(ferry.startTime).toBeUndefined();
     expect(ferry.location).toBeUndefined();
@@ -66,7 +67,7 @@ describe("readSavedTrip", () => {
   it("reads the bookings and the conversation", () => {
     const { bookings, messages } = readSavedTrip(stored("me"), "me")!;
     expect(bookings).toMatchObject([
-      { title: "Athens to Santorini", type: BookingType.FLIGHT, provider: "Aegean Airlines", confirmationCode: "ABC123" },
+      { title: "Athens to Santorini", type: BookingType.FLIGHT, provider: "Aegean Airlines", confirmationCode: "ABC123", localStart: "2026-06-03T17:30", localEnd: "2026-06-03T18:20" },
       { title: "Oia cave house", type: BookingType.VACATION_RENTAL, confirmationCode: "" },
     ]);
     expect(messages).toEqual([

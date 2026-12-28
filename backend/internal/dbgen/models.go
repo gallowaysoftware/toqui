@@ -43,6 +43,7 @@ type Booking struct {
 	Outdated          bool               `json:"outdated"`
 	CancelledFlights  json.RawMessage    `json:"cancelled_flights"`
 	ZoneGuessed       bool               `json:"zone_guessed"`
+	EditedFields      []string           `json:"edited_fields"`
 }
 
 type ChatMessage struct {

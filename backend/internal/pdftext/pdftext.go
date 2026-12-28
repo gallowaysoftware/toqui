@@ -28,15 +28,18 @@ const (
 
 	maxPages  = 20
 	timeLimit = 10 * time.Second
+	maxCPU    = 30 // seconds, of all its threads
 	maxMemory = 512 << 20
 	maxStack  = 64 << 20
 
 	childEnv = "TOQUI_PDFTEXT_CHILD"
 )
 
+// ErrBusy is of a PDF that was not looked at and may be read later.
+var ErrBusy = errors.New("too many PDFs are being read")
+
 var (
 	errTooLarge  = errors.New("the PDF is too large")
-	errBusy      = errors.New("too many PDFs are being read")
 	errUnread    = errors.New("the PDF could not be read")
 	errIllegible = errors.New("the PDF does not say which letters its text is made of")
 )
@@ -45,9 +48,12 @@ var (
 // maxMemory at once.
 var readers = make(chan struct{}, 2)
 
-// Extract gives the text of a PDF in the order it is drawn, of which it says so
-// if it is cut off at limit bytes: a line for each line, and " | " where a wide space is left in one. Its
-// errors say nothing of what the file holds.
+// waitLimit is how long a PDF waits for such a place.
+var waitLimit = 20 * time.Second
+
+// Extract gives the text of a PDF in the order it is drawn: a line for each line,
+// and " | " where a wide space is left in one. A text cut off at limit bytes says
+// so. The errors say nothing of what the file holds.
 func Extract(data []byte, limit int) (string, error) {
 	if len(data) > maxFile {
 		return "", errTooLarge
@@ -56,14 +62,14 @@ func Extract(data []byte, limit int) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("find this program: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeLimit)
-	defer cancel()
 	select {
 	case readers <- struct{}{}:
 		defer func() { <-readers }()
-	case <-ctx.Done():
-		return "", errBusy
+	case <-time.After(waitLimit):
+		return "", ErrBusy
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeLimit)
+	defer cancel()
 	cmd := exec.CommandContext(ctx, self)
 	// Nothing of this process's environment, which has its secrets.
 	cmd.Env = []string{childEnv + "=" + strconv.Itoa(limit)}
@@ -95,7 +101,7 @@ func init() {
 	// The library prints what it stumbles over.
 	os.Stdout = nil
 	debug.SetMaxStack(maxStack)
-	limitMemory()
+	limitSelf()
 	data, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		os.Exit(1)
