@@ -250,8 +250,8 @@ func TestOpenAIResolveModel_Tiers(t *testing.T) {
 func TestMapOpenAIStopReason(t *testing.T) {
 	cases := map[string]string{
 		"stop":           "end_turn",
-		"length":         "end_turn",
-		"content_filter": "end_turn",
+		"length":         "max_tokens",
+		"content_filter": "content_filter",
 		"tool_calls":     "tool_use",
 		"":               "",
 		"weird":          "weird",

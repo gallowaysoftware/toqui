@@ -115,7 +115,9 @@ export default function PrivacyScreen() {
         If you import a booking by pasting a confirmation email — or, when
         your server operator has enabled it, by forwarding one to the
         server's import mailbox — the content is processed to extract the
-        booking details. Its text is kept with the booking, so that the
+        booking details. If you add a photo or screenshot instead, the AI
+        provider is sent the picture to copy out its text; Toqui does not keep
+        the picture. The text is kept with the booking, so that the
         assistant can answer your questions about it, until the booking is
         deleted. An email you forward also stays in the import mailbox for as
         long as the server operator, or their email provider, keeps it there.
@@ -154,7 +156,7 @@ export default function PrivacyScreen() {
         Send transactional emails (welcome and collaboration invites)
       </Bullet>
       <Bullet>
-        Parse pasted booking confirmations to populate your trip details
+        Read the booking confirmations you add to populate your trip details
       </Bullet>
       <Bullet>Detect and prevent fraud or abuse</Bullet>
       <Bullet>Comply with legal obligations</Bullet>

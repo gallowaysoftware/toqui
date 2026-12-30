@@ -575,7 +575,7 @@ func main() {
 	mux.Handle(toquiv1connect.NewAuthServiceHandler(authHandler, interceptors))
 	mux.Handle(toquiv1connect.NewTripServiceHandler(tripHandler, interceptors))
 	handleChat(mux, chatHandler, interceptors)
-	mux.Handle(toquiv1connect.NewBookingServiceHandler(bookingHandler, interceptors))
+	handleBookings(mux, bookingHandler, interceptors)
 	mux.Handle(toquiv1connect.NewLocationServiceHandler(locationHandler, interceptors))
 	mux.Handle(toquiv1connect.NewPersonaServiceHandler(personaHandler, interceptors))
 
@@ -692,6 +692,18 @@ func handleChat(mux *http.ServeMux, svc toquiv1connect.ChatServiceHandler, opts 
 	path, rpcs := toquiv1connect.NewChatServiceHandler(svc, opts...)
 	mux.Handle(path, rpcs)
 	mux.Handle(toquiv1connect.ChatServiceSendMessageProcedure, middleware.WriteDeadline(rpcs, chatWriteTimeout))
+}
+
+// picturesReadTimeout is how long pictures may take to arrive, in place of the
+// server's ReadTimeout: five of them on a hotel's network.
+const picturesReadTimeout = 2 * time.Minute
+
+// handleBookings registers the booking service, with its own read deadline for
+// the one RPC that takes pictures.
+func handleBookings(mux *http.ServeMux, svc toquiv1connect.BookingServiceHandler, opts ...connect.HandlerOption) {
+	path, rpcs := toquiv1connect.NewBookingServiceHandler(svc, opts...)
+	mux.Handle(path, rpcs)
+	mux.Handle(toquiv1connect.BookingServiceIngestBookingProcedure, middleware.ReadDeadline(rpcs, picturesReadTimeout))
 }
 
 // withMiddleware wraps the server's routes in its middleware. A layer that

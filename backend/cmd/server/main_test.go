@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -171,5 +172,62 @@ func TestChatWriteTimeout_OutlastsTheTurnAndTheServersOwn(t *testing.T) {
 	}
 	if server := newServer("", nil).WriteTimeout; server <= 0 || server >= chatWriteTimeout {
 		t.Errorf("the server's WriteTimeout = %s, want one, and shorter than the chat stream's %s", server, chatWriteTimeout)
+	}
+}
+
+type readsBookings struct {
+	toquiv1connect.UnimplementedBookingServiceHandler
+}
+
+func (readsBookings) IngestBooking(context.Context, *connect.Request[toquiv1.IngestBookingRequest]) (*connect.Response[toquiv1.IngestBookingResponse], error) {
+	return connect.NewResponse(&toquiv1.IngestBookingResponse{}), nil
+}
+
+func (readsBookings) DeleteBooking(context.Context, *connect.Request[toquiv1.DeleteBookingRequest]) (*connect.Response[toquiv1.DeleteBookingResponse], error) {
+	return connect.NewResponse(&toquiv1.DeleteBookingResponse{}), nil
+}
+
+// slowBody sends its text, but not before wait is over.
+type slowBody struct {
+	io.Reader
+	wait time.Duration
+}
+
+func (b *slowBody) Read(p []byte) (int, error) {
+	time.Sleep(b.wait)
+	b.wait = 0
+	return b.Reader.Read(p)
+}
+
+// Pictures may take longer to arrive than the server's ReadTimeout, through
+// every middleware. Every other request keeps to it.
+func TestIngestBooking_OutlivesTheServersReadTimeout(t *testing.T) {
+	const readTimeout = 200 * time.Millisecond
+	limiter := ratelimit.NewIPRateLimiter(120, 20)
+	t.Cleanup(limiter.Stop)
+	mux := http.NewServeMux()
+	handleBookings(mux, readsBookings{})
+	srv := httptest.NewUnstartedServer(nil)
+	srv.Config = newServer("", withMiddleware(mux, nil, limiter, nil, true))
+	srv.Config.ReadTimeout = readTimeout
+	srv.Start()
+	t.Cleanup(srv.Close)
+	for procedure, want := range map[string]bool{
+		toquiv1connect.BookingServiceIngestBookingProcedure: true,
+		toquiv1connect.BookingServiceDeleteBookingProcedure: false,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+procedure, &slowBody{strings.NewReader("{}"), 3 * readTimeout})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		ok := err == nil && resp.StatusCode == http.StatusOK
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		if ok != want {
+			t.Errorf("%s: answered %t, want %t (%v)", procedure, ok, want, err)
+		}
 	}
 }

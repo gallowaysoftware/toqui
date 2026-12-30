@@ -65,7 +65,7 @@ app/                          Expo Router pages (file-based routing)
       _layout.tsx             Trip detail stack navigator
       index.tsx               Trip page: header, route, then the plan, bookings or map by tab; side cards from 1200px; Share for the owner
       chat.tsx                AI chat for trip planning
-      bookings.tsx            A trip's bookings: add one by pasting its confirmation, open or delete one
+      bookings.tsx            A trip's bookings: add one from its confirmation or pictures of it, open or delete one
       booking/[bookingId].tsx One booking: its times, code, address and details, its email; correct or delete it
       members.tsx             People on the trip: the list (owner and editors only), and for the owner inviting and removing
       settings.tsx            Trip settings: details, the public link and deletion for the owner, a link to the people; read-only for others
@@ -91,7 +91,7 @@ components/                   Shared UI components
   bookings/
     BookingEditForm.tsx       Corrects a booking; sends only what was changed, as later mails leave that alone
     bookingKind.ts            The name and icon for a kind of booking
-    AddBookingForm.tsx        Paste a confirmation for the server to read; says what was added, merged, left as it was or clashes
+    AddBookingForm.tsx        Paste a confirmation, or add pictures of one, for the server to read; says what was added, merged, left as it was or clashes
   chat/
     ChatInput.tsx             Message input with send button and typing state
     FollowUpSuggestions.tsx   AI-generated follow-up question chips
@@ -159,6 +159,7 @@ lib/                          Shared utilities
   design.ts                   Font families, spacing, radii, the wide-screen breakpoint, content width and reading width
   fonts.ts                    useAppFonts() — loads the three typefaces; holds first paint on native only
   tripDates.ts                Trip calendar dates: length, phase (ahead, under way, past), ordering, display
+  pictures.ts                 Pictures of a ticket to send: picked, pasted or dropped. Only the web makes them smaller, which also takes out where they were taken
   bookingFacts.ts             What a booking's page says of it: its times' names, its flights, its details by kind
   money.ts                    Prices as stored (whole yen, cents of the rest), shown and read back as typed
   itineraryTime.ts            itemClock() and formatItemTime() — when an item is: a planned one's clock times as given, a booked one's start on the clock of its place
@@ -368,7 +369,7 @@ All hooks live in `lib/hooks/`. Transport pattern: ConnectRPC hooks use `useTran
 |------|-----------|---------|
 | `useTrips` | ConnectRPC | Trip CRUD (list, create, update, delete) via TripService. An update writes the saved trip to the cache at once: trip settings shows a date the person has not edited from it, and sends the dates only once the person has edited one (then both, as shown), since a date a save changes is the person's and the server stops setting that trip's dates from its bookings |
 | `useChat` | ConnectRPC (SSE) | Streaming chat — handles tool events, persona switches. Sends the device's IANA time zone with each message (`deviceTimeZone`), which the server uses only to tell the assistant the traveler's date. Refreshes the trip, its plan and the trip list when the chat changes the trip (`update_trip`, `tripUpdated`) |
-| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text, correct, delete. Adding, correcting and deleting also refresh the trip, the trip list and the plan: the server sets a trip's dates from its bookings and puts each on the plan |
+| `useBookings` | ConnectRPC | Bookings via BookingService: list, get one, add from pasted text and pictures, correct, delete. Adding, correcting and deleting also refresh the trip, the trip list and the plan: the server sets a trip's dates from its bookings and puts each on the plan |
 | `useItinerary` | ConnectRPC | Fetch trip itinerary via TripService |
 | `useLocation` | expo-location | Device location permission + tracking (companion mode) |
 | `useWeather` | REST (Open-Meteo) | Current weather for trip destination coordinates |

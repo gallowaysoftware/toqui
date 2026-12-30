@@ -74,16 +74,25 @@ export function useIngestBooking() {
   const client = useMemo(() => createClient(BookingService, transport), [transport]);
 
   return useMutation({
-    mutationFn: async (params: { tripId: string; type: BookingType; rawText: string }) => {
+    mutationFn: async (params: {
+      tripId: string;
+      type: BookingType;
+      rawText: string;
+      pictures?: Uint8Array[];
+    }) => {
       const res = await client.ingestBooking(create(IngestBookingRequestSchema, params));
-      // One for each booking the text confirms.
+      // One for each booking the text and the pictures confirm.
       const ingested = [res, ...res.alsoIngested].map((one) => ({
         booking: one.booking,
         wasUpdated: one.wasUpdated,
         // Set without wasUpdated when the text matched a booking the server would not overwrite.
         matchedExisting: !!one.previousBookingId,
       }));
-      return { ingested, conflicts: res.conflicts };
+      return {
+        ingested,
+        conflicts: res.conflicts,
+        leftOut: res.leftOut,
+      };
     },
     // Of several bookings some may be stored although the call failed.
     onSettled: (_result, _error, variables) => refreshTripOfBooking(queryClient, variables.tripId),

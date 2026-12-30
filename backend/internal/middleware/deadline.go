@@ -22,3 +22,17 @@ func WriteDeadline(next http.Handler, d time.Duration) http.Handler {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// ReadDeadline gives a request to next d to arrive, in place of the server's
+// ReadTimeout. It needs of a wrapped http.ResponseWriter what WriteDeadline does.
+func ReadDeadline(next http.Handler, d time.Duration) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(d)); err != nil {
+			slog.ErrorContext(r.Context(), "read deadline not set, the server's ReadTimeout still applies",
+				"path", r.URL.Path,
+				"error", err,
+			)
+		}
+		next.ServeHTTP(w, r)
+	})
+}

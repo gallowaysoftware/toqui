@@ -45,7 +45,13 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 	if req.Msg.Type != toquiv1.BookingType_BOOKING_TYPE_UNSPECIFIED {
 		typeHint = req.Msg.Type.String()
 	}
-	result, err := h.bookingSvc.IngestText(ctx, userID, req.Msg.TripId, typeHint, req.Msg.RawText)
+	var result *booking.IngestResult
+	var err error
+	if len(req.Msg.Pictures) > 0 {
+		result, err = h.bookingSvc.IngestPictures(ctx, userID, req.Msg.TripId, typeHint, req.Msg.RawText, req.Msg.Pictures)
+	} else {
+		result, err = h.bookingSvc.IngestText(ctx, userID, req.Msg.TripId, typeHint, req.Msg.RawText)
+	}
 	if err != nil {
 		// Authz failure on the trip_id → 403 (#361). Anything else
 		// runs through the existing aiAwareError helper (Anthropic
@@ -55,6 +61,10 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 		}
 		if errors.Is(err, booking.ErrNotABooking) {
 			return nil, connect.NewError(connect.CodeInvalidArgument, booking.ErrNotABooking)
+		}
+		if errors.Is(err, booking.ErrBadPicture) {
+			// A code of its own: the app says something else of it.
+			return nil, connect.NewError(connect.CodeFailedPrecondition, booking.ErrBadPicture)
 		}
 		return nil, aiAwareError(ctx, "booking ingest", err)
 	}
@@ -74,6 +84,7 @@ func (h *BookingHandler) IngestBooking(ctx context.Context, req *connect.Request
 		Conflicts:         conflictsToProto(result.Conflicts),
 		CoverageGap:       coverageGapToProto(result.CoverageGap),
 		AlsoIngested:      also,
+		LeftOut:           result.LeftOut,
 	}), nil
 }
 
