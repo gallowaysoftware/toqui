@@ -173,7 +173,7 @@ describe("BookingsScreen", () => {
       screen.getByRole("heading", { name: "No bookings yet" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Paste a confirmation above to add the first."),
+      screen.getByText("Add a confirmation above to start the list."),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("booking-row")).toBeNull();
     expect(screen.queryByTestId("bookings-offline-notice")).toBeNull();
@@ -411,7 +411,7 @@ describe("BookingsScreen", () => {
         screen.getByRole("heading", { name: "No bookings yet" }),
       ).toBeInTheDocument();
       expect(
-        screen.queryByText("Paste a confirmation above to add the first."),
+        screen.queryByText("Add a confirmation above to start the list."),
       ).toBeNull();
     });
 

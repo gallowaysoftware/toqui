@@ -85,7 +85,7 @@ type Event struct {
 	Text       string
 	Tool       *ToolCall
 	Error      error
-	StopReason string // "end_turn", "tool_use" — set on EventDone
+	StopReason string // "end_turn", "tool_use", "max_tokens" or "content_filter" (cut off) — set on EventDone
 	Usage      *Usage // token counts — populated on EventDone
 }
 

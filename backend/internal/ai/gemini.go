@@ -440,8 +440,12 @@ func (g *GeminiProvider) processStream(ctx context.Context, body io.Reader, ch c
 			}
 
 			stopReason := "end_turn"
-			if hadFunctionCall {
+			switch {
+			case hadFunctionCall:
 				stopReason = "tool_use"
+			case candidate.FinishReason != "STOP":
+				// SAFETY, RECITATION and their like end an answer midway.
+				stopReason = "content_filter"
 			}
 			ch <- Event{Type: EventDone, StopReason: stopReason, Usage: usage}
 			return

@@ -77,7 +77,7 @@ There is no Firestore. Chat persistence moved to Postgres (`internal/chatstore`,
 | `internal/exportstorage/` | Export storage abstraction (GCS when `GCS_EXPORT_BUCKET` set, local filesystem otherwise) |
 | `internal/auth/`        | Email+password (bcrypt) + passkeys (WebAuthn) + optional Google OAuth + JWT + auth interceptor + refresh token rotation (JTI/family) + auth cookies |
 | `internal/trip/`        | Trip CRUD, status transitions, destination management, which day of the trip a time falls on and the dates a trip takes from its bookings (`days.go`) |
-| `internal/booking/`     | Booking ingestion + AI parsing (paste, email text, manual) + dedup/merge; the dates its bookings give a trip (`tripdates.go`) and the plan items that stand for a booking (`plan.go`) |
+| `internal/booking/`     | Booking ingestion + AI parsing (paste, email text, manual; of pictures the model first copies out the text, which is then imported like a paste, and the picture is not kept: `pictures.go`) + dedup/merge; the dates its bookings give a trip (`tripdates.go`) and the plan items that stand for a booking (`plan.go`) |
 | `internal/location/`    | Ephemeral location cache (30 min TTL), nearby places (Google Places)                      |
 | `internal/places/`      | Map positions for itinerary items: `Geocoder` (Google, Nominatim), background `Locator`; answers cached 90 days in `place_lookups` |
 | `internal/theme/`       | Trip theme tagging (AI-driven classification)                                             |
@@ -88,7 +88,7 @@ There is no Firestore. Chat persistence moved to Postgres (`internal/chatstore`,
 | `internal/ratelimit/`   | Per-user RPC rate limiting + per-IP HTTP rate limiting + auth lockout (AuthLimiter)       |
 | `internal/csrf/`        | CSRF protection middleware (Origin/Referer validation for state-changing requests)        |
 | `internal/audit/`       | Structured audit logging for security-relevant events (via slog to stdout)                |
-| `internal/middleware/`  | Cookie-to-header auth bridge for web browser sessions (`cookieauth.go`); per-route write deadline (`writedeadline.go`) |
+| `internal/middleware/`  | Cookie-to-header auth bridge for web browser sessions (`cookieauth.go`); per-route read and write deadlines (`deadline.go`) |
 | `internal/requestid/`   | Request ID middleware — generates unique IDs, sets `X-Request-ID`                         |
 | `internal/telemetry/`   | Optional OpenTelemetry init + HTTP metrics middleware (no-op without OTLP endpoint)       |
 | `internal/email/`       | Resend API client — outbound transactional email (welcome, collaboration invites; skipped when `RESEND_API_KEY` unset) — plus `Parse()`, which makes text of an inbound mail for `IngestEmail` (`mime.go`, `html.go`). Of a `multipart/alternative` it takes the plain version, unless that has less than half of the HTML one's dates, codes and prices; the parts of any other multipart are joined, then attached mails under their own `From`, `Date` and `Subject`, and up to 8 PDFs; at most 100 parts, not counting pictures, up to 12 levels in. A calendar file is read only where the mail names no hour (one with a dot counts only by a word, as in "18.30 Uhr"), and for one in UTC only the date: the parser takes that hour for the local one. `ParsedEmail.Text()` puts the subject on top where the text does not repeat it. A table row is a line with ` \| ` between its cells. Hidden HTML is left out unless a number stands only there. `SenderOf()` reads the `From` alone, so the files of a stranger's mail are never opened. |
@@ -246,7 +246,7 @@ Config loads in three layers via `internal/config/`:
 | `OPENAI_EXTRA_BODY` | (none) | JSON object added to every OpenAI request, e.g. `{"chat_template_kwargs":{"enable_thinking":false}}` for a local reasoning model. `max_tokens`/`temperature` here override every call's own budget (including 4-token classifier calls). May not set `model`/`messages`/`stream`/`stream_options`/`tools`/`tool_choice`/`n`; invalid JSON stops startup when `OPENAI_API_KEY` is set |
 | `AI_MODEL_FAST/SMART/BEST` | see Models table | Claude model overrides |
 | `AI_GEMINI_MODEL_FAST/SMART/BEST` | see Models table | Gemini model overrides |
-| `OPENAI_MODEL_FAST/SMART/BEST` | `gpt-4o-mini` / `gpt-4o` / `gpt-4o` | OpenAI-compatible model overrides |
+| `OPENAI_MODEL_FAST/SMART/BEST` | `gpt-4o-mini` / `gpt-4o` / `gpt-4o` | OpenAI-compatible model overrides. `SMART` also reads the pictures people add to a trip, so it needs a model that takes images |
 | `DAILY_AI_TOKEN_BUDGET` | `0` (unlimited) | Global daily token cap across all AI calls (in-memory) |
 | `AI_DAILY_BUDGET_CENTS` | `0` | **Dead knob** — parsed into config but consumed nowhere (the `ai_usage` table it depended on was dropped) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | (none) | Optional. When either is unset, `GoogleLogin` returns `Unimplemented` and `/auth/google/*` returns 501 — email+password only |

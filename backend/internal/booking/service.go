@@ -109,6 +109,8 @@ type IngestResult struct {
 	CoverageGap *CoverageGap
 	// Also is what became of the further bookings of a mail that has several.
 	Also []*IngestResult
+	// LeftOut is set when something in the pictures had no booking in it.
+	LeftOut bool
 }
 
 type ParsedBooking struct {
@@ -1392,22 +1394,12 @@ Only include fields that are present in the source text. Return ONLY valid JSON,
 		Temperature: 0,
 	}
 
-	eventCh, err := s.aiProvider.ChatStream(ctx, req)
+	response, err := s.answer(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("AI parse: %w", err)
 	}
 
-	var response strings.Builder
-	for event := range eventCh {
-		switch event.Type {
-		case ai.EventTextDelta:
-			response.WriteString(event.Text)
-		case ai.EventError:
-			return nil, fmt.Errorf("AI parse stream error: %w", event.Error)
-		}
-	}
-
-	raw := stripCodeFences(response.String())
+	raw := stripCodeFences(response)
 
 	parsed, err := parsedMail([]byte(raw))
 	if err != nil {
@@ -1839,22 +1831,12 @@ Return ONLY valid JSON, no other text.`,
 		Temperature: 0,
 	}
 
-	eventCh, err := s.aiProvider.ChatStream(ctx, req)
+	response, err := s.answer(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("AI extract: %w", err)
 	}
 
-	var response strings.Builder
-	for event := range eventCh {
-		switch event.Type {
-		case ai.EventTextDelta:
-			response.WriteString(event.Text)
-		case ai.EventError:
-			return nil, fmt.Errorf("AI extract stream error: %w", event.Error)
-		}
-	}
-
-	raw := stripCodeFences(response.String())
+	raw := stripCodeFences(response)
 
 	var result ExtractFieldResult
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {

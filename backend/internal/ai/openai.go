@@ -464,13 +464,15 @@ func (o *OpenAIProvider) emitPendingTools(ch chan<- Event, toolBlocks map[int]*p
 }
 
 // mapOpenAIStopReason translates OpenAI's finish_reason values to the
-// canonical {"end_turn","tool_use"} vocabulary the chat loop uses.
+// canonical {"end_turn","tool_use","max_tokens","content_filter"} vocabulary.
 func mapOpenAIStopReason(reason string) string {
 	switch reason {
 	case "tool_calls":
 		return "tool_use"
-	case "stop", "length", "content_filter":
+	case "stop":
 		return "end_turn"
+	case "length":
+		return "max_tokens"
 	default:
 		return reason
 	}

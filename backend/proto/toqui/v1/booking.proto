@@ -250,9 +250,26 @@ enum BookingSource {
 }
 
 message IngestBookingRequest {
+  option (buf.validate.message).cel = {
+    id: "ingest_booking.something_to_read"
+    message: "a text or a picture is needed"
+    expression: "this.raw_text != '' || size(this.pictures) > 0"
+  };
   string trip_id = 1;
   BookingType type = 2;
-  string raw_text = 3 [(buf.validate.field).string = {min_len: 1, max_len: 50000}];
+  string raw_text = 3 [(buf.validate.field).string.max_len = 50000];
+  // Photos or screenshots of a confirmation or a ticket, as JPEG or PNG files.
+  // Pictures of different bookings are read each on their own; raw_text goes
+  // with the first.
+  repeated bytes pictures = 4 [(buf.validate.field).repeated = {
+    max_items: 5
+    items: {
+      bytes: {
+        min_len: 1
+        max_len: 10485760
+      }
+    }
+  }];
 }
 
 // AlsoIngested is one more booking of a text. Its fields are as those of the same
@@ -289,6 +306,9 @@ message IngestBookingResponse {
   // The further bookings of a text that confirms several, such as the hotel of
   // a package whose flight is booking.
   repeated AlsoIngested also_ingested = 7;
+  // Something in the pictures had no booking in it and was left out. A request
+  // with no booking at all is refused.
+  bool left_out = 8;
 }
 
 // BookingConflict describes a scheduling problem detected between two or

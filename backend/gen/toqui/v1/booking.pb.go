@@ -1892,10 +1892,14 @@ func (x *TransferDetails) GetFlightNumber() string {
 }
 
 type IngestBookingRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	TripId        string                 `protobuf:"bytes,1,opt,name=trip_id,json=tripId,proto3" json:"trip_id,omitempty"`
-	Type          BookingType            `protobuf:"varint,2,opt,name=type,proto3,enum=toqui.v1.BookingType" json:"type,omitempty"`
-	RawText       string                 `protobuf:"bytes,3,opt,name=raw_text,json=rawText,proto3" json:"raw_text,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	TripId  string                 `protobuf:"bytes,1,opt,name=trip_id,json=tripId,proto3" json:"trip_id,omitempty"`
+	Type    BookingType            `protobuf:"varint,2,opt,name=type,proto3,enum=toqui.v1.BookingType" json:"type,omitempty"`
+	RawText string                 `protobuf:"bytes,3,opt,name=raw_text,json=rawText,proto3" json:"raw_text,omitempty"`
+	// Photos or screenshots of a confirmation or a ticket, as JPEG or PNG files.
+	// Pictures of different bookings are read each on their own; raw_text goes
+	// with the first.
+	Pictures      [][]byte `protobuf:"bytes,4,rep,name=pictures,proto3" json:"pictures,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1949,6 +1953,13 @@ func (x *IngestBookingRequest) GetRawText() string {
 		return x.RawText
 	}
 	return ""
+}
+
+func (x *IngestBookingRequest) GetPictures() [][]byte {
+	if x != nil {
+		return x.Pictures
+	}
+	return nil
 }
 
 // AlsoIngested is one more booking of a text. Its fields are as those of the same
@@ -2033,7 +2044,10 @@ type IngestBookingResponse struct {
 	CoverageGap *CoverageGap `protobuf:"bytes,6,opt,name=coverage_gap,json=coverageGap,proto3" json:"coverage_gap,omitempty"`
 	// The further bookings of a text that confirms several, such as the hotel of
 	// a package whose flight is booking.
-	AlsoIngested  []*AlsoIngested `protobuf:"bytes,7,rep,name=also_ingested,json=alsoIngested,proto3" json:"also_ingested,omitempty"`
+	AlsoIngested []*AlsoIngested `protobuf:"bytes,7,rep,name=also_ingested,json=alsoIngested,proto3" json:"also_ingested,omitempty"`
+	// Something in the pictures had no booking in it and was left out. A request
+	// with no booking at all is refused.
+	LeftOut       bool `protobuf:"varint,8,opt,name=left_out,json=leftOut,proto3" json:"left_out,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2108,6 +2122,13 @@ func (x *IngestBookingResponse) GetAlsoIngested() []*AlsoIngested {
 		return x.AlsoIngested
 	}
 	return nil
+}
+
+func (x *IngestBookingResponse) GetLeftOut() bool {
+	if x != nil {
+		return x.LeftOut
+	}
+	return false
 }
 
 // BookingConflict describes a scheduling problem detected between two or
@@ -3378,16 +3399,18 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\x0enum_passengers\x18\x06 \x01(\x05R\rnumPassengers\x12\x1f\n" +
 	"\vdriver_name\x18\a \x01(\tR\n" +
 	"driverName\x12#\n" +
-	"\rflight_number\x18\b \x01(\tR\fflightNumber\"\x82\x01\n" +
+	"\rflight_number\x18\b \x01(\tR\fflightNumber\"\xa9\x02\n" +
 	"\x14IngestBookingRequest\x12\x17\n" +
 	"\atrip_id\x18\x01 \x01(\tR\x06tripId\x12)\n" +
-	"\x04type\x18\x02 \x01(\x0e2\x15.toqui.v1.BookingTypeR\x04type\x12&\n" +
-	"\braw_text\x18\x03 \x01(\tB\v\xbaH\br\x06\x10\x01\x18І\x03R\arawText\"\x8c\x01\n" +
+	"\x04type\x18\x02 \x01(\x0e2\x15.toqui.v1.BookingTypeR\x04type\x12$\n" +
+	"\braw_text\x18\x03 \x01(\tB\t\xbaH\x06r\x04\x18І\x03R\arawText\x12/\n" +
+	"\bpictures\x18\x04 \x03(\fB\x13\xbaH\x10\x92\x01\r\x10\x05\"\tz\a\x10\x01\x18\x80\x80\x80\x05R\bpictures:v\xbaHs\x1aq\n" +
+	" ingest_booking.something_to_read\x12\x1da text or a picture is needed\x1a.this.raw_text != '' || size(this.pictures) > 0\"\x8c\x01\n" +
 	"\fAlsoIngested\x12+\n" +
 	"\abooking\x18\x01 \x01(\v2\x11.toqui.v1.BookingR\abooking\x12\x1f\n" +
 	"\vwas_updated\x18\x02 \x01(\bR\n" +
 	"wasUpdated\x12.\n" +
-	"\x13previous_booking_id\x18\x03 \x01(\tR\x11previousBookingId\"\xcb\x02\n" +
+	"\x13previous_booking_id\x18\x03 \x01(\tR\x11previousBookingId\"\xe6\x02\n" +
 	"\x15IngestBookingResponse\x12+\n" +
 	"\abooking\x18\x01 \x01(\v2\x11.toqui.v1.BookingR\abooking\x12\x1f\n" +
 	"\vwas_updated\x18\x03 \x01(\bR\n" +
@@ -3395,7 +3418,8 @@ const file_toqui_v1_booking_proto_rawDesc = "" +
 	"\x13previous_booking_id\x18\x04 \x01(\tR\x11previousBookingId\x127\n" +
 	"\tconflicts\x18\x05 \x03(\v2\x19.toqui.v1.BookingConflictR\tconflicts\x128\n" +
 	"\fcoverage_gap\x18\x06 \x01(\v2\x15.toqui.v1.CoverageGapR\vcoverageGap\x12;\n" +
-	"\ralso_ingested\x18\a \x03(\v2\x16.toqui.v1.AlsoIngestedR\falsoIngestedJ\x04\b\x02\x10\x03\"|\n" +
+	"\ralso_ingested\x18\a \x03(\v2\x16.toqui.v1.AlsoIngestedR\falsoIngested\x12\x19\n" +
+	"\bleft_out\x18\b \x01(\bR\aleftOutJ\x04\b\x02\x10\x03\"|\n" +
 	"\x0fBookingConflict\x12\x12\n" +
 	"\x04type\x18\x01 \x01(\tR\x04type\x12\x1a\n" +
 	"\bseverity\x18\x02 \x01(\tR\bseverity\x12\x18\n" +
